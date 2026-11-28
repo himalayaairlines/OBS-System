@@ -532,5 +532,18 @@ class SecuritySweepTests(unittest.TestCase):
             self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
 
 
+    def test_same_flight_number_twice_on_a_day(self):
+        # 7.18: H9 can fly the same number twice on one date; each is its own sector.
+        day = (date.today() + timedelta(days=40)).isoformat()
+        body = {"flight_number": "H9777", "flight_date": day, "origin": "KTM", "destination": "DXB", "trip_type": "ROUND_TRIP"}
+        status, first = call("POST", "/flights", "INV001", body)
+        self.assertEqual(status, 200, first)
+        status, second = call("POST", "/flights", "INV001", body)
+        self.assertEqual(status, 200, second)
+        ids = {l["id"] for l in first} | {l["id"] for l in second}
+        self.assertEqual(len(ids), 4)
+        trips = [t for t in call("GET", "/trips", "INV001")[1] if t["flight_date"] == day and "H9777" in t["flight_numbers"]]
+        self.assertEqual(len(trips), 2)
+
 if __name__ == "__main__":
     unittest.main()

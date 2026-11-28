@@ -141,8 +141,8 @@ def load_flight(data: LoadRequest, user: dict = Depends(requires("inventory"))):
             if delta:
                 # Positive delta leaves the warehouse; negative returns to it.
                 move_stock(connection, line.product_id, -delta, "OBS_LOAD",
-                           f"Flight {flight['flight_number']} {flight['flight_date']}",
-                           user["employee_id"], stock_date=flight["flight_date"])
+                           f"Flight {flight['flight_number']} {flight['flight_date']} {flight['origin']}-{flight['destination']}",
+                           user["employee_id"], stock_date=flight["flight_date"], flight_id=flight["id"])
                 changes.append((product["product_name"], delta))
 
             if existing:
@@ -647,7 +647,7 @@ def adjust_reconciliation(recon_id: int, data: ReconAdjust,
             if delta:
                 move_stock(connection, data.product_id, delta, "OBS_RETURN_ADJ",
                            f"Trip {recon['flight_number']} {recon['flight_date']} — corrected by {user['employee_id']}: {data.remarks.strip()}",
-                           user["employee_id"], stock_date=recon["flight_date"])
+                           user["employee_id"], stock_date=recon["flight_date"], flight_id=recon["flight_id"])
                 connection.execute(
                     "UPDATE inventory SET returned_quantity = returned_quantity + ? WHERE flight_id=? AND product_id=?",
                     (delta, recon["flight_id"], data.product_id))
@@ -768,7 +768,7 @@ def review_reconciliation(recon_id: int, data: ReconReview,
                     # Writes to main_inventory_txn, so every returned unit is
                     # traceable in the warehouse movement ledger.
                     move_stock(connection, item["product_id"], quantity, "OBS_RETURN",
-                               reference, user["employee_id"], stock_date=recon["flight_date"])
+                               reference, user["employee_id"], stock_date=recon["flight_date"], flight_id=recon["flight_id"])
 
             for leg in trip_legs(connection, root_id):
                 connection.execute("UPDATE flights SET status='CLOSED' WHERE id=?", (leg,))

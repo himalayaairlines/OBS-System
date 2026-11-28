@@ -89,7 +89,7 @@ class StockReceipt(BaseModel):
 # Stock ledger helper
 # --------------------------------------------------------------------------- #
 def move_stock(connection, product_id: int, change: int, reason: str, reference: str,
-               employee_id: str, stock_date: str | None = None):
+               employee_id: str, stock_date: str | None = None, flight_id: int | None = None):
     """Apply a signed change to warehouse stock and record it. Never goes negative.
 
     `stock_date` is the date the movement belongs to in the books; it defaults to
@@ -119,10 +119,10 @@ def move_stock(connection, product_id: int, change: int, reason: str, reference:
     )
     connection.execute(
         """INSERT INTO main_inventory_txn
-           (product_id,change_qty,balance_after,reason,reference,stock_date,created_by,created_at)
-           VALUES (?,?,?,?,?,?,?,?)""",
+           (product_id,change_qty,balance_after,reason,reference,stock_date,created_by,created_at,flight_id)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
         (product_id, change, balance, reason, reference,
-         stock_date or now_iso()[:10], employee_id, now_iso()),
+         stock_date or now_iso()[:10], employee_id, now_iso(), flight_id),
     )
     # Same transaction as the movement: if it rolls back, so does the event.
     enqueue_stock_event(connection, product_id, reason, reference)
@@ -626,9 +626,9 @@ def movements(product_id: int | None = None, limit: int = 200,
                         (SELECT ri.variance FROM reconciliation_items ri WHERE ri.reconciliation_id=rc.id AND ri.product_id=t.product_id) AS line_variance
                  FROM main_inventory_txn t JOIN products p ON p.id = t.product_id
                  LEFT JOIN reconciliations rc ON t.reason IN ('OBS_RETURN','OBS_RETURN_ADJ')
-                      AND rc.flight_id = (SELECT f.id FROM flights f
+                      AND rc.flight_id = COALESCE(t.flight_id, (SELECT f.id FROM flights f
                                           WHERE t.reference LIKE 'Trip ' || f.flight_number || ' ' || f.flight_date || '%'
-                                            AND f.direction <> 'RETURN' LIMIT 1)"""
+                                            AND f.direction <> 'RETURN' ORDER BY f.id LIMIT 1))"""
         params, conditions = [], []
         if product_id:
             conditions.append("t.product_id=?")

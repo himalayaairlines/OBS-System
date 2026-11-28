@@ -69,6 +69,19 @@ function FlightsTab({ notify }) {
 
   async function create() {
     try {
+      // 7.18: the same flight number may fly twice on one day. Ask, so a
+      // double tap does not create a second flight by mistake.
+      const number = form.flight_number.trim().toUpperCase();
+      const same = (await api('/flights')).filter((f) => f.flight_number === number && f.flight_date === form.flight_date);
+      if (same.length) {
+        const sure = await confirm({
+          title: `${number} already flies on ${form.flight_date}`,
+          message: `There ${same.length === 1 ? 'is already 1 flight' : `are already ${same.length} flights`} ${number} on this date `
+            + `(${same.map((f) => `${f.origin}\u2192${f.destination}`).join(', ')}). Create another one?`,
+          confirmText: 'Create another flight',
+        });
+        if (!sure) return;
+      }
       await api('/flights', {
         method: 'POST',
         body: {

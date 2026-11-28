@@ -247,9 +247,12 @@ CREATE TABLE IF NOT EXISTS flights (
     finished_by TEXT,
     finished_at TEXT,
     created_by TEXT,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(flight_number, flight_date, direction)
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+-- 7.18: the same flight number can fly more than once on a day, so the
+-- number and date are only an index, not a unique key. Flights are always
+-- told apart by their id.
+CREATE INDEX IF NOT EXISTS idx_flights_number_date ON flights(flight_number, flight_date);
 
 -- Inventory assigns the OBS iPad account to a leg. Crew names are not part of
 -- this any more: the people are chosen on board, in duty_groups.
@@ -296,6 +299,9 @@ CREATE TABLE IF NOT EXISTS main_inventory_txn (
     stock_date TEXT,
     created_by TEXT,
     created_at TEXT NOT NULL,
+    -- 7.18: the flight a load or return belongs to. The reference text is not
+    -- enough once a flight number can fly twice on a day.
+    flight_id INTEGER,
     FOREIGN KEY(product_id) REFERENCES products(id)
 );
 
@@ -641,6 +647,62 @@ def _rebuild_reconciliation_items(connection):
     connection.execute("PRAGMA foreign_keys = ON")
 
 
+def drop_flight_number_uniqueness(connection):
+    """7.18: allow the same flight number more than once on the same date.
+
+    Older databases have UNIQUE(flight_number, flight_date, direction) on
+    flights. SQLite cannot drop a table constraint, so the table is rebuilt
+    with the same columns and rows. Foreign keys are switched off for the
+    rebuild: with them on, dropping the old table would delete every sale,
+    report and assignment that points to a flight.
+    """
+    import re
+    unique = False
+    for row in connection.execute("PRAGMA index_list('flights')").fetchall():
+        cols = [c[2] for c in connection.execute(f"PRAGMA index_info('{row[1]}')").fetchall()]
+        if row[2] and cols == ["flight_number", "flight_date", "direction"]:
+            unique = True
+    if not unique:
+        return False
+    sql = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='flights'").fetchone()[0]
+    new_sql, removed = re.subn(r",\s*UNIQUE\s*\(\s*flight_number\s*,\s*flight_date\s*,\s*direction\s*\)", "", sql)
+    new_sql, named = re.subn(r"^\s*CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?[\"'`\[]?flights[\"'`\]]?", "CREATE TABLE flights_rebuild",
+                             new_sql, count=1, flags=re.I)
+    if removed != 1 or named != 1:
+        raise RuntimeError("Could not remove the flight number/date uniqueness; the flights table has an unexpected shape.")
+    extras = [r[0] for r in connection.execute(
+        "SELECT sql FROM sqlite_master WHERE tbl_name='flights' AND type IN ('index','trigger') AND sql IS NOT NULL")]
+    before = connection.execute("SELECT COUNT(*) FROM flights").fetchone()[0]
+    # Old data may already carry orphans; the rebuild must simply not add any.
+    orphans_before = len(connection.execute("PRAGMA foreign_key_check").fetchall())
+    connection.commit()
+    connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        connection.execute("PRAGMA legacy_alter_table = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DROP TABLE IF EXISTS flights_rebuild")
+        connection.execute(new_sql)
+        connection.execute("INSERT INTO flights_rebuild SELECT * FROM flights")
+        if connection.execute("SELECT COUNT(*) FROM flights_rebuild").fetchone()[0] != before:
+            raise RuntimeError("Row count changed while rebuilding flights.")
+        connection.execute("DROP TABLE flights")
+        connection.execute("ALTER TABLE flights_rebuild RENAME TO flights")
+        for statement in extras:
+            connection.execute(statement)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_flights_number_date ON flights(flight_number, flight_date)")
+        problems = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if len(problems) > orphans_before:
+            raise RuntimeError(f"Foreign key problems after rebuilding flights: {problems[:5]}")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA legacy_alter_table = OFF")
+        connection.execute("PRAGMA foreign_keys = ON")
+    return True
+
+
 def _migrate_legacy(connection):
     """Bring a v4 prototype database up to the v5 shape without losing data."""
     tables = _tables(connection)
@@ -706,6 +768,7 @@ def _migrate_legacy(connection):
         ):
             _add_column(connection, "purchase_order_items", column, definition)
     if "main_inventory_txn" in tables:
+        _add_column(connection, "main_inventory_txn", "flight_id", "INTEGER")
         if "stock_date" not in _columns(connection, "main_inventory_txn"):
             _add_column(connection, "main_inventory_txn", "stock_date", "TEXT")
             connection.execute(
@@ -812,6 +875,8 @@ def initialize_database():
     connection = get_connection()
     try:
         _migrate_legacy(connection)
+        if "flights" in _tables(connection):
+            drop_flight_number_uniqueness(connection)
         connection.executescript(SCHEMA)
 
         for employee_id, name, password, role in DEMO_USERS:
