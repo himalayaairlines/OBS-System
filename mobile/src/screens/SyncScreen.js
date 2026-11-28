@@ -19,7 +19,7 @@ import {
   RemarkLine,
 } from '../ui';
 
-export default function SyncScreen({ user, online, onQueueChange, goToReports, goTo }) {
+export default function SyncScreen({ user, online, onQueueChange, goToReports, goTo, openCash }) {
   const isCrew = user.role === 'crew' || user.role === 'crew_supervisor';
   // 7.18: a crew member's own login counts the whole trolley once for the crew.
   const ownLogin = user.role === 'crew';
@@ -209,6 +209,13 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
 
   useEffect(() => { refreshLocal(); }, [refreshLocal]);
   useEffect(() => { loadPending(); }, [loadPending]);
+  // 7.18: while online, the stock return refreshes as the other crew phones
+  // sync, so every phone shows the same sold and left figures.
+  useEffect(() => {
+    if (!isCrew || !online) return undefined;
+    const timer = setInterval(loadPending, 30000);
+    return () => clearInterval(timer);
+  }, [isCrew, online, loadPending]);
   useEffect(() => { refreshRemote(); }, [refreshRemote]);
 
   // The shell uploads the queue on a timer and on reconnect, so this page only
@@ -288,10 +295,17 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
   // pooled commission it would earn: live, with or without a signal.
   const local = React.useMemo(() => {
     const bySector = {};
+    const byCurrency = {};
     let transactions = 0; let units = 0; let revenue = 0;
     queue.forEach((item) => {
       const p = item.payload;
       const t = saleTotal(p);
+      // 7.18: what was actually taken, in the currency the passenger paid.
+      if ((p.sale_type || 'NORMAL') === 'NORMAL') {
+        const code = String(p.payment_currency || 'NPR').toUpperCase();
+        const paid = p.payment_amount !== undefined && p.payment_amount !== null ? Number(p.payment_amount) : (code === 'NPR' ? t : 0);
+        byCurrency[code] = (byCurrency[code] || 0) + (paid || 0);
+      }
       const u = p.sale_type === 'CANCELLATION' ? 0 : p.lines.reduce((a, l) => a + Number(l.quantity || 0), 0);
       const row = bySector[p.flight_id] || (bySector[p.flight_id] = { flight_id: p.flight_id, transactions: 0, units: 0, revenue_npr: 0 });
       row.transactions += 1; row.units += u; row.revenue_npr += t;
@@ -303,7 +317,7 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
       const pool = row.revenue_npr * rate;
       return { ...row, label: sectorLabel(row.flight_id), member_count: members, pool_npr: pool, share_npr: members ? pool / members : null };
     });
-    return { transactions, units, revenue_npr: revenue, pool_npr: revenue * rate, rate, sectors };
+    return { transactions, units, revenue_npr: revenue, pool_npr: revenue * rate, rate, sectors, byCurrency };
   }, [queue, products, bundles, flights, groups, summary]);
 
   function startEdit(item) {
@@ -614,6 +628,27 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
             <Metric label="Total so far" value={npr((summary?.total_sales_npr || 0) + local.revenue_npr)} tone="primary" />
             <Metric label={`Pool commission (${Math.round(local.rate * 100)}%)`} value={npr((summary?.total_commission_npr || 0) + local.pool_npr)} tone="success" />
           </View>
+          {(() => {
+            // Uploaded (server, this login) plus what is still on this phone.
+            const totals = {};
+            (summary?.currencies || []).forEach((c) => { totals[c.currency] = (totals[c.currency] || 0) + Number(c.amount || 0); });
+            Object.entries(local.byCurrency || {}).forEach(([c, a]) => { totals[c] = (totals[c] || 0) + a; });
+            const codes = Object.keys(totals).filter((c) => totals[c]).sort((a, b) => (a === 'NPR' ? -1 : b === 'NPR' ? 1 : a.localeCompare(b)));
+            return (
+              <View style={{ marginBottom: 10 }}>
+                <Text style={[styles.label, { marginBottom: 4 }]}>Currency actually collected</Text>
+                <View style={styles.wrap}>
+                  {codes.map((c) => (
+                    <Metric key={c} label={c} value={Number(totals[c]).toLocaleString('en-NP', { maximumFractionDigits: 2 })}
+                      sub={local.byCurrency?.[c] ? `${Number(local.byCurrency[c]).toLocaleString('en-NP', { maximumFractionDigits: 2 })} not uploaded yet` : undefined} />
+                  ))}
+                  {!codes.length && <Text style={styles.mono}>Nothing collected yet.</Text>}
+                </View>
+                <Text style={styles.mono}>This is the cash you should hand in, in each currency. It goes to the cash sheet by itself.</Text>
+                {!!openCash && <Button title="Open my cash sheet" tone="ghost" small style={{ alignSelf: 'flex-start', marginTop: 4 }} onPress={() => openCash((flights.find((f) => !f.my_completed_at) || {}).id)} />}
+              </View>
+            );
+          })()}
           {local.sectors.map((sec) => (
             <View key={sec.flight_id} style={[styles.listRow, { paddingVertical: 8 }]}>
               <View style={styles.rowBetween}>
@@ -886,6 +921,16 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
             {trip.status === 'REJECTED' && (
               <Banner tone="danger" message={`Sent back: ${trip.review_remarks || 'recount required'}`} />
             )}
+            {!trip.offline_built && (trip.devices || []).length > 1 && (
+              trip.all_synced ? (
+                <Banner tone="success" message={`All ${trip.devices.length} crew phones have synced. Sold and Expected count every phone's sales together.`} />
+              ) : (
+                <Banner tone="info" message={`Waiting for ${(trip.not_synced || []).join(', ')} to sync. Sold and Expected update by themselves as each phone connects.`} />
+              )
+            )}
+            {trip.offline_built && (
+              <Banner tone="warning" message="No signal: these figures are this phone's sales only. Connect to Wi-Fi to count every phone's sales." />
+            )}
             {otherDevices.length > 0 && !ownLogin && (
               <Banner
                 tone="info"
@@ -896,7 +941,8 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
 
             <View style={[styles.rowBetween, { marginBottom: 4 }]}>
               <Text style={[styles.label, { flex: 2, marginBottom: 0 }]}>Product</Text>
-              <Text style={[styles.label, { width: 48, textAlign: 'right', marginBottom: 0 }]}>Sold</Text>
+              <Text style={[styles.label, { width: 48, textAlign: 'right', marginBottom: 0 }]}>Loaded</Text>
+              <Text style={[styles.label, { width: 44, textAlign: 'right', marginBottom: 0 }]}>Sold</Text>
               <Text style={[styles.label, { width: 58, textAlign: 'right', marginBottom: 0 }]}>Expected</Text>
               <Text style={[styles.label, { width: 72, textAlign: 'right', marginBottom: 0 }]}>Counted</Text>
             </View>
@@ -908,10 +954,13 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 ? String(mine ?? item.declared_remaining ?? item.expected_remaining)
                 : typed === undefined ? String(expectedHere) : typed;
               const diff = Number(value || 0) - expectedHere;
+              const soldBy = Object.entries(item.sold_by_device || {}).filter(([, q]) => q);
               return (
-                <View key={item.product_id} style={[styles.rowBetween, { paddingVertical: 4 }]}>
+                <View key={item.product_id} style={{ paddingVertical: 4 }}>
+                <View style={styles.rowBetween}>
                   <Text style={{ flex: 2, fontSize: 13 }} numberOfLines={1}>{item.product_name}</Text>
-                  <Text style={{ width: 48, fontSize: 13, textAlign: 'right' }}>{item.sold_quantity}</Text>
+                  <Text style={{ width: 48, fontSize: 13, textAlign: 'right' }}>{item.loaded_quantity}</Text>
+                  <Text style={{ width: 44, fontSize: 13, textAlign: 'right' }}>{item.sold_quantity}</Text>
                   <Text style={{ width: 58, fontSize: 13, textAlign: 'right' }}>{otherDevices.length ? expectedHere : item.expected_remaining}</Text>
                   <TextInput
                     value={value}
@@ -932,6 +981,12 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                       borderColor: diff === 0 ? COLORS.border : COLORS.warning,
                     }]}
                   />
+                </View>
+                {soldBy.length > 1 && (
+                  <Text style={[styles.mono, { fontSize: 11 }]}>
+                    Sold: {soldBy.map(([d, q]) => `${d === user.employee_id ? 'you' : d} ${q}`).join(' + ')} = {item.sold_quantity}
+                  </Text>
+                )}
                 </View>
               );
             })}

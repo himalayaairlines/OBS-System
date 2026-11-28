@@ -416,7 +416,9 @@ function AppContent() {
     setPage('reports');
   };
 
-  const screenProps = { user, online, onQueueChange: refreshQueue, goToReports, goTo: setPage };
+  // 7.18: open the Cash page on one flight's sheet (from Sales or Sync).
+  const openCash = (flightId) => { setCashFocus(flightId || null); setPage('cash'); };
+  const screenProps = { user, online, onQueueChange: refreshQueue, goToReports, goTo: setPage, openCash };
 
   const banners = (
     <>

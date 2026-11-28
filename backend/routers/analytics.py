@@ -16,7 +16,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends
 from fastapi import HTTPException
 
-from database import COMMISSION_MODEL, COMMISSION_RATE, get_connection
+from database import COMMISSION_MODEL, COMMISSION_RATE, CREW_ROLES, get_connection
 from paging import PageParam, PageSizeParam, paginate_list, paginate_sql
 from security import (
     current_user, date_filters, permissions_for, requires, today_iso, validate_date,
@@ -612,6 +612,20 @@ def group_summary(user: dict, date: str | None = None):
                 WHERE {where} AND s.sale_type='NORMAL'""",
             params,
         ).fetchone()["c"]
+        # 7.18: the money actually taken, currency by currency (NPR, USD,
+        # AED...). On a crew login: what this login collected.
+        cur_where, cur_params = where, list(params)
+        if user["role"] in CREW_ROLES:
+            cur_where += " AND s.crew_id=?"
+            cur_params.append(user["employee_id"])
+        currencies = [dict(r) for r in connection.execute(
+            f"""SELECT COALESCE(s.transaction_currency, 'NPR') AS currency,
+                       ROUND(SUM(s.transaction_currency_amount), 2) AS amount,
+                       ROUND(SUM(s.npr_amount), 2) AS npr_value,
+                       COUNT(DISTINCT s.order_ref) AS transactions
+                FROM sales s JOIN flights f ON f.id = s.flight_id
+                WHERE {cur_where} AND s.sale_type='NORMAL'
+                GROUP BY 1 ORDER BY CASE currency WHEN 'NPR' THEN 0 ELSE 1 END, currency""", cur_params)]
     finally:
         connection.close()
 
@@ -643,6 +657,8 @@ def group_summary(user: dict, date: str | None = None):
         "transactions": transactions,
         "sectors": rendered,
         "crew": crew,
+        "currencies": currencies,
+        "currencies_scope": "mine" if user["role"] in CREW_ROLES else "all",
     }
 
 

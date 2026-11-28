@@ -22,7 +22,7 @@ const YEARS = Array.from({ length: 4 }, (_, i) => new Date().getFullYear() - i);
 const route = (f) => `${f.origin}→${f.destination}${f.original_destination ? ` (diverted, planned ${f.original_destination})` : ''}`;
 const when = (s) => String(s || '').replace('T', ' ').slice(0, 16);
 
-export default function FlightSalesScreen({ user, online }) {
+export default function FlightSalesScreen({ user, online, openCash }) {
   const canEdit = user.permissions?.includes('sales_edit');
   const [filter, setFilter] = useState({ year: new Date().getFullYear(), month: '', day: '', destination: '', flight: '' });
   const [destinations, setDestinations] = useState([]);
@@ -55,6 +55,7 @@ export default function FlightSalesScreen({ user, online }) {
         user={user}
         canEdit={canEdit}
         online={online}
+        openCash={openCash}
         onBack={() => { setSelected(null); flights.reload(); }}
       />
     );
@@ -163,7 +164,7 @@ export default function FlightSalesScreen({ user, online }) {
 /* ------------------------------------------------------------------ */
 /* One sector in full                                                  */
 /* ------------------------------------------------------------------ */
-function FlightDetail({ flightId, user, canEdit, online, onBack }) {
+function FlightDetail({ flightId, user, canEdit, online, onBack, openCash }) {
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState(null);
   const [message, setMessage] = useState(null);
@@ -363,16 +364,44 @@ function FlightDetail({ flightId, user, canEdit, online, onBack }) {
 
       {!!summary && (summary.by_seller?.length > 0 || summary.by_currency?.length > 0) && (
         <Card>
-          <SectionTitle title="By crew member and currency" description="Combo sales name the crew member who sold them; normal sales are pooled across the duty group." />
+          <SectionTitle title="By crew member" description="Combo sales name the crew member who sold them; normal sales are pooled across the duty group." />
           {(summary.by_seller || []).map((s) => (
             <Text key={`${s.seller_name}-${s.crew_member_id}`} style={[styles.mono, { marginTop: 4 }]}>
               {s.seller_name}: {s.transactions} transaction(s), {s.units} unit(s){s.combo_units ? ` (${s.combo_units} in combos)` : ''}, {npr(s.revenue_npr)}
             </Text>
           ))}
-          {!!summary.by_currency?.length && (
-            <Text style={[styles.mono, { marginTop: 8 }]}>
-              Paid in: {summary.by_currency.map((c) => `${c.currency} ${Number(c.amount).toLocaleString()} (${c.transactions})`).join(' · ')}
-            </Text>
+        </Card>
+      )}
+
+      {!!summary && (
+        <Card>
+          <SectionTitle
+            title="Currency actually collected"
+            description="The money taken on this sector in each currency (NPR, USD, AED…), and by which crew login. The cash sheet counts it against the cash handed in."
+            right={openCash ? <Button title="Open cash sheet" tone="secondary" small onPress={() => openCash(flightId)} /> : null}
+          />
+          {(summary.by_currency || []).map((c) => (
+            <View key={c.currency} style={[styles.rowBetween, { paddingVertical: 5 }]}>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: COLORS.text, width: 60 }}>{c.currency}</Text>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: COLORS.primary, flex: 1, textAlign: 'right' }}>
+                {Number(c.amount).toLocaleString('en-NP', { maximumFractionDigits: 2 })}
+              </Text>
+              <Text style={[styles.mono, { width: 170, textAlign: 'right' }]}>
+                {c.currency === 'NPR' ? '' : `= ${npr(c.revenue_npr)} · `}{c.transactions} sale(s)
+              </Text>
+            </View>
+          ))}
+          {!summary.by_currency?.length && <Text style={styles.empty}>No money collected on this sector yet.</Text>}
+          {!!summary.by_device_currency?.length && (
+            <View style={{ marginTop: 8 }}>
+              <Text style={[styles.label, { marginBottom: 2 }]}>By crew login</Text>
+              {Array.from(new Set(summary.by_device_currency.map((x) => x.device))).map((d) => (
+                <Text key={d} style={styles.mono}>
+                  {d}: {summary.by_device_currency.filter((x) => x.device === d)
+                    .map((x) => `${x.currency} ${Number(x.amount).toLocaleString('en-NP', { maximumFractionDigits: 2 })}`).join(' + ')}
+                </Text>
+              ))}
+            </View>
           )}
         </Card>
       )}

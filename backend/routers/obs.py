@@ -443,6 +443,24 @@ def _pending_entry(connection, root_id, user):
 
     recon["submitted"] = recon["status"] not in ("NOT_SUBMITTED", "WAITING")
     recon["my_submitted"] = user["employee_id"] in recon.get("submitted_devices", [])
+    # 7.18: every phone sells from the same trolley. Once their sales are on
+    # the server the figures above already count all of them (10 loaded,
+    # 2 + 1 sold on two phones -> 3 sold, 7 left). Show who sold what and
+    # which phones have not synced yet, so the crew know the figure is final.
+    leg_ids = [leg["id"] for leg in legs]
+    marks = ",".join("?" * len(leg_ids))
+    sold = {}
+    for r in connection.execute(
+            f"""SELECT product_id, crew_id, SUM(quantity) AS qty FROM sales
+                WHERE flight_id IN ({marks}) AND sale_type IN ('NORMAL','COMPLEMENTARY') AND product_id IS NOT NULL
+                GROUP BY product_id, crew_id""", leg_ids):
+        sold.setdefault(r["product_id"], {})[r["crew_id"]] = int(r["qty"] or 0)
+    for item in recon["items"]:
+        item["sold_by_device"] = sold.get(item["product_id"], {})
+    synced = [d for d in devices if all(trip_flow.leg_finished_for(connection, leg, d) for leg in legs)]
+    recon["synced_devices"] = synced
+    recon["not_synced"] = [d for d in devices if d not in synced]
+    recon["all_synced"] = not recon["not_synced"]
     return recon
 
 

@@ -470,6 +470,29 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/logs?page=1", "FIN001")[0], 403)
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", CREW[0])[0], 403)
 
+    def test_stock_return_counts_every_phone_once_synced(self):
+        # 10 loaded; phone A sells 2, phone B sells 1: every phone sees 3 sold, 7 left.
+        (leg,), product, price = self.trip("ONE_WAY", loaded=10, crew=CREW[:2])
+        self.open_leg(leg)
+        a, b = CREW[0], CREW[1]
+        self.offline_sale(a, leg, product, qty=2)
+        self.assertEqual(call("PUT", f"/flights/{leg['id']}/finish", a)[0], 200)
+        mine = [t for t in call("GET", "/reconciliations/pending", a)[1] if t["flight_id"] == leg["id"]][0]
+        self.assertEqual((mine["all_synced"], mine["not_synced"]), (False, [b]))
+        self.offline_sale(b, leg, product, qty=1, currency="USD")
+        self.assertEqual(call("PUT", f"/flights/{leg['id']}/finish", b)[0], 200)
+        for who in (a, b):
+            trip = [t for t in call("GET", "/reconciliations/pending", who)[1] if t["flight_id"] == leg["id"]][0]
+            item = [i for i in trip["items"] if i["product_id"] == product][0]
+            self.assertEqual((item["sold_quantity"], item["expected_remaining"]), (3, 7))
+            self.assertEqual(item["sold_by_device"], {a: 2, b: 1})
+            self.assertTrue(trip["all_synced"])
+        # The currency each login actually collected.
+        summary = call("GET", f"/sales/flights/{leg['id']}/summary", "MGT001")[1]
+        self.assertEqual({(x["device"], x["currency"]) for x in summary["by_device_currency"]}, {(a, "NPR"), (b, "USD")})
+        self.assertEqual({c["currency"] for c in summary["by_currency"]}, {"NPR", "USD"})
+
+
 
 # ---------------------------------------------------------------------------
 # Security sweep

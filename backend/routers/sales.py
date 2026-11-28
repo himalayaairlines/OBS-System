@@ -792,6 +792,13 @@ def flight_sales_summary(flight_id: int, user: dict = Depends(requires("sales_vi
             SELECT s.transaction_currency AS currency, COUNT(DISTINCT s.order_ref) AS transactions,
                    ROUND(SUM(s.transaction_currency_amount), 2) AS amount, ROUND(SUM(s.npr_amount), 2) AS revenue_npr
             FROM sales s WHERE {normal} GROUP BY s.transaction_currency ORDER BY revenue_npr DESC""", (flight_id,))]
+        # 7.18: the money each crew login actually collected, by currency.
+        by_device_currency = [dict(r) for r in connection.execute(f"""
+            SELECT s.crew_id AS device, s.transaction_currency AS currency, COUNT(DISTINCT s.order_ref) AS transactions,
+                   ROUND(SUM(s.transaction_currency_amount), 2) AS amount, ROUND(SUM(s.npr_amount), 2) AS revenue_npr,
+                   MAX(s.exchange_rate_to_npr) AS rate
+            FROM sales s WHERE {normal} GROUP BY 1, 2
+            ORDER BY 1, CASE s.transaction_currency WHEN 'NPR' THEN 0 ELSE 1 END, 2""", (flight_id,))]
         by_type = [dict(r) for r in connection.execute("""
             SELECT s.sale_type, COUNT(DISTINCT s.order_ref) AS transactions, SUM(s.quantity) AS units,
                    ROUND(SUM(s.npr_amount), 2) AS revenue_npr
@@ -821,7 +828,7 @@ def flight_sales_summary(flight_id: int, user: dict = Depends(requires("sales_vi
         "totals": {**dict(totals), "edits": edits},
         "by_product": by_product, "by_device": by_device, "by_seller": by_seller,
         "by_device_product": by_device_product, "diversions": diversions, "crew": crew,
-        "by_currency": by_currency, "by_type": by_type,
+        "by_currency": by_currency, "by_device_currency": by_device_currency, "by_type": by_type,
     }
 
 
