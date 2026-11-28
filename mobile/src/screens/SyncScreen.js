@@ -496,6 +496,21 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
 
       {message && <Notice message={message} />}
 
+      {/* 7.18: finishing the sector comes first on this page. */}
+      {isCrew && flights.filter((f) => legSellable(f) && !f.my_completed_at && String(f.flight_date || '') <= todayString())
+        .sort((a, b) => String(a.flight_date).localeCompare(String(b.flight_date)) || (a.direction === 'RETURN') - (b.direction === 'RETURN'))
+        .map((f) => (
+          <Card key={`finish-${f.id}`} style={{ borderColor: COLORS.warning, borderWidth: 1 }}>
+            <SectionTitle
+              title={`Finish this flight · ${f.flight_number} ${f.origin}\u2192${f.destination}`}
+              description={`${f.flight_date}${f.trip_type === 'ROUND_TRIP' ? (f.direction === 'RETURN' ? ' · second flight' : ' · first flight') : ''}. Press this when the sector is over: selling stops on it and the stock step below opens.`}
+            />
+            <Button title={finishing === f.id ? 'Finishing\u2026' : 'Finish this flight'} tone="warning"
+              onPress={() => finishSector(f)} disabled={!!finishing} />
+            {!online && <Text style={[styles.mono, { marginTop: 6 }]}>No signal: it is saved on this phone and uploads with your sales on Wi-Fi.</Text>}
+          </Card>
+        ))}
+
       {!isInventory && (
       <Card>
         <SectionTitle
@@ -867,20 +882,6 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
         )}
       </Card>
       )}
-
-      {isCrew && flights.filter((f) => legSellable(f) && !f.my_completed_at && String(f.flight_date || '') <= todayString())
-        .sort((a, b) => String(a.flight_date).localeCompare(String(b.flight_date)) || (a.direction === 'RETURN') - (b.direction === 'RETURN'))
-        .map((f) => (
-          <Card key={`finish-${f.id}`} style={{ borderColor: COLORS.warning, borderWidth: 1 }}>
-            <SectionTitle
-              title={`Finish this flight · ${f.flight_number} ${f.origin}\u2192${f.destination}`}
-              description={`${f.flight_date}${f.trip_type === 'ROUND_TRIP' ? (f.direction === 'RETURN' ? ' · second flight' : ' · first flight') : ''}. Press this when the sector is over: selling stops on it and the stock step below opens.`}
-            />
-            <Button title={finishing === f.id ? 'Finishing\u2026' : 'Finish this flight'} tone="warning"
-              onPress={() => finishSector(f)} disabled={!!finishing} />
-            {!online && <Text style={[styles.mono, { marginTop: 6 }]}>No signal: it is saved on this phone and uploads with your sales on Wi-Fi.</Text>}
-          </Card>
-        ))}
 
       {isCrew && (() => {
         // 7.18: the count after the first sector of a round trip, on this page.

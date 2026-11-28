@@ -707,46 +707,6 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
       )}
       {message && <Notice message={message} />}
 
-      {!!flight && flight.status !== 'CLOSED' && !flight.my_completed_at && (
-        <Card tight>
-          <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
-            <View style={{ flex: 1, minWidth: 180 }}>
-              <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }}>
-                {flight.flight_number} · {flight.origin}→{flight.destination}
-              </Text>
-              {!!flight.original_destination && (
-                <Text style={[styles.mono, { color: COLORS.warning }]}>Diverted — planned destination {flight.original_destination}</Text>
-              )}
-            </View>
-            <Button title={diversionOpen ? 'Close diversion' : 'Diversion'} tone={diversionOpen ? 'ghost' : 'warning'} small
-              onPress={() => setDiversionOpen((v) => !v)} />
-          </View>
-          {diversionOpen && (
-            <View style={{ marginTop: 10 }}>
-              <Text style={[styles.mono, { marginBottom: 8 }]}>
-                Use this when the aircraft lands somewhere other than {flight.destination}. The sector's destination changes to the
-                diversion airport; the original destination is kept and everyone sees the change with your remarks.
-              </Text>
-              <View style={[styles.row, styles.gap8, { flexWrap: 'wrap' }]}>
-                <View style={{ flex: 1, minWidth: 120 }}>
-                  <Field label="Diverted to (airport code)" value={diversion.diverted_to} autoCapitalize="characters" maxLength={3}
-                    onChangeText={(v) => setDiversion((d) => ({ ...d, diverted_to: v.replace(/[^A-Za-z]/g, '').toUpperCase() }))} placeholder="e.g. MCT" />
-                </View>
-                <View style={{ flex: 1, minWidth: 120 }}>
-                  <Field label="Time (local, optional)" value={diversion.diverted_at} maxLength={40}
-                    onChangeText={(v) => setDiversion((d) => ({ ...d, diverted_at: v }))} placeholder="e.g. 14:35" />
-                </View>
-              </View>
-              <Field label="Reason" value={diversion.reason} maxLength={200}
-                onChangeText={(v) => setDiversion((d) => ({ ...d, reason: v }))} placeholder="Weather, medical, technical…" />
-              <Field label="Remarks (mandatory)" value={diversion.remarks} multiline maxLength={500}
-                onChangeText={(v) => setDiversion((d) => ({ ...d, remarks: v }))} placeholder="What happened" />
-              <Button title="Record diversion" tone="danger" onPress={saveDiversion} />
-            </View>
-          )}
-        </Card>
-      )}
-
       <Card>
         {/* While selling, the whole flight section folds into this bar once the
             aircraft, PAX load and crew are saved; tap it to see or correct them. */}
@@ -895,20 +855,48 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
             <Text style={[styles.mono, { marginTop: 6 }]}>
               Aircraft, PAX load and the crew list are saved together. Once all three are in, this section hides itself.
             </Text>
+            {/* 7.18: the diversion lives inside the flight info, out of the way while selling. */}
+            <View style={styles.divider} />
+            <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
+              <View style={{ flex: 1, minWidth: 180 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }}>Diversion</Text>
+                <Text style={styles.mono}>
+                  {flight.original_destination
+                    ? `Diverted — planned destination ${flight.original_destination}, now ${flight.destination}.`
+                    : `Only if the aircraft lands somewhere other than ${flight.destination}.`}
+                </Text>
+              </View>
+              <Button title={diversionOpen ? 'Close' : 'Record a diversion'} tone={diversionOpen ? 'ghost' : 'warning'} small
+                onPress={() => setDiversionOpen((v) => !v)} />
+            </View>
+          {diversionOpen && (
+            <View style={{ marginTop: 10 }}>
+              <Text style={[styles.mono, { marginBottom: 8 }]}>
+                Use this when the aircraft lands somewhere other than {flight.destination}. The sector's destination changes to the
+                diversion airport; the original destination is kept and everyone sees the change with your remarks.
+              </Text>
+              <View style={[styles.row, styles.gap8, { flexWrap: 'wrap' }]}>
+                <View style={{ flex: 1, minWidth: 120 }}>
+                  <Field label="Diverted to (airport code)" value={diversion.diverted_to} autoCapitalize="characters" maxLength={3}
+                    onChangeText={(v) => setDiversion((d) => ({ ...d, diverted_to: v.replace(/[^A-Za-z]/g, '').toUpperCase() }))} placeholder="e.g. MCT" />
+                </View>
+                <View style={{ flex: 1, minWidth: 120 }}>
+                  <Field label="Time (local, optional)" value={diversion.diverted_at} maxLength={40}
+                    onChangeText={(v) => setDiversion((d) => ({ ...d, diverted_at: v }))} placeholder="e.g. 14:35" />
+                </View>
+              </View>
+              <Field label="Reason" value={diversion.reason} maxLength={200}
+                onChangeText={(v) => setDiversion((d) => ({ ...d, reason: v }))} placeholder="Weather, medical, technical…" />
+              <Field label="Remarks (mandatory)" value={diversion.remarks} multiline maxLength={500}
+                onChangeText={(v) => setDiversion((d) => ({ ...d, remarks: v }))} placeholder="What happened" />
+              <Button title="Record diversion" tone="danger" onPress={saveDiversion} />
+            </View>
+          )}
             </>
             )}
             </>
             )}
 
-            {selling && infoOpen && (
-              <>
-                <View style={styles.divider} />
-                <Button title="Sector over? Finish it on Sync & Return Stock" tone="warning" small onPress={() => goTo?.('sync')} />
-                <Text style={[styles.mono, { marginTop: 6 }]}>
-                  Finishing the flight, the remaining stock and the final return are on the Sync & Return Stock page. The cabin forms are on the Reports page and can be filled in at any time.
-                </Text>
-              </>
-            )}
 
             {!selling && !!trip && (
               <>
@@ -1143,15 +1131,6 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
               <Button title="Clear cart" tone="ghost" small style={{ marginTop: 8 }} onPress={() => setCart({})} />
             )}
           </Card>
-          {!infoOpen && (
-            <Button
-              title="Sector over? Finish it on Sync & Return Stock"
-              tone="warning"
-              small
-              style={{ marginBottom: 12 }}
-              onPress={() => goTo?.('sync')}
-            />
-          )}
         </>
       )}
 
