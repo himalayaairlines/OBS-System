@@ -369,7 +369,25 @@ class CrewSystemTests(unittest.TestCase):
             "crew_account": b, "section": "collection", "denominations": {}})[0], 403)
         self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "FIN001", {
             "crew_account": a, "section": "collection", "denominations": {}})[0], 403)
-        self.assertEqual(call("GET", f"/cash/flights/{leg['id']}", "FIN001")[0], 200)
+        status, fin = call("GET", f"/cash/flights/{leg['id']}", "FIN001")
+        self.assertEqual(status, 200)
+        # Finance does not see the floating cash; everyone else does.
+        self.assertFalse(fin["sees_float"])
+        self.assertEqual([x for x in fin["blocks"] if x["crew_account"] == a][0]["float_open_total"], 0)
+        self.assertNotIn("FLOATING CASH BALANCE", call("GET", f"/cash/flights/{leg['id']}/print", "FIN001")[1])
+        crew_view = call("GET", f"/cash/flights/{leg['id']}", a)[1]
+        self.assertEqual([x for x in crew_view["blocks"] if x["crew_account"] == a][0]["float_open_total"], 4625)
+        # The floating cash is entered by Inventory or the administrator, not by crew or Management.
+        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", b, {
+            "crew_account": b, "section": "float_open", "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "MGT001", {
+            "crew_account": b, "section": "float_open", "denominations": {"100": 1}})[0], 403)
+        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
+            "crew_account": b, "section": "float_open", "denominations": {"100": 10}})
+        self.assertEqual(status, 200, sheet)
+        # Saved once: Inventory can no longer change it.
+        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "INV001", {
+            "crew_account": b, "section": "float_open", "denominations": {"100": 11}})[0], 400)
         self.assertEqual(call("GET", f"/cash/flights/{leg['id']}", "10295")[0], 403)
         # A saves a collection that is NPR 100 short.
         short = int(price * 3) - 100

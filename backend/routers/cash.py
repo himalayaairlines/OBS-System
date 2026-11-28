@@ -105,6 +105,19 @@ def _may_view(user):
     return bool(permissions_for(user["role"]) & {"cash", "cash_view"})
 
 
+FLOAT_SECTIONS = ("float_open", "float_close")
+
+
+def _may_float(user):
+    """Inventory and the administrator enter the floating cash."""
+    return "cash_float" in permissions_for(user["role"])
+
+
+def _sees_float(user):
+    """Everyone with the cash page sees the floating cash, except Finance."""
+    return _may_fill(user)
+
+
 def _may_fill(user):
     return "cash" in permissions_for(user["role"])
 
@@ -213,9 +226,11 @@ def _block(row, system, commission, flight_status, sheet_status, user):
     approved = sheet_status == "APPROVED"
     editable = {s: (admin or (not saved[s] and not approved)) and _may_fill(user) for s in SECTIONS}
     if user["role"] in CREW_ROLES and row["crew_account"] != user["employee_id"]:
-        # A crew member fills their own block; the floating cash may be filled
-        # by whoever hands it out, which is not normally a crew member.
+        # A crew member fills their own collection only.
         editable = {s: False for s in SECTIONS}
+    # The floating cash is entered by Inventory (or the administrator) only.
+    for s in FLOAT_SECTIONS:
+        editable[s] = editable[s] and _may_float(user)
     return {
         "id": row["id"], "crew_account": row["crew_account"], "crew_name": row["crew_name"],
         "staff_no": row["staff_no"], "remarks": row["remarks"],
@@ -284,6 +299,15 @@ def _render(connection, flight, user):
     }
     events = [dict(r) for r in connection.execute(
         "SELECT * FROM cash_sheet_events WHERE sheet_id=? ORDER BY id DESC", (sheet["id"],))] if sheet else []
+    sees_float = _sees_float(user)
+    if not sees_float:
+        # Finance sees the collection, not the floating cash.
+        for b in blocks:
+            for key in ("float_open", "float_close"):
+                b[key], b[f"{key}_total"], b[f"{key}_by"], b[f"{key}_at"] = {}, 0, None, None
+            b["saved"] = {**b["saved"], "float_open": False, "float_close": False}
+        totals["float_open"] = totals["float_close"] = 0
+        events = [e for e in events if not any(f'"section": "{s}"' in (e.get("detail") or "") for s in FLOAT_SECTIONS)]
     alerts = [dict(r) for r in connection.execute(
         "SELECT * FROM cash_alerts WHERE sheet_id=? ORDER BY id DESC", (sheet["id"],))] if sheet else []
     perms = permissions_for(user["role"])
@@ -300,7 +324,8 @@ def _render(connection, flight, user):
             a for a in _rostered(connection, flight["id"]) if a not in {r["device"] for r in connection.execute(
                 "SELECT device FROM trip_device_state WHERE flight_id=? AND finished_at IS NOT NULL", (flight["id"],))}],
         "totals": totals, "events": events, "alerts": alerts,
-        "may_fill": _may_fill(user), "may_approve": "cash_approve" in perms and status != "APPROVED",
+        "may_fill": _may_fill(user), "may_float": _may_float(user), "sees_float": sees_float,
+        "may_approve": "cash_approve" in perms and status != "APPROVED",
         "is_admin": _is_admin(user),
     }
 
@@ -454,6 +479,8 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
     section = data.section.strip().lower()
     if section not in SECTIONS:
         raise HTTPException(status_code=400, detail="Unknown part of the cash sheet.")
+    if section in FLOAT_SECTIONS and not _may_float(user):
+        raise HTTPException(status_code=403, detail="The floating cash is entered by Inventory or the administrator.")
     account = data.crew_account.strip().upper()
     remarks = (data.remarks or "").strip() or None
     connection = get_connection()
@@ -679,7 +706,7 @@ tr.t td{{font-weight:bold}}.tot{{margin:4px 0}}.diff{{color:#b00}}.sig{{color:#5
 <div class=head><div><h1>Cash Sheet</h1>
 <div>{e(f['flight_number'])} &middot; {e(f['origin'])}-{e(f['destination'])} &middot; {e(f['flight_date'])}</div></div>
 <div>S.N {e(data['sn'] or '-')}<br>Status: {e(data['status'])}{(' by ' + e(data['approved_by'])) if data['approved_by'] else ''}</div></div>
-<section><h2>FLOATING CASH BALANCE (NPR)</h2><div class=row>{floats or '<p>No crew entered yet.</p>'}</div></section>
+{f"<section><h2>FLOATING CASH BALANCE (NPR)</h2><div class=row>{floats or '<p>No crew entered yet.</p>'}</div></section>" if data['sees_float'] else ''}
 <section><h2>CASH SALES COLLECTION</h2>{''.join(blocks) or '<p>No crew entered yet.</p>'}</section>
 <section><h2>Grand Total ({' + '.join(f'Crew {i}' for i in range(1, len(data['blocks']) + 1)) or 'all crew'})</h2><p class=tot>Total cash collected (NPR): <b>{money(t['collected'])}</b> &nbsp;
 Crew commission: <b>{money(t['commission'])}</b> &nbsp; Net cash: <b>{money(t['net_cash'])}</b> &nbsp;

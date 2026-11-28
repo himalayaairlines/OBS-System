@@ -59,6 +59,9 @@ ROLE_PERMISSIONS = {
         # 7.18: read the cabin reports (no editing), the cash sheets
         # (fill the floating cash, approve sheets).
         "reports_view", "cash", "cash_approve",
+        # 7.18: the floating cash is handed out and entered by Inventory
+        # (and the administrator, who holds every permission).
+        "cash_float",
     },
     # Management oversee and correct; they do not sell, so no crew sales screen.
     # `groups_manage` is the post-lock amendment of a duty group, with remarks.

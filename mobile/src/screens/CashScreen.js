@@ -80,7 +80,9 @@ export default function CashScreen({ user, online, focusFlightId, onFocused, onA
   const rows = pager.items || [];
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
-      <PageHeader title="Cash" description="Floating cash and cash sales collection, sector by sector." />
+      <PageHeader title="Cash" description={(user.permissions || []).includes('cash_float')
+        ? 'Select a flight to enter the floating cash of its crew, or to see its cash sales collection.'
+        : 'Floating cash and cash sales collection, sector by sector.'} />
       {message && <Notice message={message} />}
       {online === false && <Banner tone="warning" message="The cash sheets need a connection." />}
 
@@ -165,14 +167,14 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
     const pendingBlocks = (data.pending_crew || []).map((p) => {
       const sold = (data.unblocked_sales || []).find((u) => u.crew_account === p.crew_account);
       const mine = !isCrew || p.crew_account === user.employee_id;
-      const can = data.may_fill && mine && (!approvedSheet || data.is_admin);
+      const can = data.may_fill && (mine || data.may_float) && (!approvedSheet || data.is_admin);
       return {
         ...p, id: `new-${p.crew_account}`, isNew: true,
         float_open: {}, float_close: {}, npr_collect: {}, fcy_collect: [],
         float_open_total: 0, float_close_total: 0, npr_total: 0, fcy_npr_total: 0, total_collected: 0,
         commission: 0, net_cash: 0, differences: [],
         saved: { float_open: false, float_close: false, collection: false },
-        editable: { float_open: can, float_close: can, collection: can },
+        editable: { float_open: can && !!data.may_float, float_close: can && !!data.may_float, collection: can },
         system: sold || { currencies: {}, npr_value: 0, transactions: 0 },
         system_suggestion: {
           fcy: Object.entries(sold?.currencies || {}).filter(([c]) => c !== 'NPR').map(([c, v]) => ({ currency: c, amount: v.amount, rate: v.rate })),
@@ -333,11 +335,13 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
 
       {/* Same order as the paper form: floating cash of every crew side by
           side, then each crew's cash sales collection, then the grand total. */}
+      {data.sees_float && (
       <Card>
         <Text style={paper.heading}>FLOATING CASH BALANCE (NPR)</Text>
         <Text style={[styles.mono, { marginBottom: 8 }]}>
-          The opening balance is saved before the flight and the closing balance after it, each on its own.
-          Once saved it cannot be changed (only the administrator can correct it, with remarks).
+          Entered by Inventory (or the administrator): the opening balance before the flight and the closing
+          balance after it, each saved on its own. It can be changed until it is saved; after that only the
+          administrator can correct it, with remarks.
         </Text>
         <View style={paper.wrapRow}>
           {blocks.map((block, index) => (
@@ -351,8 +355,9 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             </View>
           ))}
         </View>
-        {!blocks.length && <Text style={styles.empty}>No crew is assigned to this sector yet. Inventory assigns the crew first.</Text>}
+        {!blocks.length && <Text style={styles.empty}>No crew is assigned to this sector yet. Assign the crew on the Inventory page first, then enter their floating cash here.</Text>}
       </Card>
+      )}
 
       <Card>
         <Text style={paper.heading}>CASH SALES COLLECTION</Text>
@@ -379,7 +384,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         <TotalRow label={`Crew Commission (${(data.commission_rate * 100).toFixed(0)}%)`} value={data.totals.commission} />
         <TotalRow label="Net Cash" value={data.totals.net_cash} strong />
         <Text style={[styles.mono, { marginTop: 6 }]}>
-          Floating cash: opening {money(data.totals.float_open)} · closing {money(data.totals.float_close)} · sales recorded by the phones {money(data.totals.system_npr_value)}
+          {data.sees_float ? `Floating cash: opening ${money(data.totals.float_open)} · closing ${money(data.totals.float_close)} · ` : ''}Sales recorded by the phones {money(data.totals.system_npr_value)}
         </Text>
       </Card>
 
