@@ -320,6 +320,7 @@ function ItemsTab({ menu, reload }) {
     },
     { key: 'section', label: 'Section', flex: 1.2, render: (i) => sectionName[i.section_id] || '—' },
     { key: 'price', label: 'Price', flex: 1, align: 'right', render: (i) => money(i.price, currency) },
+    { key: 'likes', label: 'Loved', flex: 0.7, align: 'right', render: (i) => (i.likes ? `\u2665 ${i.likes}` : '\u2014') },
     { key: 'active', label: 'Status', flex: 0.9, render: (i) => <Pill tone={i.active ? 'success' : 'muted'} label={i.active ? 'Shown' : 'Hidden'} /> },
     { key: 'actions', label: '', flex: 1.3, align: 'right', render: (i) => <RowActions onEdit={() => setEditing(toForm(i))} onDelete={() => remove(i)} /> },
   ];

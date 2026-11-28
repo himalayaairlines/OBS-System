@@ -333,8 +333,14 @@ export default function DashboardScreen({ user }) {
 
       <Reveal index={4}>
         <Card>
-          <SectionTitle title="Daily revenue trend" />
-          <LineChartView data={data.trend.map((point) => ({ label: point.day, value: point.revenue }))} format={compact} />
+          <SectionTitle title="Daily revenue trend" description={data.prev_label ? `Tap a day for its figures. The dashed line is ${data.prev_label}, day by day.` : 'Tap a day for its figures.'} />
+          <LineChartView
+            data={data.trend.map((point) => ({ label: point.day, value: point.revenue }))}
+            compare={(data.trend_prev || []).length > 1 ? data.trend_prev.map((p) => ({ label: p.day, value: p.revenue })) : null}
+            labels={data.prev_label ? ['This period', data.prev_label] : null}
+            format={compact}
+            fullFormat={npr}
+          />
         </Card>
       </Reveal>
 
@@ -528,7 +534,9 @@ function RoutesCard({ data }) {
     <Card>
       <SectionTitle title="Revenue by route" />
       <Text style={[styles.mono, { marginTop: -6, marginBottom: 8, fontSize: 11 }]}>from {hub} to – and back (both directions together)</Text>
-      <BarChart data={stations.slice(0, 8).map((s) => ({ label: s.station, value: s.revenue }))} format={compact} />
+      <BarChart data={stations.slice(0, 8).map((s) => ({ label: s.station, value: s.revenue }))} format={compact} fullFormat={npr}
+        onBarPress={(item) => setOpen(item.label)} />
+      <Text style={[styles.mono, { fontSize: 11, textAlign: 'center' }]}>Tap a bar for its figure; tap it again to open the route.</Text>
       {stations.map((s) => {
         const isOpen = open === s.station;
         const legs = (data.flights || []).filter((f) => f.station === s.station);

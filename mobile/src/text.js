@@ -12,6 +12,24 @@ import React from 'react';
 import { Platform, StyleSheet, Text as RNText, TextInput as RNTextInput } from 'react-native';
 
 import { nativeFamily } from './fonts';
+import { getPrefs } from './prefs';
+import { translate } from './i18n/app';
+
+/* 7.18: the chosen language and text size apply to every Text in the app. */
+function translated(children, lang) {
+  if (lang === 'en' || children == null) return children;
+  if (typeof children === 'string') return translate(children, lang);
+  if (Array.isArray(children)) return children.map((c) => (typeof c === 'string' ? translate(c, lang) : c));
+  return children;
+}
+
+function scaled(style, factor) {
+  if (factor === 1) return style;
+  const flat = StyleSheet.flatten(style) || {};
+  if (!flat.fontSize) return style;
+  return [style, { fontSize: Math.round(flat.fontSize * factor * 10) / 10,
+    ...(flat.lineHeight ? { lineHeight: Math.round(flat.lineHeight * factor) } : {}) }];
+}
 
 function withWorkSans(style) {
   const flat = StyleSheet.flatten(style) || {};
@@ -23,13 +41,28 @@ function withWorkSans(style) {
   return [style, { fontFamily: family, fontWeight: 'normal' }];
 }
 
-function WorkSansText(props) {
-  return <RNText {...props} style={withWorkSans(props.style)} />;
-}
+const AppText = React.forwardRef(function AppText(props, ref) {
+  const { language, textScale } = getPrefs();
+  const style = scaled(props.style, textScale);
+  return (
+    <RNText {...props} ref={ref} style={Platform.OS === 'web' ? style : withWorkSans(style)}>
+      {translated(props.children, language)}
+    </RNText>
+  );
+});
 
-function WorkSansTextInput(props) {
-  return <RNTextInput {...props} style={withWorkSans(props.style)} />;
-}
+const AppTextInput = React.forwardRef(function AppTextInput(props, ref) {
+  const { language, textScale } = getPrefs();
+  const style = scaled(props.style, textScale);
+  return (
+    <RNTextInput
+      {...props}
+      ref={ref}
+      placeholder={typeof props.placeholder === 'string' ? translate(props.placeholder, language) : props.placeholder}
+      style={Platform.OS === 'web' ? style : withWorkSans(style)}
+    />
+  );
+});
 
-export const Text = Platform.OS === 'web' ? RNText : WorkSansText;
-export const TextInput = Platform.OS === 'web' ? RNTextInput : WorkSansTextInput;
+export const Text = AppText;
+export const TextInput = AppTextInput;

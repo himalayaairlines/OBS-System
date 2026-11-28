@@ -145,6 +145,26 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
             params,
         ).fetchall()
         trend = [{"day": r["day"], "revenue": round(float(r["revenue"] or 0), 2)} for r in trend_rows]
+        # 7.18: the period before, day by day, drawn on the same chart.
+        prev_label, trend_prev = None, []
+        if year:
+            y, m, d = int(year), int(month) if month else None, int(day) if day else None
+            if d and m:
+                import datetime as _dt
+                pd = _dt.date(y, m, d) - _dt.timedelta(days=1)
+                py, pm, pdd = pd.year, pd.month, pd.day
+            elif m:
+                py, pm, pdd = (y - 1, 12, None) if m == 1 else (y, m - 1, None)
+            else:
+                py, pm, pdd = y - 1, None, None
+            pc, pp = _flight_conditions(py, pm, pdd, destination)
+            pwhere = ("WHERE " + " AND ".join(pc)) if pc else ""
+            trend_prev = [{"day": r["day"], "revenue": round(float(r["revenue"] or 0), 2)} for r in connection.execute(
+                f"""SELECT f.flight_date AS day,
+                           COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.npr_amount END),0) AS revenue
+                    FROM flights f LEFT JOIN sales s ON s.flight_id = f.id {pwhere}
+                    GROUP BY f.flight_date ORDER BY f.flight_date""", pp)]
+            prev_label = (f"{py:04d}-{pm:02d}-{pdd:02d}" if pdd else f"{py:04d}-{pm:02d}" if pm else str(py))
 
         currency_rows = connection.execute(
             f"""SELECT s.transaction_currency AS currency,
@@ -208,6 +228,7 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
         "products": products,
         "routes": routes,
         "trend": trend,
+        "trend_prev": trend_prev, "prev_label": prev_label,
         "currencies": currencies,
         "destinations": destinations,
     }

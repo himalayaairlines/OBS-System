@@ -22,12 +22,14 @@ const YEARS = Array.from({ length: 4 }, (_, i) => new Date().getFullYear() - i);
 const route = (f) => `${f.origin}→${f.destination}${f.original_destination ? ` (diverted, planned ${f.original_destination})` : ''}`;
 const when = (s) => String(s || '').replace('T', ' ').slice(0, 16);
 
-export default function FlightSalesScreen({ user, online, openCash }) {
+export default function FlightSalesScreen({ user, online, openCash, focusFlightId, onFocused }) {
   const canEdit = user.permissions?.includes('sales_edit');
   const [filter, setFilter] = useState({ year: new Date().getFullYear(), month: '', day: '', destination: '', flight: '' });
   const [destinations, setDestinations] = useState([]);
   const [picker, setPicker] = useState(null);
-  const [selected, setSelected] = useState(null);     // flight id opened in full
+  const [selected, setSelected] = useState(focusFlightId || null);     // flight id opened in full
+  // 7.18: opened from the search box on one flight.
+  useEffect(() => { if (focusFlightId) { setSelected(focusFlightId); onFocused?.(); } }, [focusFlightId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [message, setMessage] = useState(null);
 
   const query = useMemo(() => {

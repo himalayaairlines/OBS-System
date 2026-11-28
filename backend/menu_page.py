@@ -109,6 +109,8 @@ footer .hr{height:1px;background:var(--line);margin:0 0 12px}
 .ov .back{border:0;background:rgba(255,255,255,.18);color:#fff;height:44px;border-radius:22px;padding:0 16px 0 12px;font:700 15px/1 inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .ov .back svg{width:20px;height:20px}
 .ov .big img{max-height:52vh;object-fit:contain!important}
+.ov .big .like{margin-top:14px;border:1px solid #F1C4BF;background:#FFF5F3;color:#C2255C;font:700 15px/1 inherit;padding:11px 16px;border-radius:999px;cursor:pointer}
+.ov .big .like.on{background:#C2255C;color:#fff;border-color:#C2255C}
 .ov .big .back2{margin-top:16px;width:100%;border:1px solid var(--line);background:#fff;color:var(--green);font:700 15px/1 inherit;padding:13px;border-radius:999px;cursor:pointer}
 .ov .pick{max-width:min(92vw,420px);width:100%;background:var(--card);border-radius:18px;padding:18px}
 .ov .pick h3{margin:0 0 6px;color:var(--green);font-size:19px}
@@ -160,8 +162,8 @@ footer .hr{height:1px;background:var(--line);margin:0 0 12px}
 <div class="ov" id="ov"><div class="top2"><button class="back" id="bk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span id="bkl">Back</span></button><button class="x" id="x" aria-label="Close">×</button></div><div class="body" id="ovb"></div></div>
 <script>
 (function(){
-var D=__DATA__, M="__MEDIA__";
-var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin crew.",dl:"Download Menu",back:"Back",
+var D=__DATA__, M="__MEDIA__", LIKE="__LIKE__";
+var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin crew.",dl:"Download Menu",back:"Back",like:"Loved it",liked:"You loved this",
             pick:"Download the menu",pickp:"Choose the format you like.",pdf:"PDF document",pdfd:"Posters and the full price list (English & 中文)",
             png:"Picture (PNG)",pngd:"One picture of the whole menu in this language",making:"Preparing the picture…",offer:"Offer",
             how:"How Koseli Works",
@@ -169,7 +171,7 @@ var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin cre
             s1:"1. Explore the Menu",s1d:"Discover our selection of snacks, drinks, souvenirs and more.",
             s2:"2. Purchase at Counter",s2d:"Pre-purchase your favourites at the sales counter.",
             s3:"3. Show Receipt & Enjoy",s3d:"Present your receipt onboard and enjoy your items inflight."},
-        ne:{all:"सबै",empty:"मेनु अद्यावधिक हुँदैछ। कृपया केबिन क्रुलाई सोध्नुहोस्।",dl:"मेनु डाउनलोड",back:"पछाडि",
+        ne:{all:"सबै",empty:"मेनु अद्यावधिक हुँदैछ। कृपया केबिन क्रुलाई सोध्नुहोस्।",dl:"मेनु डाउनलोड",back:"पछाडि",like:"मन पर्‍यो",liked:"तपाईंलाई मन पर्‍यो",
             pick:"मेनु डाउनलोड गर्नुहोस्",pickp:"मनपर्ने ढाँचा छान्नुहोस्।",pdf:"PDF फाइल",pdfd:"पोस्टर र पूरा मूल्य सूची (English & 中文)",
             png:"तस्बिर (PNG)",pngd:"यो भाषामा पूरा मेनुको एउटै तस्बिर",making:"तस्बिर तयार हुँदैछ…",offer:"अफर",
             how:"कोसेली कसरी काम गर्छ",
@@ -177,7 +179,7 @@ var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin cre
             s1:"१. मेनु हेर्नुहोस्",s1d:"खाजा, पेय, उपहार सामग्री र अरू धेरै।",
             s2:"२. काउन्टरमा किन्नुहोस्",s2d:"बिक्री काउन्टरमा मनपर्ने सामान अग्रिम किन्नुहोस्।",
             s3:"३. रसिद देखाउनुहोस्",s3d:"विमानमा रसिद देखाएर आफ्नो सामान लिनुहोस्।"},
-        zh:{all:"全部",empty:"菜单正在更新，请咨询乘务员。",dl:"下载菜单",back:"返回",
+        zh:{all:"全部",empty:"菜单正在更新，请咨询乘务员。",dl:"下载菜单",back:"返回",like:"喜欢",liked:"您喜欢这个",
             pick:"下载菜单",pickp:"请选择格式。",pdf:"PDF 文件",pdfd:"海报和完整价目表（English & 中文）",
             png:"图片 (PNG)",pngd:"当前语言的完整菜单图片",making:"正在生成图片…",offer:"优惠",
             how:"Koseli 如何使用",
@@ -240,9 +242,11 @@ function open(html){ovb.innerHTML=html;ov.className="ov open";history.pushState(
 function close(){ov.className="ov";ovb.innerHTML=""}
 /* The item in full: picture, name, price, description. Nothing to press — the
    purchase is made at the sales counter, so there is no quantity or basket. */
+function liked(id){try{return localStorage.getItem("koseli-like-"+id)==="1"}catch(e){return false}}
+function likeButton(it){if(!LIKE)return"";var on=liked(it.id);return '<button class="like'+(on?' on':'')+'" data-like="'+it.id+'">'+(on?'\u2665 '+esc(U("liked")):'\u2661 '+esc(U("like")))+'</button>'}
 function detail(it){
   var other=lang==="en"?it.name_zh:it.name_en;
-  return '<div class="big" data-detail="'+it.id+'">'+(it.photo?'<img src="'+M+esc(it.photo)+'" alt="'+esc(t(it,"name"))+'">':'')+'<div class="tx"><div class="nm">'+esc(t(it,"name"))+'</div>'+(other&&other!==t(it,"name")?'<div class="nm2">'+esc(other)+'</div>':'')+'<div class="pr">'+esc(price(it.price))+'</div>'+(t(it,"desc")?'<div class="ds">'+esc(t(it,"desc"))+'</div>':'')+'<button class="back2" data-back="1">\u2190 '+esc(U("back"))+'</button></div></div>';
+  return '<div class="big" data-detail="'+it.id+'">'+(it.photo?'<img src="'+M+esc(it.photo)+'" alt="'+esc(t(it,"name"))+'">':'')+'<div class="tx"><div class="nm">'+esc(t(it,"name"))+'</div>'+(other&&other!==t(it,"name")?'<div class="nm2">'+esc(other)+'</div>':'')+'<div class="pr">'+esc(price(it.price))+'</div>'+(t(it,"desc")?'<div class="ds">'+esc(t(it,"desc"))+'</div>':'')+likeButton(it)+'<button class="back2" data-back="1">\u2190 '+esc(U("back"))+'</button></div></div>';
 }
 document.addEventListener("click",function(e){
   var el=e.target.closest("button");if(!el)return;
@@ -251,6 +255,11 @@ document.addEventListener("click",function(e){
   if(el.hasAttribute("data-id")){open(detail(byId[el.getAttribute("data-id")]));return}
   if(el.id==="x"||el.id==="bk"||el.hasAttribute("data-back")){history.back();return}
   if(el.hasAttribute("data-png")){makePicture(el);return}
+  if(el.hasAttribute("data-like")){var id=el.getAttribute("data-like");if(liked(id))return;
+    el.className="like on";el.textContent="\u2665 "+U("liked");
+    try{localStorage.setItem("koseli-like-"+id,"1")}catch(e){}
+    try{fetch(LIKE+encodeURIComponent(id),{method:"POST"}).catch(function(){})}catch(e){}
+    return}
 });
 // "Download Menu": choose a PDF or a picture.
 document.getElementById("dl").addEventListener("click",function(e){
@@ -324,12 +333,14 @@ render();
 """
 
 
-def render_menu(data: dict, media_base: str, logo_html: str = "", pdf_url: str = "koseli-menu.pdf") -> str:
+def render_menu(data: dict, media_base: str, logo_html: str = "", pdf_url: str = "koseli-menu.pdf",
+                like_url: str = "") -> str:
     """`data` = {settings, sections:[{..., items:[...]}], posters:[...]}."""
     title = (data.get("settings") or {}).get("title_en") or "Onboard Menu"
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     return (PAGE.replace("__DATA__", payload)
                 .replace("__MEDIA__", media_base.replace('"', ""))
                 .replace("__PDF__", pdf_url.replace('"', ""))
+                .replace("__LIKE__", like_url.replace('"', ""))
                 .replace("__TITLE__", title.replace("<", "&lt;"))
                 .replace("__LOGO__", logo_html))

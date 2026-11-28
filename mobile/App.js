@@ -39,6 +39,8 @@ import ReportsScreen from './src/screens/ReportsScreen';
 import SyncScreen from './src/screens/SyncScreen';
 import CashScreen from './src/screens/CashScreen';
 import CompareScreen from './src/screens/CompareScreen';
+import { DisplaySettings, PageFade, SaveStatus, SearchButton, SearchModal } from './src/screens/AppTools';
+import { adoptServerPrefs, loadPrefs, subscribe as subscribePrefs } from './src/prefs';
 import WarehouseScreen from './src/screens/WarehouseScreen';
 
 /** Navigation is derived from the server's permission matrix, not hardcoded. */
@@ -153,6 +155,13 @@ function AppContent() {
   // 7.18: cash that does not match the sales, shown to everyone at the top.
   const [cashAlerts, setCashAlerts] = useState([]);
   const [cashFocus, setCashFocus] = useState(null);
+  // 7.18: search from anywhere, and the pages it can open on one record.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [salesFocus, setSalesFocus] = useState(null);
+  const [logsFocus, setLogsFocus] = useState(null);
+  // Language, text size and theme: a change redraws every screen.
+  const [prefsVersion, setPrefsVersion] = useState(0);
+  useEffect(() => subscribePrefs(() => setPrefsVersion((v) => v + 1)), []);
   // Set when a sector is finished, so the crew land on that sector's reports
   // instead of having to find it again. Declared with the other state: every
   // hook must run on every render, and there are early returns further down.
@@ -200,6 +209,7 @@ function AppContent() {
       try {
         // Work Sans. Never blocks for long: offline devices fall back to the system font.
         await loadFonts();
+        await loadPrefs();
         const raw = await AsyncStorage.getItem(KEYS.session);
         if (raw) {
           const session = JSON.parse(raw);
@@ -225,6 +235,22 @@ function AppContent() {
     checkBackendVersion().then(setVersionWarning);
     const first = NAV.find((item) => canSee(item, session.permissions, session.role));
     setPage(first?.key || 'account');
+    // 7.18: the user's own start page and display settings, from any device.
+    if (!session.must_change_password) {
+      api('/me/prefs').then((prefs) => {
+        adoptServerPrefs(prefs);
+        const start = prefs.start_page && NAV.find((item) => item.key === prefs.start_page);
+        if (start && canSee(start, session.permissions, session.role)) setPage(start.key);
+      }).catch(() => {});
+    }
+  }
+
+  function openSearchResult(r) {
+    setSearchOpen(false);
+    if (r.type === 'flight' && r.page === 'crew') setSalesFocus(r.id);
+    if (r.type === 'flight' && r.page === 'cash') setCashFocus(r.id);
+    if (r.type === 'crew' && r.page === 'logs') setLogsFocus({ id: r.id, name: r.title });
+    setPage(r.page);
   }
 
   // Re-check periodically so the warning clears by itself once the server is
@@ -451,17 +477,17 @@ function AppContent() {
   );
 
   const content = (
-    <>
+    <PageFade key={`${page}-${prefsVersion}`}>
       {page === 'overview' && <OverviewScreen {...screenProps} />}
       {page === 'crew' && (CREW_ROLES.includes(user.role)
         ? <CrewScreen {...screenProps} />
-        : <FlightSalesScreen {...screenProps} />)}
+        : <FlightSalesScreen {...screenProps} focusFlightId={salesFocus} onFocused={() => setSalesFocus(null)} />)}
       {page === 'inventory' && <InventoryScreen {...screenProps} />}
       {page === 'warehouse' && <WarehouseScreen {...screenProps} />}
       {page === 'dashboard' && <DashboardScreen {...screenProps} />}
       {page === 'compare' && <CompareScreen {...screenProps} />}
       {page === 'sync' && <SyncScreen {...screenProps} />}
-      {page === 'logs' && <LogsScreen {...screenProps} />}
+      {page === 'logs' && <LogsScreen {...screenProps} focusCrew={logsFocus} onFocused={() => setLogsFocus(null)} />}
       {page === 'rates' && <FinanceScreen {...screenProps} />}
       {page === 'reports' && (
         <ReportsScreen
@@ -492,7 +518,7 @@ function AppContent() {
           openAlert={(id) => { setAlertFocus(id); setPage('comms'); }}
         />
       )}
-    </>
+    </PageFade>
   );
 
   /* ---------------- laptop and larger: sidebar + top bar ---------------- */
@@ -515,6 +541,7 @@ function AppContent() {
             queueCount={queueCount}
             unread={unread}
             onBell={() => setPage('notifications')}
+            onSearch={CREW_ROLES.includes(user.role) ? null : () => setSearchOpen(true)}
             onMenu={() => setMenuOpen(true)}
             sidebarCollapsed={sidebarState.collapsed}
             onToggleSidebar={() => updateSidebar({ collapsed: !sidebarState.collapsed })}
@@ -529,6 +556,7 @@ function AppContent() {
           onAccount={() => { setMenuOpen(false); setPage('account'); }}
           onLogout={logout}
         />
+        <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} onPick={openSearchResult} />
         <DialogHost />
       </View>
     );
@@ -562,8 +590,8 @@ function AppContent() {
           </View>
           </View>
           <View style={[styles.row, styles.gap8]}>
-            {queueCount > 0 && <Pill label={`${queueCount} to upload`} tone="warning" />}
-            <Pill label={online ? 'ONLINE' : 'OFFLINE'} tone={online ? 'success' : 'danger'} />
+            <SaveStatus online={online} queueCount={queueCount} onDark compact />
+            {!CREW_ROLES.includes(user.role) && <SearchButton onOpen={() => setSearchOpen(true)} color="#FFFFFF" />}
             <Pressable
               onPress={() => setPage('notifications')}
               accessibilityRole="button"
@@ -652,13 +680,15 @@ function AppContent() {
         onClose={() => setProfileOpen(false)}
         onLogout={logout}
         onAccount={() => { setProfileOpen(false); setPage('account'); }}
+        pages={visible}
       />
+      <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} onPick={openSearchResult} />
     </SafeAreaView>
   );
 }
 
 /* ------------------------------ profile ------------------------------ */
-function ProfileModal({ visible, user, onClose, onLogout, onAccount }) {
+function ProfileModal({ visible, user, onClose, onLogout, onAccount, pages = [] }) {
   const [form, setForm] = useState({ old_password: '', new_password: '', confirm_password: '' });
   const [message, setMessage] = useState(null);
   const { height } = useWindowDimensions();
@@ -756,6 +786,9 @@ function ProfileModal({ visible, user, onClose, onLogout, onAccount }) {
               <Button title="Update password" tone="secondary" onPress={changePassword} />
             </Card>
 
+            <Card style={{ marginBottom: 12 }}>
+              <DisplaySettings pages={pages} />
+            </Card>
             <Button title="My account & devices" tone="secondary" style={{ marginBottom: 8 }} onPress={onAccount} />
             <View style={[styles.row, styles.gap8]}>
               <Button title="Close" tone="ghost" style={styles.flex1} onPress={onClose} />
@@ -857,7 +890,7 @@ function Sidebar({ items, page, onSelect, collapsed, folded, onFold }) {
   );
 }
 
-function TopBar({ meta, user, online, queueCount, unread, onBell, onMenu, sidebarCollapsed, onToggleSidebar }) {
+function TopBar({ meta, user, online, queueCount, unread, onBell, onSearch, onMenu, sidebarCollapsed, onToggleSidebar }) {
   return (
     <View style={{
       height: 64, backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
@@ -880,8 +913,8 @@ function TopBar({ meta, user, online, queueCount, unread, onBell, onMenu, sideba
       <Text style={{ fontSize: 18, fontWeight: '600', color: COLORS.text, flex: 1 }} numberOfLines={1} accessibilityRole="header">
         {meta?.label || ''}
       </Text>
-      {queueCount > 0 && <Pill label={`${queueCount} to upload`} tone="warning" />}
-      <Pill label={online ? 'ONLINE' : 'OFFLINE'} tone={online ? 'success' : 'danger'} />
+      <SaveStatus online={online} queueCount={queueCount} />
+      {!!onSearch && <SearchButton onOpen={onSearch} />}
       <Pressable
         onPress={onBell}
         accessibilityRole="button"

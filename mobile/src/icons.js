@@ -8,6 +8,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 const P = {
   dashboard: [['rect', 3, 3, 7, 9], ['rect', 14, 3, 7, 5], ['rect', 14, 12, 7, 9], ['rect', 3, 16, 7, 5]],
   analytics: ['M3 3v18h18', 'M7 15l4-5 3 3 5-7'],
+  search: [['circle', 11, 11, 7], 'M20 20l-3.5-3.5'],
   sales: ['M6 6h15l-1.5 8.5a2 2 0 0 1-2 1.5H9a2 2 0 0 1-2-1.6L5 3H2', ['circle', 9, 20, 1.3], ['circle', 18, 20, 1.3]],
   inventory: ['M21 8l-9-5-9 5v8l9 5 9-5V8z', 'M3.3 7.6L12 12.5l8.7-4.9', 'M12 22V12.5'],
   warehouse: ['M3 21V8l9-5 9 5v13', 'M7 21v-8h10v8', 'M7 17h10'],

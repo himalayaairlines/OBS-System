@@ -537,3 +537,44 @@ export async function checkBackendVersion() {
     return null; // offline is handled separately
   }
 }
+
+/**
+ * 7.18: send a table to the server and get it back as an Excel workbook or a
+ * PDF, then save or share it (any table in the app).
+ */
+export async function exportTable({ title, subtitle, columns, rows, format }) {
+  const response = await fetch(`${API_BASE}/export/table`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}) },
+    body: JSON.stringify({ title, subtitle: subtitle || null, format, columns, rows }),
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new ApiError(typeof detail.detail === 'string' ? detail.detail : `Export failed (${response.status})`, response.status);
+  }
+  const blob = await response.blob();
+  const name = (filenameFrom(response) || `${title}.${format}`).replace(/[^A-Za-z0-9._-]/g, '-');
+  if (Platform.OS === 'web') {
+    const href = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.download = name;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 4000);
+    return { platform: 'web' };
+  }
+  const base64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+  const FileSystem = require('expo-file-system/legacy');
+  const Sharing = require('expo-sharing');
+  const uri = `${FileSystem.cacheDirectory}${name}`;
+  await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri);
+  return { platform: 'native', uri };
+}

@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS qr_menu_posters (
 CREATE TABLE IF NOT EXISTS qr_menu_settings (
     key TEXT PRIMARY KEY, value TEXT
 );
+-- 7.18: "Loved it" taps from passengers, one per phone per item per day.
+CREATE TABLE IF NOT EXISTS qr_menu_likes (
+    item_id INTEGER NOT NULL REFERENCES qr_menu_items(id) ON DELETE CASCADE,
+    day TEXT NOT NULL, client TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (item_id, day, client)
+);
 """
 
 DEFAULT_SETTINGS = {
@@ -131,6 +137,9 @@ def menu_data(connection, include_hidden=False) -> dict:
         f"SELECT * FROM qr_menu_items {active} ORDER BY sort_order, id").fetchall()]
     posters = [dict(r) for r in connection.execute(
         f"SELECT * FROM qr_menu_posters {active} ORDER BY sort_order, id").fetchall()]
+    likes = {r[0]: r[1] for r in connection.execute("SELECT item_id, COUNT(*) FROM qr_menu_likes GROUP BY item_id")}
+    for i in items:
+        i["likes"] = likes.get(i["id"], 0)
     for s in sections:
         s["items"] = [i for i in items if i["section_id"] == s["id"]]
     return {"settings": _settings(connection), "sections": sections, "posters": posters,
@@ -162,9 +171,35 @@ def public_menu_page():
         data = _public_data(connection)
     finally:
         connection.close()
-    html = render_menu(data, "/menu/media/", _logo_html(data["settings"], "/menu/media/"), "/menu/koseli-menu.pdf")
+    html = render_menu(data, "/menu/media/", _logo_html(data["settings"], "/menu/media/"), "/menu/koseli-menu.pdf",
+                       like_url="/menu/like/")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex",
                                        "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/public/menu/like/{item_id}")
+def like_item(item_id: int):
+    """A passenger taps "Loved it". No sign-in; counted once per phone per
+    item per day (the phone is known only by a one-way hash)."""
+    import hashlib
+    from security import client_info
+    client = client_info()
+    day = datetime.now().strftime("%Y-%m-%d")
+    fingerprint = hashlib.sha256(f"{client.get('ip')}|{client.get('ua')}|{day}".encode()).hexdigest()[:32]
+    connection = get_connection()
+    try:
+        if not connection.execute("SELECT 1 FROM qr_menu_items WHERE id=? AND active=1", (item_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Not found.")
+        # A phone may not flood the table: at most 200 taps a day.
+        today = connection.execute("SELECT COUNT(*) FROM qr_menu_likes WHERE day=? AND client=?", (day, fingerprint)).fetchone()[0]
+        if today < 200:
+            connection.execute("INSERT OR IGNORE INTO qr_menu_likes(item_id,day,client,created_at) VALUES (?,?,?,?)",
+                               (item_id, day, fingerprint, _now()))
+            connection.commit()
+        count = connection.execute("SELECT COUNT(*) FROM qr_menu_likes WHERE item_id=?", (item_id,)).fetchone()[0]
+    finally:
+        connection.close()
+    return {"likes": count}
 
 
 @router.get("/public/menu/koseli-menu.pdf")

@@ -470,6 +470,66 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/logs?page=1", "FIN001")[0], 403)
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", CREW[0])[0], 403)
 
+    def test_stock_plan_search_prefs_export(self):
+        # Stock plan: earlier trips to a station give the suggestion; a standard load overrides it.
+        legs, product, price = self.trip("ONE_WAY", loaded=10, crew=CREW[:1], days=-2)
+        self.open_leg(legs[0])
+        self.offline_sale(CREW[0], legs[0], product, qty=4)
+        nxt, _, _ = self.trip("ONE_WAY", loaded=1, crew=CREW[:1], days=0)
+        status, plan = call("GET", f"/stock-plan/{nxt[0]['id']}", "INV001")
+        self.assertEqual(status, 200, plan)
+        line = [l for l in plan["lines"] if l["product_id"] == product][0]
+        self.assertGreaterEqual(plan["trips_used"], 1)
+        self.assertGreaterEqual(line["suggested"], 1)
+        self.assertEqual(call("GET", f"/stock-plan/{nxt[0]['id']}", CREW[0])[0], 403)
+        self.assertEqual(call("PUT", f"/stock-plan/station/{plan['station']}", "INV001",
+                              {"lines": [{"product_id": product, "quantity": 17}]})[0], 200)
+        line = [l for l in call("GET", f"/stock-plan/{nxt[0]['id']}", "INV001")[1]["lines"] if l["product_id"] == product][0]
+        self.assertEqual((line["standard"], line["recommended"]), (17, 17))
+        self.assertEqual(call("PUT", "/stock-plan/station/1%3BDROP", "INV001", {"lines": []})[0], 400)
+        call("PUT", f"/stock-plan/station/{plan['station']}", "INV001", {"lines": [{"product_id": product, "quantity": None}]})
+        # Search: by role.
+        found = call("GET", f"/search?q={legs[0]['flight_number']}", "MGT001")[1]["results"]
+        self.assertTrue(any(r["type"] == "flight" and r["id"] == legs[0]["id"] for r in found))
+        self.assertTrue(any(r["type"] == "crew" for r in call("GET", f"/search?q={CREW[0]}", "MGT001")[1]["results"]))
+        self.assertFalse(any(r["type"] == "user" for r in call("GET", "/search?q=ADMIN", "MGT001")[1]["results"]))
+        self.assertTrue(any(r["type"] == "user" for r in call("GET", "/search?q=ADMIN", "ADMIN001")[1]["results"]))
+        self.assertEqual(call("GET", "/search?q=x", "MGT001")[0], 422)
+        # Saved views.
+        self.assertEqual(call("PUT", "/me/prefs", "MGT001", {"key": "start_page", "value": "compare"})[1]["start_page"], "compare")
+        self.assertEqual(call("PUT", "/me/prefs", "MGT001", {"key": "is_admin", "value": True})[0], 400)
+        self.assertNotIn("start_page", call("GET", "/me/prefs", "INV001")[1])
+        # Export any table; a cell that looks like a formula is kept as text.
+        body = {"title": "Flights", "format": "xlsx", "columns": ["A", "B"], "rows": [["=1+1", 5], ["x", None]]}
+        status, xlsx = call("POST", "/export/table", "MGT001", body)
+        self.assertEqual(status, 200)
+        self.assertTrue(xlsx.startswith("PK"))
+        import io as _io
+        from openpyxl import load_workbook
+        status, data, _h = None, None, None
+        req = urllib.request.Request(f"{BASE}/export/table", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {login('MGT001')}"})
+        with urllib.request.urlopen(req, timeout=30) as response:
+            wb = load_workbook(_io.BytesIO(response.read()))
+        self.assertEqual(wb.active["A5"].value, "'=1+1")
+        status, pdf = call("POST", "/export/table", "MGT001", {**body, "format": "pdf"})
+        self.assertTrue(pdf.startswith("%PDF"))
+        self.assertEqual(call("POST", "/export/table", None, body)[0], 401)
+        # Dashboard: the period before, for the comparison line.
+        d = date.today()
+        self.assertIn("trend_prev", call("GET", f"/dashboard?year={d.year}&month={d.month}", "MGT001")[1])
+
+    def test_menu_loved_it(self):
+        connection = get_connection()
+        item = connection.execute("SELECT id FROM qr_menu_items WHERE active=1 LIMIT 1").fetchone()
+        connection.close()
+        if not item:
+            self.skipTest("no menu item")
+        first = raw("POST", f"/public/menu/like/{item['id']}")[1]["likes"]
+        again = raw("POST", f"/public/menu/like/{item['id']}")[1]["likes"]
+        self.assertEqual(first, again)                          # once per phone per day
+        self.assertEqual(raw("POST", "/public/menu/like/999999")[0], 404)
+
     def test_admin_removes_test_data(self):
         # Test flights go with everything hanging off them; stock goes back; a backup is kept.
         legs, product, price = self.trip("ROUND_TRIP", loaded=6, crew=CREW[:1], days=-300)

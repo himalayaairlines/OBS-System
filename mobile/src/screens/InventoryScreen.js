@@ -237,6 +237,8 @@ function LoadTab({ notify }) {
   const [lines, setLines] = useState({});
   const [inventory, setInventory] = useState([]);
   const [search, setSearch] = useState('');
+  // 7.18: what to load, from earlier trips to the same station (editable).
+  const [plan, setPlan] = useState(null);
 
   useEffect(() => {
     (async () => {
@@ -261,8 +263,39 @@ function LoadTab({ notify }) {
       const initial = {};
       rows.forEach((row) => { initial[row.product_id] = String(row.loaded_quantity); });
       setLines(initial);
+      try { setPlan(await api(`/stock-plan/${flightId}`)); } catch { setPlan(null); }
     })();
   }, [flightId]);
+
+  const planFor = (id) => plan?.lines?.find((l) => l.product_id === id);
+
+  function applySuggestion() {
+    if (!plan) return;
+    const next = { ...lines };
+    plan.lines.forEach((l) => { if (l.recommended > 0) next[l.product_id] = String(Math.min(l.recommended, l.warehouse + Number(inventory.find((i) => i.product_id === l.product_id)?.loaded_quantity || 0))); });
+    setLines(next);
+    notify({ tone: 'info', text: 'The suggested quantities are filled in. Change any of them, then press Save load.' });
+  }
+
+  async function saveStandard() {
+    if (!plan) return;
+    const sure = await confirm({
+      title: `Save as the standard load for ${plan.station}?`,
+      message: `Next time a trip to ${plan.station} is loaded, these quantities are suggested instead of the average. Products left at 0 are not part of it.`,
+      confirmText: 'Save standard load',
+    });
+    if (!sure) return;
+    try {
+      await api(`/stock-plan/station/${encodeURIComponent(plan.station)}`, {
+        method: 'PUT',
+        body: { lines: plan.lines.map((l) => ({ product_id: l.product_id, quantity: Number(lines[l.product_id] || 0) > 0 ? Number(lines[l.product_id]) : null })) },
+      });
+      setPlan(await api(`/stock-plan/${flightId}`));
+      notify({ tone: 'success', text: `Standard load for ${plan.station} saved.` });
+    } catch (error) {
+      notify({ tone: 'danger', text: error.message });
+    }
+  }
 
   async function save() {
     try {
@@ -308,6 +341,20 @@ function LoadTab({ notify }) {
               + 'whatever the outbound leg leaves, and the stock return covers both.'}
           />
         )}
+        {!!plan && (
+          <View style={{ padding: 12, borderRadius: 10, backgroundColor: COLORS.primarySoft, marginBottom: 10 }}>
+            <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.primary }}>Suggested load for {plan.station}</Text>
+            <Text style={styles.mono}>
+              {plan.trips_used
+                ? `From the last ${plan.trips_used} trip(s) to ${plan.station}: average sold + ${plan.margin_pct}%. A saved standard load replaces the average.`
+                : `No earlier trip to ${plan.station} yet; save a standard load to have one suggested.`}
+            </Text>
+            <View style={[styles.row, { gap: 8, flexWrap: 'wrap', marginTop: 8 }]}>
+              <Button title="Fill with the suggestion" tone="secondary" small onPress={applySuggestion} disabled={!plan.lines.some((l) => l.recommended > 0)} />
+              <Button title={`Save these as the standard for ${plan.station}`} tone="ghost" small onPress={saveStandard} />
+            </View>
+          </View>
+        )}
         <SearchBar value={search} onChangeText={setSearch} placeholder="Search product name…" />
         {stock
           .filter((item) => item.product_name.toLowerCase().includes(search.trim().toLowerCase()))
@@ -331,6 +378,12 @@ function LoadTab({ notify }) {
                 Warehouse {item.quantity} {item.unit} · {npr(item.selling_price)}
                 {onBoard ? ` · sold ${onBoard.sold_quantity}` : ''}
               </Text>
+              {!!planFor(item.product_id)?.recommended && (
+                <Text style={{ fontSize: 12, color: COLORS.primary, marginTop: 2 }}>
+                  Suggested {planFor(item.product_id).recommended}
+                  {planFor(item.product_id).standard != null ? ' (standard load)' : ` (avg sold ${planFor(item.product_id).avg_sold}, most ${planFor(item.product_id).max_sold})`}
+                </Text>
+              )}
               {delta !== 0 && (
                 <Text style={{ fontSize: 12, color: delta > 0 ? COLORS.warning : COLORS.info, marginTop: 2 }}>
                   {delta > 0 ? `Will take ${delta} from the warehouse` : `Will return ${-delta} to the warehouse`}

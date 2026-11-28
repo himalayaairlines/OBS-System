@@ -767,15 +767,70 @@ export function StockPill({ quantity, low }) {
  *   rowKey   (row) => key
  *   renderStacked (row) => node   phone layout for one row
  */
-export function DataTable({ columns, rows, rowKey, renderStacked, emptyText = 'Nothing to show.', breakpoint = 700 }) {
+/* 7.18: every table can be exported to Excel or PDF, as shown on screen. */
+function nodeText(node) {
+  if (node == null || node === false || node === true) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (node.props) {
+    if (typeof node.props.label === 'string' || typeof node.props.label === 'number') return String(node.props.label);
+    if (typeof node.props.title === 'string') return node.props.title;
+    return nodeText(node.props.children);
+  }
+  return '';
+}
+
+export function TableExport({ title, columns, rows, cell, subtitle }) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  if (!rows.length) return null;
+  async function run(format) {
+    setBusy(format);
+    setError(null);
+    try {
+      const { exportTable } = require('./api');
+      await exportTable({ title: title || 'Table', subtitle, format, columns: columns.map((c) => String(c.label || c.key || '')),
+        rows: rows.map((row) => columns.map((c) => { const v = cell(c, row); return typeof v === 'number' ? v : nodeText(v); })) });
+    } catch (e) {
+      setError(e.message);
+    }
+    setBusy(null);
+  }
+  const link = (format, label) => (
+    <Pressable onPress={() => run(format)} disabled={!!busy} accessibilityRole="button" accessibilityLabel={`Export ${label}`}
+      style={({ hovered }) => ({ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, backgroundColor: hovered ? COLORS.surfaceAlt : COLORS.surface })}>
+      <Text style={[TYPE.caption, { color: COLORS.primary, fontWeight: '600' }]}>{busy === format ? '…' : label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+      {!!error && <Text style={[TYPE.caption, { color: COLORS.danger, flex: 1 }]} numberOfLines={1}>{error}</Text>}
+      <Text style={[TYPE.caption, { color: COLORS.muted }]}>Export</Text>
+      {link('xlsx', 'Excel')}
+      {link('pdf', 'PDF')}
+    </View>
+  );
+}
+
+export function DataTable({ columns, rows, rowKey, renderStacked, emptyText = 'Nothing to show.', breakpoint = 700, exportTitle, noExport = false }) {
   const { width } = useWindowDimensions();
   if (!rows.length) return <Text style={styles.empty}>{emptyText}</Text>;
+  const exportable = columns.filter((c) => c.label && c.key !== 'actions');
+  const tools = noExport ? null : (
+    <TableExport title={exportTitle} columns={exportable} rows={rows} cell={(c, row) => (c.render ? c.render(row) : row[c.key])} />
+  );
   if (width < breakpoint && renderStacked) {
-    return rows.map((row) => <View key={rowKey(row)} style={styles.listRow}>{renderStacked(row)}</View>);
+    return (
+      <View>
+        {tools}
+        {rows.map((row) => <View key={rowKey(row)} style={styles.listRow}>{renderStacked(row)}</View>)}
+      </View>
+    );
   }
   const justify = (align) => (align === 'right' ? 'flex-end' : align === 'center' ? 'center' : 'flex-start');
   return (
     <View accessibilityRole="table">
+      {tools}
       <View style={{
         flexDirection: 'row', paddingVertical: SPACE.sm, borderBottomWidth: 1, borderBottomColor: COLORS.border,
         gap: SPACE.md,
@@ -830,7 +885,7 @@ export function DataTable({ columns, rows, rowKey, renderStacked, emptyText = 'N
  *   rows        [{ key, cells: [{ text, tone, bold, onPress, faint }] }]
  */
 export function FrozenTable({
-  frozen, groupHeader, columns, rows, rowHeight = 36, headerHeight = 32,
+  frozen, groupHeader, columns, rows, rowHeight = 36, headerHeight = 32, exportTitle, noExport = false,
 }) {
   const headerRows = frozen.header.length;
   const totalHeaderHeight = headerHeight * (groupHeader ? 2 : headerRows);
@@ -844,7 +899,19 @@ export function FrozenTable({
     paddingHorizontal: SPACE.sm,
   };
 
+  const exportColumns = [{ label: (frozen.header || []).join(' ') || 'Item' }, ...columns.map((c) => ({ label: c.label }))];
   return (
+    <View>
+    {!noExport && (
+      <TableExport title={exportTitle} columns={exportColumns}
+        rows={rows.map((r, i) => ({ r, i }))}
+        cell={(c, { r, i }) => {
+          const idx = exportColumns.indexOf(c);
+          if (idx === 0) return frozen.cells ? frozen.cells[i] : '';
+          const cellv = (r.cells || [])[idx - 1];
+          return cellv && typeof cellv === 'object' && 'text' in cellv ? cellv.text : cellv;
+        }} />
+    )}
     <View style={{ borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, overflow: 'hidden' }}>
       <View style={{ flexDirection: 'row' }}>
         {/* frozen column */}
@@ -960,6 +1027,7 @@ export function FrozenTable({
           </View>
         </ScrollView>
       </View>
+    </View>
     </View>
   );
 }

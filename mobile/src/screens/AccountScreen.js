@@ -5,6 +5,7 @@
  * password) only the password form is usable; every other API call is refused
  * by the server until the password is changed.
  */
+import { DisplaySettings } from './AppTools';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
@@ -117,6 +118,11 @@ export default function AccountScreen({ user, online, forced, onPasswordChanged,
         description="Your profile, password and the devices signed in to your account."
         right={forced && onLogout ? <Button title="Sign out" tone="ghost" small onPress={onLogout} /> : null}
       />
+      {!forced && (
+        <Card>
+          <DisplaySettings />
+        </Card>
+      )}
       {forced && (
         <Banner
           tone="warning"

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmFeedback } from './AppTools';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
 import Icon from '../icons';
@@ -621,6 +622,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
       for (const legId of tripLegIds(flight.id)) await writeCache(`inventory.${legId}`, reduced);
     }
 
+    confirmFeedback();
     setCart({});
     setSeat('');
     setSaleType('NORMAL');
@@ -696,7 +698,6 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
       <PageHeader
         title="Onboard Sales"
         description={`${user.name} · ${online ? 'Connected' : 'Offline — sales will be queued'}`}
-        right={<Pill label={online ? 'ONLINE' : 'OFFLINE'} tone={online ? 'success' : 'warning'} />}
       />
 
       {stale && (
@@ -706,6 +707,17 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
         />
       )}
       {message && <Notice message={message} />}
+
+      {!!flight && (
+        <FlightSteps
+          flight={flight}
+          trip={trip}
+          selling={selling}
+          infoComplete={infoComplete}
+          onInfo={() => { setInfoTouched(true); setInfoOpen(true); }}
+          goTo={goTo}
+        />
+      )}
 
       <Card>
         {/* While selling, the whole flight section folds into this bar once the
@@ -1382,4 +1394,65 @@ function TripAction({ trip, online, onStartSecond, onComplete, goTo }) {
     );
   }
   return null;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 7.18: guided flight mode — where the crew are and what comes next   */
+/* ------------------------------------------------------------------ */
+function FlightSteps({ flight, trip, selling, infoComplete, onInfo, goTo }) {
+  const leg = trip?.legs?.find((l) => l.id === flight.id) || null;
+  const finished = !selling && (leg ? leg.finished : true);
+  const firstOfRound = !!trip?.round_trip && trip.legs?.[0]?.id === flight.id;
+  const stockDone = firstOfRound ? !!leg?.stock_count_done : !!trip?.my_stock_return_done;
+  const steps = [
+    { key: 'info', label: 'Flight info', done: infoComplete || finished },
+    { key: 'sell', label: 'Sell', done: finished },
+    { key: 'finish', label: 'Finish', done: finished },
+    { key: 'stock', label: 'Stock', done: finished && stockDone },
+    { key: 'done', label: 'Done', done: !!trip?.completed || (firstOfRound && !!trip?.legs?.[1]?.started) },
+  ];
+  const current = steps.findIndex((x) => !x.done);
+  const step = steps[current]?.key || 'done';
+  const next = {
+    info: ['Fill in the aircraft, PAX load and crew to start selling.', 'Flight info', onInfo],
+    sell: ['Sell. When the sector is over, finish it on Sync & Return Stock.', null, null],
+    finish: ['Finish this flight on Sync & Return Stock.', 'Open Sync & Return Stock', () => goTo?.('sync')],
+    stock: [firstOfRound ? 'Count the remaining stock (or say another crew member did).' : 'Submit the final stock return (or say another crew member did).', 'Open Sync & Return Stock', () => goTo?.('sync')],
+    done: [firstOfRound ? 'Start the second flight below when the aircraft is ready.' : 'Press \u201cFinish whole flight\u201d below to close the trip.', null, null],
+  }[step];
+  return (
+    <View style={{
+      backgroundColor: COLORS.surface, borderRadius: 14, borderWidth: 1, borderColor: COLORS.border, padding: 12, marginBottom: 12,
+    }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {steps.map((x, i) => {
+          const state = x.done ? 'done' : i === current ? 'now' : 'later';
+          const color = state === 'done' ? COLORS.success : state === 'now' ? COLORS.primary : COLORS.border;
+          return (
+            <React.Fragment key={x.key}>
+              {i > 0 && <View style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: steps[i - 1].done ? COLORS.success : COLORS.border, marginHorizontal: 2 }} />}
+              <View style={{ alignItems: 'center', width: 56 }}>
+                <View style={{
+                  width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: state === 'later' ? COLORS.surfaceAlt : color, borderWidth: state === 'later' ? 2 : 0, borderColor: COLORS.border,
+                }}
+                >
+                  <Text style={{ color: state === 'later' ? COLORS.muted : '#FFFFFF', fontSize: 13, fontWeight: '800' }}>{x.done ? '\u2713' : i + 1}</Text>
+                </View>
+                <Text style={{ fontSize: 11, marginTop: 4, fontWeight: state === 'now' ? '700' : '500', color: state === 'now' ? COLORS.primary : COLORS.muted }} numberOfLines={1}>{x.label}</Text>
+              </View>
+            </React.Fragment>
+          );
+        })}
+      </View>
+      <View style={[styles.rowBetween, { marginTop: 10, gap: 8, flexWrap: 'wrap' }]}>
+        <Text style={{ fontSize: 13, color: COLORS.text, flex: 1, minWidth: 180 }}>
+          <Text style={{ fontWeight: '700', color: COLORS.primary }}>Next step: </Text>{next[0]}
+        </Text>
+        {!!next[1] && <Button title={next[1]} tone={step === 'sell' ? 'ghost' : 'secondary'} small onPress={next[2]} />}
+      </View>
+    </View>
+  );
 }

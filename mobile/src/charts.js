@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import { Animated, Easing, Pressable, View } from 'react-native';
 import { nativeFamily } from './fonts';
 import { Text as RNText } from './text';
 import Svg, { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
@@ -48,7 +48,8 @@ function autoWidth(Chart) {
 }
 
 /** Vertical bars with a value axis. `data` = [{ label, value }]. */
-function BarChartBase({ data = [], height = 220, width = 340, color = COLORS.primary, format = compact }) {
+function BarChartBase({ data = [], height = 220, width = 340, color = COLORS.primary, format = compact, onBarPress, fullFormat }) {
+  const [picked, setPicked] = useState(null);
   if (!data.length || data.every((d) => !Number(d.value))) return <EmptyChart />;
 
   const padLeft = 42;
@@ -61,7 +62,10 @@ function BarChartBase({ data = [], height = 220, width = 340, color = COLORS.pri
   const barWidth = Math.max(8, Math.min(44, slot * 0.6));
   const labelChars = Math.max(4, Math.floor(slot / 6.5));
 
+  // 7.18: tap (or hover) a bar for its exact figure; a second tap opens it.
+  const tip = picked != null && data[picked] ? data[picked] : null;
   return (
+    <View style={{ width: '100%' }}>
     <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
       {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
         const y = padTop + plotHeight * (1 - tick);
@@ -99,7 +103,35 @@ function BarChartBase({ data = [], height = 220, width = 340, color = COLORS.pri
           </G>
         );
       })}
+      {tip && (() => {
+        const i = picked;
+        const x = padLeft + slot * i + slot / 2;
+        const text = `${String(tip.label)}: ${(fullFormat || format)(Number(tip.value) || 0)}`;
+        const w = Math.min(width - 8, Math.max(80, text.length * 6.6 + 16));
+        const left = Math.max(4, Math.min(width - w - 4, x - w / 2));
+        return (
+          <G>
+            <Rect x={left} y={2} width={w} height={22} rx={6} fill={COLORS.text} opacity={0.92} />
+            <SvgText {...svgFont(600)} x={left + w / 2} y={17} fontSize="12" fill={COLORS.surface} textAnchor="middle">{text}</SvgText>
+          </G>
+        );
+      })()}
     </Svg>
+    {data.map((item, index) => (
+      <Pressable
+        key={`hit-${index}`}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.label}: ${format(Number(item.value) || 0)}`}
+        onHoverIn={() => setPicked(index)}
+        onHoverOut={() => setPicked((p) => (p === index ? null : p))}
+        onPress={() => {
+          if (picked === index && onBarPress) onBarPress(item, index);
+          else setPicked(index);
+        }}
+        style={{ position: 'absolute', left: padLeft + slot * index, top: padTop, width: slot, height: plotHeight + padBottom }}
+      />
+    ))}
+    </View>
   );
 }
 
@@ -143,7 +175,8 @@ function RankBarChartBase({ data = [], width = 340, rowHeight = 30, format = com
 }
 
 /** Line chart with a target reference line. `data` = [{ label, value }]. */
-function LineChartBase({ data = [], height = 220, width = 340, target = null, format = compact }) {
+function LineChartBase({ data = [], height = 220, width = 340, target = null, format = compact, compare = null, labels = null, fullFormat }) {
+  const [picked, setPicked] = useState(null);
   if (data.length < 2) return <EmptyChart label="At least two data points are needed for a trend." />;
 
   const padLeft = 42;
@@ -152,7 +185,8 @@ function LineChartBase({ data = [], height = 220, width = 340, target = null, fo
   const plotWidth = width - padLeft - 10;
   const plotHeight = height - padBottom - padTop;
   const values = data.map((d) => Number(d.value) || 0);
-  const max = niceMax(Math.max(...values, target || 0));
+  const earlier = (compare || []).slice(0, data.length).map((d) => Number(d.value) || 0);
+  const max = niceMax(Math.max(...values, ...earlier, target || 0));
   const stepX = plotWidth / (data.length - 1);
   const pointFor = (value, index) => [
     padLeft + stepX * index,
@@ -161,6 +195,7 @@ function LineChartBase({ data = [], height = 220, width = 340, target = null, fo
   const points = values.map(pointFor).map((p) => p.join(',')).join(' ');
 
   return (
+    <View style={{ width: '100%' }}>
     <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
       {[0, 0.5, 1].map((tick) => {
         const y = padTop + plotHeight * (1 - tick);
@@ -195,7 +230,26 @@ function LineChartBase({ data = [], height = 220, width = 340, target = null, fo
           </SvgText>
         </G>
       ) : null}
+      {earlier.length > 1 && (
+        <Polyline points={earlier.map(pointFor).map((p) => p.join(',')).join(' ')} fill="none" stroke={COLORS.accent} strokeWidth={2} strokeDasharray="6 4" opacity={0.85} />
+      )}
       <Polyline points={points} fill="none" stroke={COLORS.primary} strokeWidth={2.5} />
+      {picked != null && (() => {
+        const [px] = pointFor(values[picked], picked);
+        const lines = [`${data[picked].label}: ${(fullFormat || format)(values[picked])}`];
+        if (earlier[picked] != null) lines.push(`${labels ? labels[1] : 'Before'}: ${(fullFormat || format)(earlier[picked])}`);
+        const w = Math.min(width - 8, Math.max(...lines.map((l) => l.length)) * 6.6 + 16);
+        const left = Math.max(4, Math.min(width - w - 4, px - w / 2));
+        return (
+          <G>
+            <Line x1={px} y1={padTop} x2={px} y2={padTop + plotHeight} stroke={COLORS.muted} strokeWidth={1} strokeDasharray="3 3" />
+            <Rect x={left} y={padTop} width={w} height={8 + lines.length * 16} rx={6} fill={COLORS.text} opacity={0.92} />
+            {lines.map((l, i) => (
+              <SvgText key={i} {...svgFont(600)} x={left + 8} y={padTop + 16 + i * 16} fontSize="12" fill={COLORS.surface}>{l}</SvgText>
+            ))}
+          </G>
+        );
+      })()}
       {values.map((value, index) => {
         const [x, y] = pointFor(value, index);
         return <Circle key={index} cx={x} cy={y} r={3.5} fill={COLORS.primary} />;
@@ -216,6 +270,27 @@ function LineChartBase({ data = [], height = 220, width = 340, target = null, fo
         );
       })}
     </Svg>
+    {data.map((item, index) => (
+      <Pressable
+        key={`hit-${index}`}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.label}: ${format(values[index])}`}
+        onHoverIn={() => setPicked(index)}
+        onPress={() => setPicked(picked === index ? null : index)}
+        style={{ position: 'absolute', left: padLeft + stepX * index - stepX / 2, top: padTop, width: stepX, height: plotHeight }}
+      />
+    ))}
+    {earlier.length > 1 && labels && (
+      <View style={[styles.row, { gap: 16, justifyContent: 'center' }]}>
+        {[[labels[0], COLORS.primary], [labels[1], COLORS.accent]].map(([l, c]) => (
+          <View key={l} style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+            <View style={{ width: 16, height: 3, backgroundColor: c, borderRadius: 2 }} />
+            <RNText style={{ fontSize: 12, color: COLORS.muted }}>{l}</RNText>
+          </View>
+        ))}
+      </View>
+    )}
+    </View>
   );
 }
 

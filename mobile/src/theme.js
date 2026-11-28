@@ -1,4 +1,5 @@
 import { Platform, StyleSheet } from 'react-native';
+import { getPrefs } from './prefs';
 
 /*
  * Design tokens. The brand blues are unchanged; neutrals and status colours
@@ -29,6 +30,18 @@ export const COLORS = {
   overlay: 'rgba(10, 22, 40, 0.55)',
   focus: '#2F6FED',
 };
+
+/* 7.18: dark theme. Applied once when the app starts (the web page reloads
+   when it is switched), before any style below is built from the palette. */
+export const DARK = {
+  primary: '#2F74B5', primaryDark: '#0A2540', primarySoft: '#16304A', accent: '#F0714B',
+  success: '#3DBB80', successSoft: '#11372A', warning: '#E3A541', warningSoft: '#3A2C12',
+  danger: '#FF7B72', dangerSoft: '#3D1C1C', info: '#6EA0FF', infoText: '#9BBEFF', infoSoft: '#1A2A48',
+  background: '#0E151F', surface: '#17202C', surfaceAlt: '#1F2A38', border: '#2C3A4B', borderStrong: '#3A4A5E',
+  text: '#E6EDF5', muted: '#A3B1C2', faint: '#8D9BAD', overlay: 'rgba(0, 0, 0, 0.65)', focus: '#6EA0FF',
+};
+export const IS_DARK = getPrefs().theme === 'dark';
+if (IS_DARK) Object.assign(COLORS, DARK);
 
 /** Spacing scale (px). Use these instead of one-off values. */
 export const SPACE = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xxxl: 32 };
@@ -121,13 +134,19 @@ export const styles = StyleSheet.create({
     padding: SPACE.lg, paddingBottom: 48, width: '100%', maxWidth: CONTENT_MAX_WIDTH, alignSelf: 'center',
   },
 
+  // 7.18: one card style everywhere — soft corners and a light lift.
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl + 2,
     padding: SPACE.lg,
     marginBottom: SPACE.md,
     borderWidth: 1,
     borderColor: COLORS.border,
+    shadowColor: '#0B2545',
+    shadowOpacity: IS_DARK ? 0.35 : 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 1,
   },
   cardTight: { padding: SPACE.md },
 

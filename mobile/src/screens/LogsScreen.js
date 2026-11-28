@@ -17,7 +17,7 @@ import {
 
 const YEARS = Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i);
 
-export default function LogsScreen({ user }) {
+export default function LogsScreen({ user, focusCrew, onFocused }) {
   // Management oversee everything here. The inventory user reaches this
   // screen for the sales ledger alone, which they reconcile against what the
   // crew returned, and may correct a mis-keyed line with remarks.
@@ -49,7 +49,9 @@ export default function LogsScreen({ user }) {
   const [exporting, setExporting] = useState(false);
   // Crew ranking table: searchable, five a page, top to bottom.
   const [crewSearch, setCrewSearch] = useState('');
-  const [historyFor, setHistoryFor] = useState(null);   // { id, name }
+  const [historyFor, setHistoryFor] = useState(focusCrew || null);   // { id, name }
+  // 7.18: opened from the search box on one crew member.
+  useEffect(() => { if (focusCrew) { setHistoryFor(focusCrew); onFocused?.(); } }, [focusCrew]); // eslint-disable-line react-hooks/exhaustive-deps
   const crewTerm = crewSearch.trim().toLowerCase();
   const rankingRows = (ranking?.ranking || []).filter((e) => !crewTerm
     || e.name.toLowerCase().includes(crewTerm) || String(e.crew_code || '').toLowerCase().includes(crewTerm));
