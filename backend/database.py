@@ -71,6 +71,8 @@ ROLE_PERMISSIONS = {
         "sales_view", "sales_edit", "reports", "warehouse_approve",
         "reconcile_approve", "reconcile_submit", "flight_reports", "reports_review", "alerts_handle",
         "price_edit", "reports_view", "sales_report", "cash", "cash_approve",
+        # 7.18: compare any two periods (day, month, year or custom).
+        "compare",
     },
     # Finance set the monthly rates and read the dashboard and the sales report.
     # They see the cash sheets but do not fill them (7.18: "cash_view" only).
@@ -256,6 +258,15 @@ CREATE TABLE IF NOT EXISTS flights (
 -- number and date are only an index, not a unique key. Flights are always
 -- told apart by their id.
 CREATE INDEX IF NOT EXISTS idx_flights_number_date ON flights(flight_number, flight_date);
+-- 7.18: sales targets set by the administrator. One row per month
+-- ('YYYY-MM'), plus 'DEFAULT' for months without their own target.
+CREATE TABLE IF NOT EXISTS sales_targets (
+    month TEXT PRIMARY KEY,
+    target_rpp REAL NOT NULL DEFAULT 270,
+    target_revenue REAL,
+    updated_by TEXT,
+    updated_at TEXT
+);
 
 -- Inventory assigns the OBS iPad account to a leg. Crew names are not part of
 -- this any more: the people are chosen on board, in duty_groups.

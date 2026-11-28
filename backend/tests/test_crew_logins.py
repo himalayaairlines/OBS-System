@@ -470,6 +470,35 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/logs?page=1", "FIN001")[0], 403)
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", CREW[0])[0], 403)
 
+    def test_targets_compare_and_round_trip_routes(self):
+        # Admin sets targets; Management compares two periods; routes group by station.
+        legs, product, price = self.trip("ROUND_TRIP", loaded=10, crew=CREW[:1], days=-1)
+        legs.sort(key=lambda l: 0 if l["direction"] == "OUTBOUND" else 1)
+        self.open_leg(legs[0])
+        self.offline_sale(CREW[0], legs[0], product, qty=2)
+        day = legs[0]["flight_date"]
+        month = day[:7]
+        self.assertEqual(call("PUT", "/sales-targets", "MGT001", {"month": month, "target_rpp": 300})[0], 403)
+        self.assertEqual(call("PUT", "/sales-targets", "ADMIN001", {"month": "2026-13", "target_rpp": 300})[0], 422)
+        status, t = call("PUT", "/sales-targets", "ADMIN001", {"month": month, "target_rpp": 300, "target_revenue": 31000})
+        self.assertEqual(status, 200, t)
+        y, m = (int(x) for x in month.split("-"))
+        dash = call("GET", f"/dashboard?year={y}&month={m}", "MGT001")[1]
+        self.assertEqual(dash["target_rpp"], 300)
+        doh = [s for s in dash["stations"] if s["station"] == "DXB"][0]
+        self.assertEqual(doh["route"], f"{dash['hub']}-DXB-{dash['hub']}")
+        self.assertGreaterEqual(doh["out"]["revenue"], price * 2)
+        status, cmp = call("GET", f"/compare?a_from={day}&a_to={day}&b_from=2000-01-01&b_to=2000-01-31", "MGT001")
+        self.assertEqual(status, 200, cmp)
+        self.assertGreaterEqual(cmp["a"]["revenue"], price * 2)
+        self.assertEqual(cmp["b"]["revenue"], 0)
+        self.assertEqual(cmp["a"]["target_rpp"], 300)
+        self.assertTrue(any(c["crew_code"] == CREW[0] for c in cmp["a"]["crew"]))
+        self.assertEqual(call("GET", f"/compare?a_from={day}&a_to=2000-01-01&b_from={day}&b_to={day}", "MGT001")[0], 400)
+        self.assertEqual(call("GET", f"/compare?a_from={day}&a_to={day}&b_from={day}&b_to={day}", "FIN001")[0], 403)
+        self.assertEqual(call("GET", f"/compare?a_from={day}&a_to={day}&b_from={day}&b_to={day}&station=1%3B--", "MGT001")[0], 400)
+        call("DELETE", f"/sales-targets/{month}", "ADMIN001")
+
     def test_app_demo_video_link(self):
         # The administrator sets it; every login can read it; only https links.
         self.assertEqual(call("PUT", "/app-video", CREW[0], {"url": "https://youtu.be/x"})[0], 403)

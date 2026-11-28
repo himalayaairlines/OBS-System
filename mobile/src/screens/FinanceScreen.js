@@ -300,9 +300,9 @@ function MonthlyRates({ readOnly, onChanged, setMessage }) {
     <Card>
       <SectionTitle title="Monthly rates" description="Each rate applies from the 1st to the last day of the month." />
       <View style={[styles.row, styles.gap8, { alignItems: 'center', marginBottom: 8 }]}>
-        <Button title="\u2039 Previous" tone="ghost" small onPress={() => setMonth(shiftMonth(month, -1))} />
+        <Button title={'\u2039 Previous'} tone="ghost" small onPress={() => setMonth(shiftMonth(month, -1))} />
         <Text style={{ fontSize: 15, fontWeight: '700', color: COLORS.text, flex: 1, textAlign: 'center' }}>{monthLabel(month)}</Text>
-        <Button title="Next \u203a" tone="ghost" small onPress={() => setMonth(shiftMonth(month, 1))} />
+        <Button title={'Next \u203a'} tone="ghost" small onPress={() => setMonth(shiftMonth(month, 1))} />
       </View>
       {month !== thisMonth() && (
         <Button title="This month" tone="ghost" small onPress={() => setMonth(thisMonth())} style={{ alignSelf: 'center', marginBottom: 6 }} />

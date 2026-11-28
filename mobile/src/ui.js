@@ -143,9 +143,12 @@ export function SectionTitle({ title, description, right }) {
 }
 
 export function PageHeader({ title, description, right }) {
+  // On a phone the buttons go under the title, so the title is never squeezed.
+  const { width } = useWindowDimensions();
+  const narrow = width < 560;
   return (
-    <View style={[styles.rowBetween, { marginBottom: SPACE.lg, gap: SPACE.md, alignItems: 'flex-start' }]}>
-      <View style={styles.flex1}>
+    <View style={[narrow ? { flexDirection: 'column' } : styles.rowBetween, { marginBottom: SPACE.lg, gap: SPACE.md, alignItems: narrow ? 'stretch' : 'flex-start' }]}>
+      <View style={narrow ? null : styles.flex1}>
         <Text style={styles.pageTitle} accessibilityRole="header">{title}</Text>
         {!!description && <Text style={styles.pageDescription}>{description}</Text>}
       </View>

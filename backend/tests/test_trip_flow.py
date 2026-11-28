@@ -764,5 +764,5 @@ class SalesReportTests(TripFlowTests.__bases__[0]):
         from io import BytesIO
         from openpyxl import load_workbook
         wb = load_workbook(BytesIO(body))
-        self.assertEqual(wb.sheetnames, ["Summary", "By sector", "By route", "By product", "By iPad", "Currency & daily"])
+        self.assertEqual(wb.sheetnames, ["Summary", "By sector", "By route", "By product", "By crew login", "Currency & daily"])
         self.assertIn("Onboard Sales Report", str(wb["Summary"]["A1"].value))

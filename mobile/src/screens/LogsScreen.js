@@ -446,8 +446,8 @@ export default function LogsScreen({ user }) {
               : 'Every sale recorded on board.'}
           />
           <Select
-            label="iPad login"
-            valueLabel={deviceFilter || 'All iPads'}
+            label="Crew login"
+            valueLabel={deviceFilter || 'All crew logins'}
             onPress={() => setPicker('device')}
             style={{ marginBottom: 10 }}
           />
@@ -462,7 +462,7 @@ export default function LogsScreen({ user }) {
               </View>
               <Text style={styles.mono}>
                 {sectorLabel(sale)} · seat {sale.seat_number}
-                {sale.crew_id ? ` · iPad ${sale.crew_id}` : ''}
+                {sale.crew_id ? ` · login ${sale.crew_id}` : ''}
                 {' · '}
                 {sale.sold_by_crew_member_id && canOversee ? (
                   <Text
@@ -580,8 +580,8 @@ export default function LogsScreen({ user }) {
       />
       <OptionModal
         visible={picker === 'device'}
-        title="iPad login"
-        options={[{ value: '', label: 'All iPads' }, ...[...new Set([...devices, ...sales.items.map((x) => x.crew_id).filter(Boolean)])].sort().map((d) => ({ value: d, label: d }))]}
+        title="Crew login"
+        options={[{ value: '', label: 'All crew logins' }, ...[...new Set([...devices, ...sales.items.map((x) => x.crew_id).filter(Boolean)])].sort().map((d) => ({ value: d, label: d }))]}
         selectedValue={deviceFilter}
         onSelect={(value) => { setDeviceFilter(value); setPicker(null); }}
         onClose={() => setPicker(null)}
@@ -805,7 +805,7 @@ function SalesReportView({ report, error }) {
       </Card>
 
       <View style={[styles.wrap, { marginBottom: 12 }]}>
-        {[['sectors', 'By sector'], ['routes', 'By route'], ['products', 'By product'], ['categories', 'By category'], ['devices', 'By iPad'], ['currency', 'Currency & daily']].map(([k, l]) => (
+        {[['sectors', 'By sector'], ['routes', 'By route'], ['products', 'By product'], ['categories', 'By category'], ['devices', 'By crew login'], ['currency', 'Currency & daily']].map(([k, l]) => (
           <Chip key={k} label={l} active={section === k} onPress={() => setSection(k)} />
         ))}
       </View>
@@ -818,7 +818,7 @@ function SalesReportView({ report, error }) {
             <View key={x.id}>
               <Row widths={[2.4]} cells={[`${x.flight_date} ${x.flight_number} ${x.route}${x.trip_type === 'ROUND_TRIP' ? ` (${x.direction.toLowerCase()})` : ''}`, String(x.passengers || 0), String(x.transactions), String(x.units), compact(x.revenue), compact(x.rpp), `${x.vs_target >= 0 ? '+' : ''}${compact(x.vs_target)}`]} />
               <Text style={[styles.mono, { marginTop: -2, marginBottom: 4 }]}>
-                {x.aircraft_type || 'aircraft n/a'} \u00b7 {x.duty_group_label || 'crew not entered'}{x.crew_count ? ` (${x.crew_count})` : ''} \u00b7 iPads {x.devices || '\u2014'}
+                {x.aircraft_type || 'aircraft n/a'} \u00b7 {x.duty_group_label || 'crew not entered'}{x.crew_count ? ` (${x.crew_count})` : ''} \u00b7 logins {x.devices || '\u2014'}
                 {x.complementary ? ` \u00b7 ${x.complementary} complementary` : ''}{x.cancellations ? ` \u00b7 ${x.cancellations} cancelled` : ''} \u00b7 stock return {x.stock_return || 'not submitted'}
               </Text>
             </View>
@@ -854,9 +854,9 @@ function SalesReportView({ report, error }) {
       )}
       {section === 'devices' && (
         <Card>
-          <SectionTitle title="Sales recorded per OBS iPad login" />
-          <Head cells={['iPad login', 'Sectors', 'Txns', 'Units', 'Revenue', 'Share']} />
-          {report.devices.map((d) => <Row key={d.device} cells={[d.device, String(d.sectors), String(d.transactions), String(d.units), compact(d.revenue), `${(d.revenue / tot * 100).toFixed(1)}%`]} />)}
+          <SectionTitle title="Sales recorded per crew login" />
+          <Head cells={['Crew login', 'Sectors', 'Txns', 'Units', 'Revenue', 'Share']} />
+          {report.devices.map((d) => <Row key={d.device} cells={[d.login || d.device, String(d.sectors), String(d.transactions), String(d.units), compact(d.revenue), `${(d.revenue / tot * 100).toFixed(1)}%`]} />)}
           {!report.devices.length && <Text style={styles.empty}>No sales in this period.</Text>}
         </Card>
       )}

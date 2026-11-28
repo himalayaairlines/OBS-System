@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text } from '../text';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import { api, downloadReport, uploadFile } from '../api';
-import { BarChart, DonutChart, LineChartView, ProgressBar } from '../charts';
+import { BarChart, DonutChart, LineChartView, ProgressBar, Reveal } from '../charts';
+import { TargetsCard } from './CompareScreen';
+import Icon from '../icons';
 import { COLORS, MONTHS, compact, npr, styles } from '../theme';
 import {
   Banner, Button, Card, Chip, KeyValue, Metric, Notice, OptionModal, PageHeader, Pill,
@@ -274,208 +276,128 @@ export default function DashboardScreen({ user }) {
 
       {source === 'live' && (
       <>
-      <Card>
-        <SectionTitle title="Revenue per passenger" description={`Target is ${npr(data.target_rpp)} per passenger.`} />
-        <View style={[styles.rowBetween, { marginBottom: 8 }]}>
-          <Text style={{ fontSize: 30, fontWeight: '700', color: achievement >= 100 ? COLORS.success : COLORS.primary }}>
-            {npr(data.rpp)}
-          </Text>
-          <Pill
-            label={`${achievement.toFixed(1)}% of target`}
-            tone={achievement >= 100 ? 'success' : achievement >= 70 ? 'warning' : 'danger'}
-          />
-        </View>
-        <ProgressBar value={data.rpp} max={data.target_rpp} />
-        <Text style={[styles.mono, { marginTop: 8 }]}>
-          {data.gap >= 0
-            ? `Ahead of target by ${npr(data.gap)} per passenger.`
-            : `Short of target by ${npr(Math.abs(data.gap))} per passenger.`}
-        </Text>
-      </Card>
+      <HeroPanel data={data} achievement={achievement} />
 
-      <Card>
-        <SectionTitle title="Headline numbers" />
-        <View style={styles.wrap}>
-          <Metric label="Revenue" value={npr(data.revenue)} tone="primary" />
-          <Metric label="Passengers carried" value={compact(data.passengers)} />
-          <Metric label="Flights" value={String(data.flight_count)} />
-          <Metric label="Units sold" value={compact(data.units)} />
-          <Metric label="Transactions" value={compact(data.transactions)} />
-          <Metric label="Average basket" value={npr(data.basket)} />
-        </View>
-      </Card>
+      <Reveal index={1}>
+        <Card>
+          <SectionTitle title="Headline numbers" />
+          <View style={styles.wrap}>
+            <KpiTile icon="cash" label="Revenue" value={npr(data.revenue)} tone="primary" />
+            <KpiTile icon="users" label="Passengers carried" value={compact(data.passengers)} />
+            <KpiTile icon="plane" label="Flights" value={String(data.flight_count)} />
+            <KpiTile icon="inventory" label="Units sold" value={compact(data.units)} />
+            <KpiTile icon="ledger" label="Transactions" value={compact(data.transactions)} />
+            <KpiTile icon="sales" label="Average basket" value={npr(data.basket)} />
+          </View>
+        </Card>
+      </Reveal>
 
-      <Card>
-        <SectionTitle
-          title="Against target"
-          description="Revenue per passenger is the measure the business is run on."
-        />
-        <View style={styles.wrap}>
-          <Metric label="Actual RPP" value={npr(data.rpp)} tone={achievement >= 100 ? 'success' : 'primary'} />
-          <Metric label="Target RPP" value={npr(data.target_rpp)} />
-          <Metric
-            label="Difference per passenger"
-            value={`${data.gap >= 0 ? '+' : ''}${npr(data.gap)}`}
-            tone={data.gap >= 0 ? 'success' : 'danger'}
+      <Reveal index={2}>
+        <Card>
+          <SectionTitle
+            title="Against target"
+            description={`Revenue per passenger is the measure the business is run on. Target for this period: ${npr(data.target_rpp)}${data.target_revenue ? ` and ${npr(data.target_revenue)} revenue` : ''}.`}
           />
-          <Metric
-            label="Achievement"
-            value={`${achievement.toFixed(1)}%`}
-            tone={achievement >= 100 ? 'success' : achievement >= 70 ? 'warning' : 'danger'}
-          />
-          <Metric
-            label="Revenue at target"
-            value={npr(data.passengers * data.target_rpp)}
-            sub="What the period should have produced"
-          />
-          <Metric
-            label="Shortfall / surplus"
-            value={`${data.revenue - data.passengers * data.target_rpp >= 0 ? '+' : ''}${npr(data.revenue - data.passengers * data.target_rpp)}`}
-            tone={data.revenue - data.passengers * data.target_rpp >= 0 ? 'success' : 'danger'}
-            sub="Total, not per passenger"
-          />
-        </View>
-      </Card>
+          <View style={styles.wrap}>
+            <Metric label="Actual RPP" value={npr(data.rpp)} tone={achievement >= 100 ? 'success' : 'primary'} />
+            <Metric label="Target RPP" value={npr(data.target_rpp)} />
+            <Metric label="Difference per passenger" value={`${data.gap >= 0 ? '+' : ''}${npr(data.gap)}`} tone={data.gap >= 0 ? 'success' : 'danger'} />
+            <Metric label="Achievement" value={`${achievement.toFixed(1)}%`} tone={achievement >= 100 ? 'success' : achievement >= 70 ? 'warning' : 'danger'} />
+            <Metric label="Revenue at target" value={npr(data.passengers * data.target_rpp)} sub="What the period should have produced" />
+            <Metric
+              label="Shortfall / surplus"
+              value={`${data.revenue - data.passengers * data.target_rpp >= 0 ? '+' : ''}${npr(data.revenue - data.passengers * data.target_rpp)}`}
+              tone={data.revenue - data.passengers * data.target_rpp >= 0 ? 'success' : 'danger'}
+              sub="Total, not per passenger"
+            />
+          </View>
+        </Card>
+      </Reveal>
+      {isAdmin && <TargetsCard isAdmin onChanged={load} />}
 
-      <Card>
-        <SectionTitle
-          title="Flights against target"
-          description="How many legs cleared the RPP target in this period."
-        />
-        <View style={styles.wrap}>
-          <Metric
-            label="At or above target"
-            value={String(atTarget)}
-            tone="success"
-            sub={data.flight_count ? `${((atTarget / data.flight_count) * 100).toFixed(0)}% of flights` : undefined}
-          />
-          <Metric label="Below target" value={String(belowTarget)} tone="warning" />
-          <Metric label="No sales recorded" value={String(noSales)} tone={noSales ? 'danger' : 'default'} />
-          <Metric label="Best leg" value={best ? npr(best.rpp) : '—'} sub={best?.flight_number} />
-          <Metric label="Weakest leg" value={worst ? npr(worst.rpp) : '—'} sub={worst?.flight_number} />
-          <Metric
-            label="Commission"
-            value={npr(data.commission_npr ?? 0)}
-            tone="success"
-            sub={`${((data.commission_rate ?? 0.1) * 100).toFixed(0)}% of qualifying sales`}
-          />
-        </View>
-      </Card>
+      <Reveal index={3}>
+        <Card>
+          <SectionTitle title="Flights against target" description="How many legs cleared the RPP target in this period." />
+          <View style={styles.wrap}>
+            <Metric label="At or above target" value={String(atTarget)} tone="success" sub={data.flight_count ? `${((atTarget / data.flight_count) * 100).toFixed(0)}% of flights` : undefined} />
+            <Metric label="Below target" value={String(belowTarget)} tone="warning" />
+            <Metric label="No sales recorded" value={String(noSales)} tone={noSales ? 'danger' : 'default'} />
+            <Metric label="Best leg" value={best ? npr(best.rpp) : '\u2014'} sub={best?.flight_number} />
+            <Metric label="Weakest leg" value={worst ? npr(worst.rpp) : '\u2014'} sub={worst?.flight_number} />
+            <Metric label="Commission" value={npr(data.commission_npr ?? 0)} tone="success" sub={`${((data.commission_rate ?? 0.1) * 100).toFixed(0)}% of qualifying sales`} />
+          </View>
+        </Card>
+      </Reveal>
 
-      <Card>
-        <SectionTitle title="Daily revenue trend" description="The dashed line is the revenue-per-passenger target scaled to the day." />
-        <LineChartView
-          data={data.trend.map((point) => ({ label: point.day, value: point.revenue }))}
-          format={compact}
-        />
-      </Card>
+      <Reveal index={4}>
+        <Card>
+          <SectionTitle title="Daily revenue trend" />
+          <LineChartView data={data.trend.map((point) => ({ label: point.day, value: point.revenue }))} format={compact} />
+        </Card>
+      </Reveal>
 
-      <Card>
-        <SectionTitle
-          title="Revenue by product"
-          right={(
-            <View style={[styles.row, styles.gap8]}>
-              <Chip label="Chart" active={productView === 'chart'} onPress={() => setProductView('chart')} />
-              <Chip label="Top list" active={productView === 'list'} onPress={() => setProductView('list')} />
-            </View>
-          )}
-        />
-        {productView === 'chart' ? (
-          <DonutChart
-            data={data.products.filter((p) => p.revenue > 0).slice(0, 8)
-              .map((p) => ({ label: p.product_name, value: p.revenue }))}
-            format={compact}
+      <Reveal index={5}>
+        <Card>
+          <SectionTitle
+            title="Revenue by product"
+            right={(
+              <View style={[styles.row, styles.gap8]}>
+                <Chip label="Chart" active={productView === 'chart'} onPress={() => setProductView('chart')} />
+                <Chip label="Top list" active={productView === 'list'} onPress={() => setProductView('list')} />
+              </View>
+            )}
           />
-        ) : (
-          <>
-            {data.products
-              .filter((p) => p.revenue > 0)
-              .slice(0, 15)
-              .map((product, index) => (
+          {productView === 'chart' ? (
+            <DonutChart data={data.products.filter((p) => p.revenue > 0).slice(0, 8).map((p) => ({ label: p.product_name, value: p.revenue }))} format={compact} />
+          ) : (
+            <>
+              {data.products.filter((p) => p.revenue > 0).slice(0, 15).map((product, index) => (
                 <View key={product.product_id} style={styles.listRow}>
                   <View style={styles.rowBetween}>
-                    <Text style={{ fontSize: 14, fontWeight: '600', flex: 1 }} numberOfLines={1}>
-                      {index + 1}. {product.product_name}
-                    </Text>
-                    <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }}>
-                      {npr(product.revenue)}
-                    </Text>
+                    <Text style={{ fontSize: 14, fontWeight: '600', flex: 1 }} numberOfLines={1}>{index + 1}. {product.product_name}</Text>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }}>{npr(product.revenue)}</Text>
                   </View>
-                  <Text style={styles.mono}>
-                    {product.units} units · margin {npr(product.margin)} · {product.category}
-                  </Text>
+                  <Text style={styles.mono}>{product.units} units · margin {npr(product.margin)} · {product.category}</Text>
                 </View>
               ))}
-            {!data.products.some((p) => p.revenue > 0) && (
-              <Text style={styles.empty}>No product sales in this period.</Text>
-            )}
-          </>
-        )}
-      </Card>
+              {!data.products.some((p) => p.revenue > 0) && <Text style={styles.empty}>No product sales in this period.</Text>}
+            </>
+          )}
+        </Card>
+      </Reveal>
 
-      <Card>
-        <SectionTitle title="Revenue by route" />
-        <BarChart
-          data={data.routes.slice(0, 8).map((r) => ({ label: r.route, value: r.revenue }))}
-          format={compact}
-        />
-        {data.routes.map((route) => (
-          <View key={route.route} style={styles.listRow}>
-            <View style={styles.rowBetween}>
-              <Text style={{ fontSize: 14, fontWeight: '600' }}>{route.route}</Text>
-              <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }}>{npr(route.revenue)}</Text>
-            </View>
-            <Text style={styles.mono}>
-              {route.flights} flight(s) · {route.passengers} pax · RPP {npr(route.rpp)}
-            </Text>
-          </View>
-        ))}
-      </Card>
+      <Reveal index={6}>
+        <RoutesCard data={data} />
+      </Reveal>
 
       {!!data.currencies.length && (
-        <Card>
-          <SectionTitle title="Payment currency mix" description="Converted to NPR at the rate effective when each sale was made." />
-          {data.currencies.map((entry) => (
-            <KeyValue key={entry.currency} label={`${entry.currency} · ${entry.lines} lines`} value={npr(entry.revenue)} />
-          ))}
-        </Card>
+        <Reveal index={7}>
+          <Card>
+            <SectionTitle title="Payment currency mix" description="Converted to NPR at the rate effective when each sale was made." />
+            {data.currencies.map((entry) => (
+              <KeyValue key={entry.currency} label={`${entry.currency} · ${entry.lines} lines`} value={npr(entry.revenue)} />
+            ))}
+          </Card>
+        </Reveal>
       )}
 
-      <Card>
-        <SectionTitle title="Flight performance" />
-        {data.flights.slice(0, 20).map((flight) => (
-          <View key={flight.id} style={styles.listRow}>
-            <View style={styles.rowBetween}>
-              <Text style={{ fontSize: 14, fontWeight: '600' }}>
-                {flight.flight_number} · {flight.origin}→{flight.destination}
-              </Text>
-              <Pill
-                label={npr(flight.rpp)}
-                tone={flight.rpp >= data.target_rpp ? 'success' : flight.rpp > 0 ? 'warning' : 'muted'}
-              />
-            </View>
-            <Text style={styles.mono}>
-              {flight.flight_date} · {flight.duty_group_label || 'crew not entered'} · {flight.passengers} pax · {npr(flight.revenue)}
-            </Text>
-          </View>
-        ))}
-        {!data.flights.length && <Text style={styles.empty}>No flights in this period.</Text>}
-      </Card>
+      <Reveal index={8}>
+        <FlightPerformanceCard data={data} />
+      </Reveal>
       </>
       )}
-
 
       {isAdmin && (
         <Card>
           <SectionTitle
             title="Uploaded consumption reports"
-            description="Workbooks uploaded with the Upload Excel button above: one sheet per month, blocks headed \u201cSales Report \u2013 Mon dd-dd, yyyy\u201d. A month uploaded again replaces the earlier figures. Switch the dashboard to \u201cUploaded report\u201d to see them."
+            description={'Workbooks uploaded with the Upload Excel button above: one sheet per month, blocks headed \u201cSales Report \u2013 Mon dd-dd, yyyy\u201d. A month uploaded again replaces the earlier figures. Switch the dashboard to \u201cUploaded report\u201d to see them.'}
           />
           {uploads.map((u) => (
             <View key={u.id} style={[styles.rowBetween, { paddingVertical: 6 }]}>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 13, fontWeight: '600' }}>{u.filename}</Text>
-                <Text style={styles.mono}>{u.first_period} to {u.last_period} \u00b7 {u.rows} lines \u00b7 {npr(u.revenue)} \u00b7 by {u.uploaded_by} {String(u.uploaded_at).replace('T', ' ').slice(0, 16)}</Text>
+                <Text style={styles.mono}>{u.first_period} to {u.last_period} · {u.rows} lines · {npr(u.revenue)} · by {u.uploaded_by} {String(u.uploaded_at).replace('T', ' ').slice(0, 16)}</Text>
               </View>
               <Button title="Remove" tone="ghost" small onPress={() => removeUpload(u)} />
             </View>
@@ -520,5 +442,194 @@ export default function DashboardScreen({ user }) {
         onClose={() => setPicker(null)}
       />
     </ScrollView>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 7.18: presentation pieces                                           */
+/* ------------------------------------------------------------------ */
+
+/** The headline: revenue and RPP against target on a dark panel. */
+function HeroPanel({ data, achievement }) {
+  const { width } = useWindowDimensions();
+  const ok = achievement >= 100;
+  const ring = Math.max(0, Math.min(100, achievement));
+  return (
+    <Reveal>
+      <View style={{
+        backgroundColor: COLORS.primaryDark, borderRadius: 18, padding: width < 500 ? 16 : 22, marginBottom: 12,
+        shadowColor: '#0B2545', shadowOpacity: 0.28, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 6,
+        overflow: 'hidden',
+      }}
+      >
+        {/* Soft circles give the panel depth without an image. */}
+        <View style={{ position: 'absolute', right: -60, top: -60, width: 220, height: 220, borderRadius: 110, backgroundColor: 'rgba(255,255,255,0.06)' }} />
+        <View style={{ position: 'absolute', right: 40, bottom: -90, width: 180, height: 180, borderRadius: 90, backgroundColor: 'rgba(228,87,46,0.14)' }} />
+        <View style={{ flexDirection: width < 640 ? 'column' : 'row', gap: 18, alignItems: width < 640 ? 'flex-start' : 'center' }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 12, color: '#B9CCE3', fontWeight: '700', letterSpacing: 0.6 }}>REVENUE</Text>
+            <Text style={{ fontSize: width < 500 ? 28 : 36, color: '#FFFFFF', fontWeight: '800', marginTop: 2 }}>{npr(data.revenue)}</Text>
+            <Text style={{ fontSize: 13, color: '#D7E3F1', marginTop: 4 }}>
+              {data.flight_count} flight(s) · {compact(data.passengers)} passengers · {compact(data.units)} units
+            </Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 220, alignSelf: 'stretch' }}>
+            <View style={[styles.rowBetween, { alignItems: 'flex-end' }]}>
+              <View>
+                <Text style={{ fontSize: 12, color: '#B9CCE3', fontWeight: '700', letterSpacing: 0.6 }}>REVENUE PER PASSENGER</Text>
+                <Text style={{ fontSize: 26, color: ok ? '#7BE3A8' : '#FFFFFF', fontWeight: '800' }}>{npr(data.rpp)}</Text>
+              </View>
+              <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: ok ? 'rgba(52,199,123,0.25)' : achievement >= 70 ? 'rgba(255,193,77,0.25)' : 'rgba(255,107,94,0.25)' }}>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: ok ? '#7BE3A8' : achievement >= 70 ? '#FFD98A' : '#FFB1A8' }}>{achievement.toFixed(1)}%</Text>
+              </View>
+            </View>
+            <View style={{ height: 10, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.15)', marginTop: 10, overflow: 'hidden' }}>
+              <View style={{ width: `${ring}%`, height: 10, borderRadius: 10, backgroundColor: ok ? '#34C77B' : achievement >= 70 ? '#FFC14D' : '#FF6B5E' }} />
+            </View>
+            <Text style={{ fontSize: 12, color: '#D7E3F1', marginTop: 6 }}>
+              Target {npr(data.target_rpp)} · {data.gap >= 0 ? `ahead by ${npr(data.gap)}` : `short by ${npr(Math.abs(data.gap))}`} per passenger
+            </Text>
+          </View>
+        </View>
+      </View>
+    </Reveal>
+  );
+}
+
+function KpiTile({ icon, label, value, tone = 'default' }) {
+  return (
+    <View style={{
+      flexGrow: 1, minWidth: 150, padding: 14, borderRadius: 14, backgroundColor: COLORS.surface,
+      borderWidth: 1, borderColor: COLORS.border, flexDirection: 'row', gap: 12, alignItems: 'center',
+      shadowColor: '#0B2545', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1,
+    }}
+    >
+      <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={icon} size={20} color={COLORS.primary} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 12, color: COLORS.muted, fontWeight: '500' }} numberOfLines={1}>{label}</Text>
+        <Text style={{ fontSize: 19, fontWeight: '800', color: tone === 'primary' ? COLORS.primary : COLORS.text }} numberOfLines={1}>{value}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Revenue by route: KTM-DOH and DOH-KTM together under "DOH"; open one to see both sides. */
+function RoutesCard({ data }) {
+  const [open, setOpen] = useState(null);
+  const { width } = useWindowDimensions();
+  const stations = data.stations || [];
+  const hub = data.hub || 'KTM';
+  return (
+    <Card>
+      <SectionTitle title="Revenue by route" />
+      <Text style={[styles.mono, { marginTop: -6, marginBottom: 8, fontSize: 11 }]}>from {hub} to – and back (both directions together)</Text>
+      <BarChart data={stations.slice(0, 8).map((s) => ({ label: s.station, value: s.revenue }))} format={compact} />
+      {stations.map((s) => {
+        const isOpen = open === s.station;
+        const legs = (data.flights || []).filter((f) => f.station === s.station);
+        return (
+          <View key={s.station} style={[styles.listRow, isOpen ? { backgroundColor: COLORS.primarySoft, borderRadius: 10, paddingHorizontal: 8 } : null]}>
+            <Pressable onPress={() => setOpen(isOpen ? null : s.station)} accessibilityRole="button" accessibilityLabel={`${s.route}, ${npr(s.revenue)}`}>
+              <View style={styles.rowBetween}>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: COLORS.text }}>{isOpen ? '▾ ' : '▸ '}{s.station}</Text>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.primary }}>{npr(s.revenue)}</Text>
+              </View>
+              <Text style={styles.mono}>{s.flights} flight(s) · {s.passengers} pax · RPP {npr(s.rpp)}</Text>
+            </Pressable>
+            {isOpen && (
+              <View style={{ marginTop: 8 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 6 }}>{s.route} · round trip total {npr(s.revenue)}</Text>
+                <View style={{ flexDirection: width < 620 ? 'column' : 'row', gap: 10 }}>
+                  {['out', 'back'].map((side) => (
+                    <View key={side} style={{ flex: 1, backgroundColor: COLORS.surface, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: COLORS.border }}>
+                      <View style={styles.rowBetween}>
+                        <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>{s[side].label}</Text>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.primary }}>{npr(s[side].revenue)}</Text>
+                      </View>
+                      <Text style={[styles.mono, { marginBottom: 4 }]}>{s[side].flights} flight(s) · {s[side].passengers} pax · RPP {npr(s[side].rpp)}</Text>
+                      {legs.filter((f) => f.leg === side).map((f) => (
+                        <View key={f.id} style={[styles.rowBetween, { paddingVertical: 3 }]}>
+                          <Text style={{ fontSize: 12, color: COLORS.text, flex: 1 }} numberOfLines={1}>{f.flight_date} · {f.flight_number}</Text>
+                          <Text style={{ fontSize: 12, color: COLORS.muted, marginRight: 8 }}>{f.passengers} pax</Text>
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: COLORS.text }}>{npr(f.revenue)}</Text>
+                        </View>
+                      ))}
+                      {!s[side].flights && <Text style={styles.mono}>No flight this way.</Text>}
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {!stations.length && <Text style={styles.empty}>No flights in this period.</Text>}
+    </Card>
+  );
+}
+
+/** Flight performance: one row per flight number and route; open it for every date. */
+function FlightPerformanceCard({ data }) {
+  const PAGE = 5;
+  const [page, setPage] = useState(0);
+  const [open, setOpen] = useState(null);
+  const groups = React.useMemo(() => {
+    const map = new Map();
+    (data.flights || []).forEach((f) => {
+      const key = `${f.flight_number}|${f.origin}|${f.destination}`;
+      const g = map.get(key) || { key, flight_number: f.flight_number, origin: f.origin, destination: f.destination, flights: [], revenue: 0, passengers: 0 };
+      g.flights.push(f); g.revenue += f.revenue; g.passengers += f.passengers;
+      map.set(key, g);
+    });
+    return [...map.values()].map((g) => ({ ...g, rpp: g.passengers ? g.revenue / g.passengers : 0 }))
+      .sort((p, q) => q.revenue - p.revenue);
+  }, [data.flights]);
+  const pages = Math.max(1, Math.ceil(groups.length / PAGE));
+  const current = Math.min(page, pages - 1);
+  const shown = groups.slice(current * PAGE, current * PAGE + PAGE);
+  return (
+    <Card>
+      <SectionTitle title="Flight performance" description="Each flight number and route; tap one to see every date it flew." />
+      {shown.map((g) => {
+        const isOpen = open === g.key;
+        return (
+          <View key={g.key} style={[styles.listRow, isOpen ? { backgroundColor: COLORS.primarySoft, borderRadius: 10, paddingHorizontal: 8 } : null]}>
+            <Pressable onPress={() => setOpen(isOpen ? null : g.key)} accessibilityRole="button">
+              <View style={styles.rowBetween}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text, flex: 1 }}>
+                  {isOpen ? '▾ ' : '▸ '}{g.flight_number} · {g.origin}→{g.destination}
+                </Text>
+                <Pill label={npr(g.rpp)} tone={g.rpp >= data.target_rpp ? 'success' : g.rpp > 0 ? 'warning' : 'muted'} />
+              </View>
+              <Text style={styles.mono}>{g.flights.length} flight(s) · {g.passengers} pax · {npr(g.revenue)}</Text>
+            </Pressable>
+            {isOpen && (
+              <View style={{ marginTop: 6 }}>
+                {[...g.flights].sort((p, q) => String(q.flight_date).localeCompare(String(p.flight_date))).map((f) => (
+                  <View key={f.id} style={[styles.rowBetween, { paddingVertical: 5, borderTopWidth: 1, borderTopColor: COLORS.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.text }}>{f.flight_date}</Text>
+                      <Text style={styles.mono}>{f.duty_group_label || 'crew not entered'} · {f.passengers} pax · {npr(f.revenue)}</Text>
+                    </View>
+                    <Pill label={npr(f.rpp)} tone={f.rpp >= data.target_rpp ? 'success' : f.rpp > 0 ? 'warning' : 'muted'} />
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {!groups.length && <Text style={styles.empty}>No flights in this period.</Text>}
+      {groups.length > PAGE && (
+        <View style={[styles.rowBetween, { marginTop: 10 }]}>
+          <Button title="‹ Previous" tone="ghost" small onPress={() => setPage(current - 1)} disabled={current === 0} />
+          <Text style={styles.mono}>{current + 1} / {pages}</Text>
+          <Button title="Next ›" tone="ghost" small onPress={() => setPage(current + 1)} disabled={current >= pages - 1} />
+        </View>
+      )}
+    </Card>
   );
 }

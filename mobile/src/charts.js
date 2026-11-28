@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, View } from 'react-native';
 import { nativeFamily } from './fonts';
 import { Text as RNText } from './text';
 import Svg, { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
@@ -297,6 +297,145 @@ export function ProgressBar({ value, max, tone = COLORS.primary, height = 10 }) 
   );
 }
 
-export const BarChart = autoWidth(BarChartBase);
+export const BarChart = growIn(autoWidth(BarChartBase));
 export const RankBarChart = autoWidth(RankBarChartBase);
-export const LineChartView = autoWidth(LineChartBase);
+export const LineChartView = growIn(autoWidth(LineChartBase));
+
+
+/* ------------------------------------------------------------------ */
+/* 7.18: motion and comparison charts                                  */
+/* ------------------------------------------------------------------ */
+
+/** Fades and lifts a block into place; `index` staggers a list of blocks. */
+export function Reveal({ children, index = 0, style }) {
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(value, {
+      toValue: 1, duration: 420, delay: Math.min(index, 8) * 60,
+      easing: Easing.out(Easing.cubic), useNativeDriver: false,
+    }).start();
+  }, [value, index]);
+  return (
+    <Animated.View style={[style, {
+      opacity: value,
+      transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
+    }]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Charts rise from the baseline when they first appear. */
+function growIn(Chart) {
+  return function Grown(props) {
+    const value = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+      Animated.timing(value, { toValue: 1, duration: 650, easing: Easing.out(Easing.back(1.2)), useNativeDriver: false }).start();
+    }, [value]);
+    return (
+      <Animated.View style={{
+        opacity: value.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] }),
+        transform: [{ scaleY: value.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }) }],
+        transformOrigin: 'bottom',
+      }}
+      >
+        <Chart {...props} />
+      </Animated.View>
+    );
+  };
+}
+
+export const COMPARE_COLORS = { a: '#0B4F8A', b: '#E4572E' };
+
+/** One animated bar that grows to its share of the row. */
+function GrowBar({ ratio, color, height = 12 }) {
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(value, { toValue: Math.max(0, Math.min(1, ratio)), duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [value, ratio]);
+  return (
+    <View style={{ height, backgroundColor: COLORS.surfaceAlt, borderRadius: height, overflow: 'hidden', flex: 1 }}>
+      <Animated.View style={{
+        height, borderRadius: height, backgroundColor: color,
+        width: value.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+      }}
+      />
+    </View>
+  );
+}
+
+/** A (blue) against B (orange), row by row: [{ label, a, b }]. */
+export function CompareBars({ rows = [], format = compact, labels = ['A', 'B'], perRow = false }) {
+  if (!rows.length) return <EmptyChart />;
+  const overall = Math.max(1, ...rows.flatMap((r) => [Math.abs(Number(r.a) || 0), Math.abs(Number(r.b) || 0)]));
+  return (
+    <View>
+      {rows.map((r, i) => {
+        const a = Number(r.a) || 0;
+        const b = Number(r.b) || 0;
+        const change = b ? ((a - b) / Math.abs(b)) * 100 : (a ? 100 : 0);
+        const max = perRow ? Math.max(1, Math.abs(a), Math.abs(b)) : overall;
+        return (
+          <View key={`${r.label}-${i}`} style={{ paddingVertical: 7, borderBottomWidth: i < rows.length - 1 ? 1 : 0, borderBottomColor: COLORS.border }}>
+            <View style={[styles.rowBetween, { marginBottom: 4 }]}>
+              <RNText style={{ fontSize: 13, fontWeight: '600', color: COLORS.text, flex: 1 }} numberOfLines={1}>{r.label}</RNText>
+              <RNText style={{ fontSize: 12, fontWeight: '700', color: change > 0.05 ? COLORS.success : change < -0.05 ? COLORS.danger : COLORS.muted }}>
+                {change > 0.05 ? '\u25B2' : change < -0.05 ? '\u25BC' : '\u25CF'} {Math.abs(change).toFixed(1)}%
+              </RNText>
+            </View>
+            {[[labels[0], a, COMPARE_COLORS.a], [labels[1], b, COMPARE_COLORS.b]].map(([name, v, color]) => (
+              <View key={name} style={[styles.row, { alignItems: 'center', gap: 8, marginTop: 2 }]}>
+                <RNText style={{ width: 16, fontSize: 11, fontWeight: '700', color }}>{name}</RNText>
+                <GrowBar ratio={Math.abs(v) / max} color={color} />
+                <RNText numberOfLines={1} style={{ minWidth: 84, maxWidth: 140, fontSize: 12, textAlign: 'right', color: COLORS.text, fontVariant: ['tabular-nums'] }}>{(r.format || format)(v)}</RNText>
+              </View>
+            ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Two series on one chart, matched by position (day 1 with day 1). */
+function DualLineChartBase({ a = [], b = [], height = 230, width = 340, format = compact, labels = ['A', 'B'] }) {
+  const n = Math.max(a.length, b.length);
+  if (n < 2) return <EmptyChart label="At least two days are needed for a trend line." />;
+  const padLeft = 44; const padBottom = 30; const padTop = 14;
+  const plotWidth = width - padLeft - 10; const plotHeight = height - padBottom - padTop;
+  const max = niceMax(Math.max(1, ...a.map((d) => Number(d.value) || 0), ...b.map((d) => Number(d.value) || 0)));
+  const stepX = plotWidth / (n - 1);
+  const pts = (series) => series.map((d, i) => `${padLeft + stepX * i},${padTop + plotHeight - ((Number(d.value) || 0) / max) * plotHeight}`).join(' ');
+  return (
+    <View>
+      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+        {[0, 0.5, 1].map((tick) => {
+          const y = padTop + plotHeight * (1 - tick);
+          return (
+            <G key={tick}>
+              <Line x1={padLeft} y1={y} x2={width - 10} y2={y} stroke={COLORS.border} strokeWidth={1} />
+              <SvgText {...svgFont()} x={padLeft - 6} y={y + 4} fontSize="11" fill={COLORS.muted} textAnchor="end">{format(max * tick)}</SvgText>
+            </G>
+          );
+        })}
+        {b.length > 1 && <Polyline points={pts(b)} fill="none" stroke={COMPARE_COLORS.b} strokeWidth={2.5} strokeDasharray="6 4" />}
+        {a.length > 1 && <Polyline points={pts(a)} fill="none" stroke={COMPARE_COLORS.a} strokeWidth={2.8} />}
+        {Array.from({ length: n }).map((_, i) => (n > 10 && i % Math.ceil(n / 8) !== 0 ? null : (
+          <SvgText {...svgFont()} key={i} x={padLeft + stepX * i} y={height - padBottom + 16} fontSize="11" fill={COLORS.muted} textAnchor="middle">
+            {i + 1}
+          </SvgText>
+        )))}
+      </Svg>
+      <View style={[styles.row, { gap: 16, justifyContent: 'center' }]}>
+        {[[labels[0], COMPARE_COLORS.a], [labels[1], COMPARE_COLORS.b]].map(([l, c]) => (
+          <View key={l} style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+            <View style={{ width: 16, height: 3, backgroundColor: c, borderRadius: 2 }} />
+            <RNText style={{ fontSize: 12, color: COLORS.muted }} numberOfLines={1}>{l}</RNText>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+export const DualLineChart = growIn(autoWidth(DualLineChartBase));

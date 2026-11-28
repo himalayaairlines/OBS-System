@@ -195,6 +195,9 @@ def list_users(q: str | None = Query(None, max_length=100), role: str | None = N
                 if (not needle or needle in r["name"].lower() or needle in r["employee_id"].lower()
                     or needle in (r["email"] or ""))
                 and (not role or r["role"] == role) and (not status or r["status"] == status)]
+    # 7.18: latest sign-in first; accounts that never signed in come last.
+    filtered.sort(key=lambda r: (r.get("last_login_at") or "", r["employee_id"]), reverse=True)
+    filtered.sort(key=lambda r: not r.get("last_login_at"))
     if not page:
         return filtered
     total = len(filtered)

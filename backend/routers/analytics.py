@@ -160,15 +160,24 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
         destinations = [r["destination"] for r in connection.execute(
             "SELECT DISTINCT destination FROM flights ORDER BY destination"
         ).fetchall()]
+        # 7.18: the target the administrator set for this period.
+        target = targets_for(connection, *_period_bounds(year, month, day))
     finally:
         connection.close()
 
+    target_rpp = target["target_rpp"]
+    hub = hub_of(flights) if flights else "KTM"
+    for f in flights:
+        f["station"], f["leg"] = station_of(f, hub)
     return {
         "currency": "NPR",
-        "target_rpp": TARGET_RPP,
+        "target_rpp": target_rpp,
+        "target_revenue": target["target_revenue"],
         "rpp": round(rpp, 2),
-        "gap": round(rpp - TARGET_RPP, 2),
-        "achievement": round(rpp / TARGET_RPP * 100, 2) if TARGET_RPP else 0.0,
+        "gap": round(rpp - target_rpp, 2),
+        "achievement": round(rpp / target_rpp * 100, 2) if target_rpp else 0.0,
+        "hub": hub,
+        "stations": stations_from(flights, hub),
         "revenue": round(revenue, 2),
         "passengers": passengers,
         "units": units,
@@ -703,5 +712,263 @@ def log_modules(user: dict = Depends(requires("logs"))):
         return [r["module"] for r in connection.execute(
             "SELECT DISTINCT module FROM audit_logs ORDER BY module"
         ).fetchall()]
+    finally:
+        connection.close()
+
+
+# --------------------------------------------------------------------------- #
+# 7.18: targets, round-trip routes and period comparison
+# --------------------------------------------------------------------------- #
+import calendar as _calendar
+from collections import Counter as _Counter
+from datetime import date as _date, timedelta as _timedelta
+
+from fastapi import HTTPException as _HTTPException
+from pydantic import BaseModel as _BaseModel, Field as _Field
+
+
+def _period_bounds(year=None, month=None, day=None):
+    """The first and last date a year / month / day filter covers (None = all time)."""
+    if not year:
+        return None, None
+    year = int(year)
+    if month and day:
+        d = _date(year, int(month), int(day))
+        return d.isoformat(), d.isoformat()
+    if month:
+        last = _calendar.monthrange(year, int(month))[1]
+        return f"{year:04d}-{int(month):02d}-01", f"{year:04d}-{int(month):02d}-{last:02d}"
+    return f"{year:04d}-01-01", f"{year:04d}-12-31"
+
+
+def targets_for(connection, start=None, end=None):
+    """The RPP and revenue targets for a period. A month without its own target
+    uses the DEFAULT row (or the built-in figure). Over several months the RPP
+    target is the day-weighted average and the revenue target is prorated."""
+    rows = {r["month"]: r for r in connection.execute("SELECT * FROM sales_targets")}
+    default = rows.get("DEFAULT")
+    default_rpp = float(default["target_rpp"]) if default and default["target_rpp"] is not None else TARGET_RPP
+    default_rev = float(default["target_revenue"]) if default and default["target_revenue"] is not None else None
+    if not start or not end:
+        return {"target_rpp": round(default_rpp, 2), "target_revenue": None, "source": "default"}
+    d, stop = _date.fromisoformat(start), _date.fromisoformat(end)
+    days = rpp_sum = 0.0
+    revenue, has_revenue, own = 0.0, False, False
+    while d <= stop:
+        key = f"{d.year:04d}-{d.month:02d}"
+        month_days = _calendar.monthrange(d.year, d.month)[1]
+        last = min(stop, _date(d.year, d.month, month_days))
+        span = (last - d).days + 1
+        row = rows.get(key)
+        own = own or bool(row)
+        rpp = float(row["target_rpp"]) if row and row["target_rpp"] is not None else default_rpp
+        rev = float(row["target_revenue"]) if row and row["target_revenue"] is not None else default_rev
+        rpp_sum += rpp * span
+        days += span
+        if rev is not None:
+            revenue += rev * span / month_days
+            has_revenue = True
+        d = last + _timedelta(days=1)
+    return {"target_rpp": round(rpp_sum / days, 2) if days else round(default_rpp, 2),
+            "target_revenue": round(revenue, 2) if has_revenue else None,
+            "source": "month" if own else "default"}
+
+
+def hub_of(flights):
+    """The home base: the airport most flights start or end at (KTM)."""
+    counts = _Counter()
+    for f in flights:
+        counts[f["origin"]] += 1
+        counts[f["destination"]] += 1
+    return counts.most_common(1)[0][0] if counts else "KTM"
+
+
+def station_of(flight, hub):
+    """KTM-DOH and DOH-KTM both belong to the station DOH (route KTM-DOH-KTM)."""
+    if flight["origin"] == hub:
+        return flight["destination"], "out"
+    if flight["destination"] == hub:
+        return flight["origin"], "back"
+    return f"{flight['origin']}-{flight['destination']}", "out"
+
+
+def stations_from(flights, hub):
+    out = {}
+    for f in flights:
+        station, leg = station_of(f, hub)
+        s = out.setdefault(station, {
+            "station": station, "route": f"{hub}-{station}-{hub}" if "-" not in station else station,
+            "revenue": 0.0, "passengers": 0, "flights": 0,
+            "out": {"revenue": 0.0, "passengers": 0, "flights": 0, "label": f"{hub}→{station}"},
+            "back": {"revenue": 0.0, "passengers": 0, "flights": 0, "label": f"{station}→{hub}"},
+        })
+        for bucket in (s, s[leg]):
+            bucket["revenue"] += f["revenue"]
+            bucket["passengers"] += f["passengers"]
+            bucket["flights"] += 1
+    result = []
+    for s in out.values():
+        for bucket in (s, s["out"], s["back"]):
+            bucket["revenue"] = round(bucket["revenue"], 2)
+            bucket["rpp"] = round(bucket["revenue"] / bucket["passengers"], 2) if bucket["passengers"] else 0.0
+        result.append(s)
+    return sorted(result, key=lambda s: -s["revenue"])
+
+
+# ----------------------------- targets (admin) ----------------------------- #
+class TargetIn(_BaseModel):
+    month: str = _Field(pattern=r"^(DEFAULT|\d{4}-(0[1-9]|1[0-2]))$")
+    target_rpp: float = _Field(gt=0, le=100000)
+    target_revenue: float | None = _Field(default=None, ge=0, le=10_000_000_000)
+
+
+@router.get("/sales-targets")
+def list_targets(user: dict = Depends(requires("dashboard"))):
+    connection = get_connection()
+    try:
+        rows = [dict(r) for r in connection.execute("SELECT * FROM sales_targets ORDER BY month DESC")]
+    finally:
+        connection.close()
+    default = next((r for r in rows if r["month"] == "DEFAULT"), None)
+    return {"default": default or {"month": "DEFAULT", "target_rpp": TARGET_RPP, "target_revenue": None},
+            "months": [r for r in rows if r["month"] != "DEFAULT"]}
+
+
+@router.put("/sales-targets")
+def set_target(data: TargetIn, user: dict = Depends(requires("users"))):
+    from security import log_action, now_iso
+    connection = get_connection()
+    try:
+        connection.execute(
+            """INSERT INTO sales_targets(month,target_rpp,target_revenue,updated_by,updated_at) VALUES (?,?,?,?,?)
+               ON CONFLICT(month) DO UPDATE SET target_rpp=excluded.target_rpp, target_revenue=excluded.target_revenue,
+                   updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+            (data.month, round(data.target_rpp, 2),
+             round(data.target_revenue, 2) if data.target_revenue is not None else None, user["employee_id"], now_iso()))
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "TARGETS", "SET", f"Target for {data.month}: RPP NPR {data.target_rpp:,.2f}"
+               + (f", revenue NPR {data.target_revenue:,.2f}" if data.target_revenue is not None else "") + ".",
+               "sales_targets", None)
+    return list_targets(user)
+
+
+@router.delete("/sales-targets/{month}")
+def delete_target(month: str, user: dict = Depends(requires("users"))):
+    from security import log_action
+    if month == "DEFAULT":
+        raise _HTTPException(status_code=400, detail="The default target can be changed but not removed.")
+    connection = get_connection()
+    try:
+        gone = connection.execute("DELETE FROM sales_targets WHERE month=?", (month,)).rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if not gone:
+        raise _HTTPException(status_code=404, detail="No target for that month.")
+    log_action(user, "TARGETS", "REMOVE", f"Removed the target for {month}.", "sales_targets", None)
+    return list_targets(user)
+
+
+# ------------------------------- comparison -------------------------------- #
+def period_stats(connection, start, end, station=None):
+    """Everything the comparison shows for one period, in one go."""
+    conditions = ["f.flight_date BETWEEN ? AND ?"]
+    params = [start, end]
+    if station:
+        conditions.append("(f.origin=? OR f.destination=?)")
+        params += [station, station]
+    where = "WHERE " + " AND ".join(conditions)
+    rows = connection.execute(
+        f"""SELECT f.id, f.flight_number, f.flight_date, f.origin, f.destination, f.passengers,
+                   COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.npr_amount END),0) AS revenue,
+                   COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.quantity END),0) AS units,
+                   COUNT(DISTINCT CASE WHEN s.sale_type='NORMAL' THEN s.order_ref END) AS transactions
+            FROM flights f LEFT JOIN sales s ON s.flight_id=f.id {where}
+            GROUP BY f.id ORDER BY f.flight_date""", params).fetchall()
+    flights = [{**dict(r), "revenue": float(r["revenue"] or 0), "passengers": int(r["passengers"] or 0),
+                "units": int(r["units"] or 0), "transactions": int(r["transactions"] or 0)} for r in rows]
+    revenue = sum(f["revenue"] for f in flights)
+    pax = sum(f["passengers"] for f in flights)
+    units = sum(f["units"] for f in flights)
+    tx = sum(f["transactions"] for f in flights)
+    scope = f"SELECT f.id FROM flights f {where}"
+    cost = connection.execute(
+        f"""SELECT COALESCE(SUM(s.quantity * p.cost),0) FROM sales s JOIN products p ON p.id=s.product_id
+            WHERE s.sale_type='NORMAL' AND s.flight_id IN ({scope})""", params).fetchone()[0] or 0
+    by_day = {}
+    for f in flights:
+        d = by_day.setdefault(f["flight_date"], {"date": f["flight_date"], "revenue": 0.0, "passengers": 0, "flights": 0})
+        d["revenue"] += f["revenue"]
+        d["passengers"] += f["passengers"]
+        d["flights"] += 1
+    series = []
+    for d in sorted(by_day.values(), key=lambda x: x["date"]):
+        d["revenue"] = round(d["revenue"], 2)
+        d["rpp"] = round(d["revenue"] / d["passengers"], 2) if d["passengers"] else 0.0
+        series.append(d)
+    products = [dict(r) for r in connection.execute(
+        f"""SELECT COALESCE(p.product_name, 'Other') AS name, SUM(s.quantity) AS units, ROUND(SUM(s.npr_amount),2) AS revenue
+            FROM sales s LEFT JOIN products p ON p.id=s.product_id
+            WHERE s.sale_type='NORMAL' AND s.flight_id IN ({scope})
+            GROUP BY 1 ORDER BY revenue DESC LIMIT 25""", params)]
+    crew = [dict(r) for r in connection.execute(
+        f"""SELECT cm.id AS crew_member_id, cm.name, cm.crew_code,
+                   ROUND(SUM(s.npr_amount),2) AS revenue, SUM(s.quantity) AS units,
+                   COUNT(DISTINCT s.order_ref) AS transactions, COUNT(DISTINCT s.flight_id) AS flights
+            FROM sales s JOIN crew_members cm ON cm.id=s.sold_by_crew_member_id
+            WHERE s.sale_type='NORMAL' AND s.flight_id IN ({scope})
+            GROUP BY cm.id ORDER BY revenue DESC LIMIT 50""", params)]
+    currencies = [dict(r) for r in connection.execute(
+        f"""SELECT COALESCE(s.transaction_currency,'NPR') AS currency, ROUND(SUM(s.transaction_currency_amount),2) AS amount,
+                   ROUND(SUM(s.npr_amount),2) AS revenue, COUNT(DISTINCT s.order_ref) AS transactions
+            FROM sales s WHERE s.sale_type='NORMAL' AND s.flight_id IN ({scope})
+            GROUP BY 1 ORDER BY revenue DESC""", params)]
+    target = targets_for(connection, start, end)
+    rpp = revenue / pax if pax else 0.0
+    return {
+        "from": start, "to": end, "days": (_date.fromisoformat(end) - _date.fromisoformat(start)).days + 1,
+        "revenue": round(revenue, 2), "passengers": pax, "rpp": round(rpp, 2), "flights": len(flights),
+        "units": units, "transactions": tx, "basket": round(revenue / tx, 2) if tx else 0.0,
+        "revenue_per_flight": round(revenue / len(flights), 2) if flights else 0.0,
+        "cost": round(float(cost), 2), "margin": round(revenue - float(cost), 2),
+        "commission": round(revenue * COMMISSION_RATE, 2),
+        "target_rpp": target["target_rpp"], "target_revenue": target["target_revenue"],
+        "achievement": round(rpp / target["target_rpp"] * 100, 1) if target["target_rpp"] else 0.0,
+        "revenue_achievement": round(revenue / target["target_revenue"] * 100, 1) if target["target_revenue"] else None,
+        "series": series, "products": products, "crew": crew, "currencies": currencies,
+        "stations": stations_from(flights, hub_of(flights) if flights else "KTM"),
+    }
+
+
+def _range(start, end, label):
+    try:
+        a, b = _date.fromisoformat(validate_date(start, f"{label} start")), _date.fromisoformat(validate_date(end, f"{label} end"))
+    except ValueError:
+        raise _HTTPException(status_code=400, detail=f"Period {label}: enter valid dates.")
+    if b < a:
+        raise _HTTPException(status_code=400, detail=f"Period {label}: the end is before the start.")
+    if (b - a).days > 3700:
+        raise _HTTPException(status_code=400, detail=f"Period {label} is longer than ten years.")
+    return a.isoformat(), b.isoformat()
+
+
+@router.get("/compare")
+def compare(a_from: str, a_to: str, b_from: str, b_to: str, station: str | None = None,
+            user: dict = Depends(requires("compare"))):
+    """Period A against period B: day vs day, month vs month, year vs year or
+    any two ranges, with targets, products, routes, crew and currencies."""
+    a = _range(a_from, a_to, "A")
+    b = _range(b_from, b_to, "B")
+    code = (station or "").strip().upper()[:3] or None
+    if code and not code.isalpha():
+        raise _HTTPException(status_code=400, detail="Station must be an airport code such as DOH.")
+    connection = get_connection()
+    try:
+        stations = [r[0] for r in connection.execute(
+            "SELECT DISTINCT destination FROM flights UNION SELECT DISTINCT origin FROM flights ORDER BY 1")]
+        return {"a": period_stats(connection, *a, code), "b": period_stats(connection, *b, code),
+                "station": code, "stations": stations}
     finally:
         connection.close()

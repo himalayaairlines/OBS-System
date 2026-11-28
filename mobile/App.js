@@ -38,6 +38,7 @@ import LogsScreen from './src/screens/LogsScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
 import SyncScreen from './src/screens/SyncScreen';
 import CashScreen from './src/screens/CashScreen';
+import CompareScreen from './src/screens/CompareScreen';
 import WarehouseScreen from './src/screens/WarehouseScreen';
 
 /** Navigation is derived from the server's permission matrix, not hardcoded. */
@@ -50,6 +51,8 @@ const NAV = [
   { key: 'inventory', label: 'Inventory', icon: 'inventory', permission: 'inventory' },
   { key: 'warehouse', label: 'Warehouse', icon: 'warehouse', permission: 'warehouse' },
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', permission: 'dashboard' },
+  // 7.18: any two periods side by side (Management and the administrator).
+  { key: 'compare', label: 'Sales comparison', icon: 'analytics', permission: 'compare' },
   // 7.18: the crew's upload queue, live commission and the stock return; and
   // Inventory's stock-return review. Not for Management or the administrator.
   { key: 'sync', label: 'Sync & Return Stock', icon: 'sync', permission: 'sync', hideRoles: ['management', 'admin'] },
@@ -73,7 +76,7 @@ const NAV = [
 
 /** Sidebar sections on laptops and larger screens. */
 const GROUPS = [
-  { title: 'Overview', keys: ['overview', 'dashboard'] },
+  { title: 'Overview', keys: ['overview', 'dashboard', 'compare'] },
   { title: 'Operations', keys: ['crew', 'inventory', 'warehouse', 'sync', 'cash', 'logs', 'rates', 'reports'] },
   { title: 'Communication', keys: ['comms', 'smtp'] },
   { title: 'Administration', keys: ['admin', 'audit', 'qrmenu', 'account'] },
@@ -456,6 +459,7 @@ function AppContent() {
       {page === 'inventory' && <InventoryScreen {...screenProps} />}
       {page === 'warehouse' && <WarehouseScreen {...screenProps} />}
       {page === 'dashboard' && <DashboardScreen {...screenProps} />}
+      {page === 'compare' && <CompareScreen {...screenProps} />}
       {page === 'sync' && <SyncScreen {...screenProps} />}
       {page === 'logs' && <LogsScreen {...screenProps} />}
       {page === 'rates' && <FinanceScreen {...screenProps} />}

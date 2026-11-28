@@ -548,10 +548,14 @@ def build_sales_report(year, month, day, destination, user) -> dict:
                    ROUND(COALESCE(SUM(s.npr_amount),0),2) AS revenue
             FROM sales s JOIN flights f ON f.id=s.flight_id {where} GROUP BY s.sale_type""", params)]
         by_device = [dict(r) for r in connection.execute(f"""
-            SELECT s.crew_id AS device, COUNT(DISTINCT s.flight_id) AS sectors, COUNT(DISTINCT s.order_ref) AS transactions,
+            SELECT s.crew_id AS device, MAX(u.name) AS name, COUNT(DISTINCT s.flight_id) AS sectors, COUNT(DISTINCT s.order_ref) AS transactions,
                    COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.quantity END),0) AS units,
                    ROUND(COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.npr_amount END),0),2) AS revenue
-            FROM sales s JOIN flights f ON f.id=s.flight_id {where} GROUP BY s.crew_id ORDER BY revenue DESC""", params)]
+            FROM sales s JOIN flights f ON f.id=s.flight_id LEFT JOIN users u ON u.employee_id=s.crew_id
+            {where} GROUP BY s.crew_id ORDER BY revenue DESC""", params)]
+        # 7.18: every crew member has their own login: show "10036 · NAGESH K.C".
+        for d in by_device:
+            d["login"] = f"{d['device']} \u00b7 {d['name']}" if d.get("name") else d["device"]
         by_category = [dict(r) for r in connection.execute(f"""
             SELECT COALESCE(p.category, 'Combo') AS category, COALESCE(SUM(s.quantity),0) AS units,
                    ROUND(COALESCE(SUM(s.npr_amount),0),2) AS revenue,
@@ -748,13 +752,13 @@ def sales_report_xlsx(year: int | None = None, month: int | None = None, day: in
     ws.freeze_panes = "A6"
     widths(ws, {"A": 5, "B": 40, "C": 16, "D": 9, "E": 16, "F": 18, "G": 11, "H": 18, "I": 14})
 
-    # ---- 5. By iPad login
-    ws = wb.create_sheet("By iPad")
-    banner(ws, "Sales recorded per OBS iPad login")
-    header(ws, 5, ["iPad login", "Sectors worked", "Transactions", "Units", "Revenue (NPR)", "Share (%)"])
-    rows = [(d["device"], d["sectors"], d["transactions"], d["units"], d["revenue"], round(d["revenue"] / tot * 100, 1)) for d in rep["devices"]]
+    # ---- 5. By crew login
+    ws = wb.create_sheet("By crew login")
+    banner(ws, "Sales recorded per crew login")
+    header(ws, 5, ["Crew login", "Sectors worked", "Transactions", "Units", "Revenue (NPR)", "Share (%)"])
+    rows = [(d.get("login") or d["device"], d["sectors"], d["transactions"], d["units"], d["revenue"], round(d["revenue"] / tot * 100, 1)) for d in rep["devices"]]
     write_rows(ws, 6, rows, money_cols=(5,), int_cols=(2, 3, 4))
-    widths(ws, {"A": 16, "B": 14, "C": 13, "D": 10, "E": 16, "F": 10})
+    widths(ws, {"A": 34, "B": 14, "C": 13, "D": 10, "E": 16, "F": 10})
 
     # ---- 6. Currency & daily
     ws = wb.create_sheet("Currency & daily")
