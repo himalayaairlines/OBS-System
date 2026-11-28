@@ -185,6 +185,34 @@ def _system_collection(connection, flight_id):
     return out
 
 
+def _auto_collection(connection, flight_id):
+    """7.18: the cash each crew login took, built automatically from its sales
+    and growing with every sale that syncs: per currency and exchange rate,
+    the amount in that currency and its NPR value (amount x rate, as on the
+    paper sheet). Normal sales only; complementary items take no money."""
+    out = {}
+    for r in connection.execute(
+            """SELECT crew_id, COALESCE(transaction_currency, 'NPR') AS currency,
+                      ROUND(COALESCE(exchange_rate_to_npr, 1), 6) AS rate,
+                      ROUND(SUM(transaction_currency_amount), 2) AS amount,
+                      COUNT(DISTINCT order_ref) AS transactions
+               FROM sales WHERE flight_id=? AND sale_type='NORMAL'
+               GROUP BY crew_id, currency, rate
+               ORDER BY crew_id, CASE currency WHEN 'NPR' THEN 0 ELSE 1 END, currency""", (flight_id,)):
+        crew = out.setdefault(r["crew_id"], {"lines": [], "total_npr": 0.0, "transactions": 0})
+        rate = 1.0 if r["currency"] == "NPR" else float(r["rate"] or 1)
+        amount = float(r["amount"] or 0)
+        npr_value = round(amount * rate, 2)
+        crew["lines"].append({"currency": r["currency"], "amount": amount, "rate": rate, "npr": npr_value,
+                              "transactions": int(r["transactions"] or 0)})
+        crew["total_npr"] = round(crew["total_npr"] + npr_value, 2)
+        crew["transactions"] += int(r["transactions"] or 0)
+    return out
+
+
+EMPTY_AUTO = {"lines": [], "total_npr": 0.0, "transactions": 0}
+
+
 def _commission_by_account(connection, flight_id):
     """Each crew login's commission on the sector: pool share + own combos."""
     from routers.analytics import sector_commission
@@ -284,16 +312,30 @@ def _render(connection, flight, user):
     pending = [{"crew_account": a, "crew_name": names.get(a, (a, None))[0], "staff_no": names.get(a, (None, a))[1] or a}
                for a in _rostered(connection, flight["id"]) if a not in have]
     uploaded = _all_uploaded(connection, flight)
+    auto = _auto_collection(connection, flight["id"])
     for b in blocks:
         b["differences"] = _differences(b) if uploaded else []
+        b["auto"] = auto.get(b["crew_account"], EMPTY_AUTO)
+        # Until the cash is counted and saved, the collection is what the
+        # sales say, and it keeps growing as the phones sync.
+        b["collected_from"] = "counted" if b["saved"]["collection"] else "sales"
+        if not b["saved"]["collection"]:
+            b["total_collected"] = b["auto"]["total_npr"]
+            b["net_cash"] = round(b["total_collected"] - b["commission"], 2)
+    for p in pending:
+        p["auto"] = auto.get(p["crew_account"], EMPTY_AUTO)
+        p["commission"] = round(float(commission.get(p["crew_account"], 0.0)), 2)
+        p["total_collected"] = p["auto"]["total_npr"]
+        p["net_cash"] = round(p["total_collected"] - p["commission"], 2)
+        p["collected_from"] = "sales"
     # Crew who sold but have no block are part of the reconciliation too.
     unblocked = [{"crew_account": a, **v} for a, v in system.items() if a not in have]
     totals = {
         "float_open": sum(b["float_open_total"] for b in blocks),
         "float_close": sum(b["float_close_total"] for b in blocks),
-        "collected": round(sum(b["total_collected"] for b in blocks), 2),
-        "commission": round(sum(b["commission"] for b in blocks), 2),
-        "net_cash": round(sum(b["net_cash"] for b in blocks), 2),
+        "collected": round(sum(b["total_collected"] for b in blocks + pending), 2),
+        "commission": round(sum(b["commission"] for b in blocks + pending), 2),
+        "net_cash": round(sum(b["net_cash"] for b in blocks + pending), 2),
         "system_npr_value": round(sum(v["npr_value"] for v in system.values()), 2),
         "sector_commission": comm_data["total_commission_npr"],
     }
@@ -670,6 +712,21 @@ def print_sheet(flight_id: int, user: dict = Depends(current_user)):
 
     # Laid out as the paper form: the floating cash of every crew side by
     # side, then each crew's NPR and FCY collection side by side.
+    # Rostered crew who have nothing saved yet still appear, with their sales.
+    empty = {"float_open": {}, "float_close": {}, "float_open_total": 0, "float_close_total": 0, "npr_collect": {},
+             "npr_total": 0, "fcy_collect": [], "fcy_npr_total": 0, "differences": [], "collection_by": None,
+             "collection_at": None}
+    data["blocks"] = data["blocks"] + [{**empty, **p} for p in data["pending_crew"]]
+
+    def auto_table(b):
+        auto = b.get("auto") or {"lines": [], "total_npr": 0}
+        rows = "".join(f"<tr><td class=l>{e(x['currency'])}</td><td>{money(x['amount'])}</td>"
+                       f"<td>{'' if x['currency'] == 'NPR' else e(x['rate'])}</td><td>{money(x['npr'])}</td></tr>"
+                       for x in auto["lines"]) or "<tr><td class=l colspan=4>No sale synced</td></tr>"
+        return (f"<table><caption>Recorded from sales</caption><tr><th>Currency</th><th>Amount</th>"
+                f"<th>Exchange Rate</th><th>NPR Value</th></tr>{rows}"
+                f"<tr class='t'><td colspan=3>Total</td><td>{money(auto['total_npr'])}</td></tr></table>")
+
     floats = "".join(f"""<div class=crew><h3>Crew {i}</h3><div class=row>
         {deno_table('Opening Balance', b['float_open'], b['float_open_total'])}
         {deno_table('Closing Balance', b['float_close'], b['float_close_total'])}</div>{staff(b)}</div>"""
@@ -684,6 +741,7 @@ def print_sheet(flight_id: int, user: dict = Depends(current_user)):
                         for d in b["differences"])
         blocks.append(f"""
         <div class=crew><h3>Crew {i}</h3><div class=row>
+        {auto_table(b)}
         {deno_table('Currency: NPR', b['npr_collect'], b['npr_total'])}
         <div><table><caption>Currency (FCY)</caption><tr><th>Currency</th><th>Deno</th><th>Qty</th><th>Amount</th>
         <th>Exchange Rate</th><th>NPR Currency</th></tr>

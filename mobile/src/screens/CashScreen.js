@@ -157,6 +157,13 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
     }
   }, [flightId]);
   useEffect(() => { load(); }, [load]);
+  // The collection from sales keeps adding up as phones sync: refresh every
+  // 30 seconds. What is being typed into a table is kept (see the editors).
+  useEffect(() => {
+    if (online === false) return undefined;
+    const timer = setInterval(load, 30000);
+    return () => clearInterval(timer);
+  }, [load, online]);
 
   const isCrew = ['crew', 'crew_supervisor'].includes(user.role);
   // Rostered crew without a block yet: an empty block to start from. Built
@@ -171,8 +178,9 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       return {
         ...p, id: `new-${p.crew_account}`, isNew: true,
         float_open: {}, float_close: {}, npr_collect: {}, fcy_collect: [],
-        float_open_total: 0, float_close_total: 0, npr_total: 0, fcy_npr_total: 0, total_collected: 0,
-        commission: 0, net_cash: 0, differences: [],
+        float_open_total: 0, float_close_total: 0, npr_total: 0, fcy_npr_total: 0, differences: [],
+        auto: p.auto || { lines: [], total_npr: 0, transactions: 0 },
+        total_collected: p.total_collected || 0, commission: p.commission || 0, net_cash: p.net_cash || 0,
         saved: { float_open: false, float_close: false, collection: false },
         editable: { float_open: can && !!data.may_float, float_close: can && !!data.may_float, collection: can },
         system: sold || { currencies: {}, npr_value: 0, transactions: 0 },
@@ -542,7 +550,8 @@ function SectionFooter({ edit, busy, onSave, onCancel, saveTitle = 'Save' }) {
 function DenoSection({ block, section, values, busy, isAdmin, onSave }) {
   const edit = useSectionEdit(block, section, isAdmin);
   const [draft, setDraft] = useState(values || {});
-  useEffect(() => { setDraft(values || {}); }, [values]);
+  const valuesKey = JSON.stringify(values || {});
+  useEffect(() => { setDraft(values || {}); }, [valuesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const title = section === 'float_open' ? 'Opening Balance' : 'Closing Balance';
 
   async function save() {
@@ -579,7 +588,7 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
   const edit = useSectionEdit(block, 'collection', isAdmin);
   const suggestion = block.system_suggestion || { fcy: [], npr_total: 0 };
   const initialFcy = () => {
-    const lines = (block.saved?.collection ? block.fcy_collect : suggestion.fcy).map((x) => ({
+    const lines = (block.saved?.collection ? block.fcy_collect : []).map((x) => ({
       currency: x.currency, deno: x.deno ? String(x.deno) : '', qty: x.qty ? String(x.qty) : '',
       amount: String(x.amount ?? ''), rate: String(x.rate ?? ''),
     }));
@@ -588,7 +597,8 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
   };
   const [notes, setNotes] = useState(block.npr_collect || {});
   const [fcy, setFcy] = useState(initialFcy);
-  useEffect(() => { setNotes(block.npr_collect || {}); setFcy(initialFcy()); }, [block]); // eslint-disable-line react-hooks/exhaustive-deps
+  const savedKey = `${block.id}|${!!block.saved?.collection}|${JSON.stringify(block.npr_collect || {})}|${JSON.stringify(block.fcy_collect || [])}`;
+  useEffect(() => { setNotes(block.npr_collect || {}); setFcy(initialFcy()); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const used = fcy.filter((x) => x.currency || x.amount || x.qty);
   const fcyNpr = used.reduce((s, x) => s + fcyNprOf(x), 0);
@@ -647,13 +657,10 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
   return (
     <View>
       {edit.saved ? <Pill label="SAVED" tone="success" /> : null}
-      {edit.editing && !edit.saved && (
-        <Text style={[styles.mono, { marginBottom: 4 }]}>
-          Phones recorded: NPR {money(suggestion.npr_total)}
-          {suggestion.fcy.map((x) => ` · ${x.currency} ${money(x.amount)}`).join('')}
-          {suggestion.fcy.length ? ' — foreign currency is filled in from the sales; change it if the cash differs.' : ''}
-        </Text>
-      )}
+      <AutoCollection auto={block.auto} />
+      <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginTop: 10, marginBottom: 2 }}>
+        Cash counted {edit.saved ? '' : '(enter the notes and foreign currency actually handed in, then save)'}
+      </Text>
       <View style={paper.wrapRow}>
         <View style={{ flexGrow: 1, flexBasis: 220, minWidth: 200, maxWidth: 360 }}>
           <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Currency: NPR</Text>
@@ -715,9 +722,23 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
           )}
 
           <View style={{ marginTop: 8, alignSelf: 'flex-end', minWidth: 260 }}>
-            <TotalRow label="Total Cash Collected (NPR)" value={collected} strong />
-            <TotalRow label="Crew Commission (10%)" value={commission} />
-            <TotalRow label="Net Cash" value={collected - commission} strong />
+            {(() => {
+              // Counted once saved (or while being counted); until then, what the sales say.
+              const counting = edit.saved || collected > 0;
+              const total = counting ? collected : Number(block.auto?.total_npr || 0);
+              return (
+                <>
+                  <TotalRow label={`Total Cash Collected (NPR)${counting ? '' : ' — from sales'}`} value={total} strong />
+                  <TotalRow label="Crew Commission (10%)" value={commission} />
+                  <TotalRow label="Net Cash" value={total - commission} strong />
+                  {counting && Math.abs(collected - Number(block.auto?.total_npr || 0)) > 0.5 && (
+                    <Text style={[styles.mono, { color: COLORS.warning, textAlign: 'right' }]}>
+                      Sales recorded {money(block.auto?.total_npr)} · counted {money(collected)}
+                    </Text>
+                  )}
+                </>
+              );
+            })()}
           </View>
         </View>
       </View>
@@ -727,6 +748,44 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
       )}
       <SectionFooter edit={edit} busy={busy} onSave={save} saveTitle="Save cash sales collection"
         onCancel={() => { setNotes(block.npr_collect || {}); setFcy(initialFcy()); edit.setEditing(false); }} />
+    </View>
+  );
+}
+
+/** What the crew login took, by currency, straight from its sales (7.18). */
+function AutoCollection({ auto }) {
+  const lines = auto?.lines || [];
+  return (
+    <View style={{ marginTop: 4 }}>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>
+        Recorded from sales (automatic)
+      </Text>
+      <View style={[paper.table, { maxWidth: 560 }]}>
+        <View style={[paper.tr, paper.head]}>
+          <Cell><Text style={paper.th}>Currency</Text></Cell>
+          <Cell flex={1.2} align="right"><Text style={paper.th}>Amount</Text></Cell>
+          <Cell flex={1.1} align="right"><Text style={paper.th}>Exchange Rate</Text></Cell>
+          <Cell flex={1.3} align="right"><Text style={paper.th}>NPR Value</Text></Cell>
+          <Cell flex={0.8} last align="right"><Text style={paper.th}>Sales</Text></Cell>
+        </View>
+        {lines.map((l) => (
+          <View key={`${l.currency}-${l.rate}`} style={paper.tr}>
+            <Cell><Text style={paper.td}>{l.currency}</Text></Cell>
+            <Cell flex={1.2} align="right"><Text style={paper.td}>{money(l.amount)}</Text></Cell>
+            <Cell flex={1.1} align="right"><Text style={paper.td}>{l.currency === 'NPR' ? '' : l.rate}</Text></Cell>
+            <Cell flex={1.3} align="right"><Text style={paper.td}>{money(l.npr)}</Text></Cell>
+            <Cell flex={0.8} last align="right"><Text style={paper.td}>{l.transactions}</Text></Cell>
+          </View>
+        ))}
+        {!lines.length && (
+          <View style={paper.tr}><Cell last><Text style={[paper.td, { color: COLORS.muted }]}>No sale synced yet</Text></Cell></View>
+        )}
+        <View style={[paper.tr, { borderBottomWidth: 0 }]}>
+          <Cell flex={3.3}><Text style={[paper.td, { fontWeight: '700', alignSelf: 'flex-end' }]}>Total</Text></Cell>
+          <Cell flex={2.1} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(auto?.total_npr)}</Text></Cell>
+        </View>
+      </View>
+      <Text style={styles.mono}>Adds up by itself as each sale syncs from the phone.</Text>
     </View>
   );
 }

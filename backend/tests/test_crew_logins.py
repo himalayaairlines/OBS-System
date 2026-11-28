@@ -389,6 +389,18 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "INV001", {
             "crew_account": b, "section": "float_open", "denominations": {"100": 11}})[0], 400)
         self.assertEqual(call("GET", f"/cash/flights/{leg['id']}", "10295")[0], 403)
+        # 7.18: the collection builds itself from the sales, per currency, before anyone counts.
+        view = call("GET", f"/cash/flights/{leg['id']}", "MGT001")[1]
+        auto_a = [x for x in view["blocks"] if x["crew_account"] == a][0]
+        self.assertEqual(auto_a["auto"]["lines"][0]["currency"], "NPR")
+        self.assertAlmostEqual(auto_a["auto"]["total_npr"], price * 3)
+        self.assertEqual((auto_a["collected_from"], auto_a["total_collected"]), ("sales", auto_a["auto"]["total_npr"]))
+        auto_b = [x for x in view["pending_crew"] + view["blocks"] if x["crew_account"] == b][0]
+        self.assertAlmostEqual(auto_b["auto"]["total_npr"], price)
+        self.offline_sale(b, leg, product)                     # one more sale syncs: it adds up by itself
+        view = call("GET", f"/cash/flights/{leg['id']}", "MGT001")[1]
+        auto_b = [x for x in view["pending_crew"] + view["blocks"] if x["crew_account"] == b][0]
+        self.assertAlmostEqual(auto_b["auto"]["total_npr"], price * 2)
         # A saves a collection that is NPR 100 short.
         short = int(price * 3) - 100
         notes = {"100": short // 100} if short % 100 == 0 else {"5": short // 5}
@@ -408,7 +420,7 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("POST", f"/cash/alerts/{alerts[0]['id']}/fix", "MGT001", {"remarks": "system"})[0], 403)
         # Approval with an open difference needs remarks.
         status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", b, {"crew_account": b, "section": "collection",
-                                                                            "denominations": {"5": int(price) // 5} if int(price) % 5 == 0 else {}})
+                                                                            "denominations": {"5": int(price * 2) // 5} if int(price * 2) % 5 == 0 else {}})
         self.assertEqual(status, 200, sheet)
         self.assertEqual(call("POST", f"/cash/flights/{leg['id']}/approve", "INV001", {})[0], 400)
         # The administrator corrects A's block with remarks; the notice closes by itself.
