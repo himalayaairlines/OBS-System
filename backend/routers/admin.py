@@ -611,3 +611,154 @@ def set_demo_video(data: DemoVideoIn, user: dict = Depends(requires("users"))):
         connection.close()
     log_action(user, "ADMIN", "DEMO_VIDEO", f"App demo video {'set to ' + url if url else 'removed'}.", "app_settings", None)
     return result
+
+
+# --------------------------------------------------------------------------- #
+# Removing test data (7.18)
+# --------------------------------------------------------------------------- #
+# Flights entered while trying the system out can be removed with everything
+# that hangs off them (sales, loads, stock returns, forms, cash sheets...).
+# A copy of the whole database is saved first, the stock the test trolleys
+# took out of the warehouse can be put back, and the removal is audited.
+KEEP_TABLES = {"flights", "main_inventory_txn", "audit_log", "audit_logs", "sqlite_sequence"}
+
+
+class TestDataIn(BaseModel):
+    date_from: str
+    date_to: str
+    flight_number: str | None = Field(default=None, max_length=12)
+    restore_stock: bool = True
+    confirm: str | None = None
+
+
+def _test_flights(connection, data: TestDataIn):
+    from security import validate_date
+    start, end = validate_date(data.date_from, "start date"), validate_date(data.date_to, "end date")
+    if end < start:
+        raise HTTPException(status_code=400, detail="The end date is before the start date.")
+    sql, params = "SELECT id FROM flights WHERE flight_date BETWEEN ? AND ?", [start, end]
+    if data.flight_number and data.flight_number.strip():
+        sql += " AND flight_number=?"
+        params.append(data.flight_number.strip().upper())
+    ids = {r["id"] for r in connection.execute(sql, params)}
+    # Never leave half a round trip behind.
+    for _ in range(2):
+        if not ids:
+            break
+        marks = ",".join("?" * len(ids))
+        ids |= {r["id"] for r in connection.execute(
+            f"SELECT id FROM flights WHERE linked_flight_id IN ({marks}) OR id IN "
+            f"(SELECT linked_flight_id FROM flights WHERE id IN ({marks}) AND linked_flight_id IS NOT NULL)",
+            list(ids) * 2)}
+    return sorted(ids), start, end
+
+
+def _tables(connection):
+    return [r["name"] for r in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+
+
+def _purge(connection, table, column, ids, counts, depth=0):
+    """Delete rows of `table` whose `column` is in `ids`, children first."""
+    if not ids or depth > 6:
+        return
+    cols = {r[1] for r in connection.execute(f"PRAGMA table_info('{table}')")}
+    marks = ",".join("?" * len(ids))
+    if "id" in cols:
+        own = [r[0] for r in connection.execute(f"SELECT id FROM \"{table}\" WHERE \"{column}\" IN ({marks})", list(ids))]
+        if own:
+            for child in _tables(connection):
+                if child == table or child in KEEP_TABLES:
+                    continue
+                for fk in connection.execute(f"PRAGMA foreign_key_list('{child}')").fetchall():
+                    if fk[2] == table and (fk[4] in (None, "id")):
+                        _purge(connection, child, fk[3], own, counts, depth + 1)
+    gone = connection.execute(f"DELETE FROM \"{table}\" WHERE \"{column}\" IN ({marks})", list(ids)).rowcount
+    if gone:
+        counts[table] = counts.get(table, 0) + gone
+
+
+def _test_preview(connection, ids):
+    if not ids:
+        return {"flights": 0, "sales": 0, "revenue": 0.0, "cash_sheets": 0, "reports": 0, "loaded_units": 0, "dates": []}
+    marks = ",".join("?" * len(ids))
+    sales = connection.execute(
+        f"SELECT COUNT(*), COALESCE(SUM(CASE WHEN sale_type='NORMAL' THEN npr_amount END),0) FROM sales WHERE flight_id IN ({marks})", ids).fetchone()
+    count = lambda sql: connection.execute(sql, ids).fetchone()[0]  # noqa: E731
+    have = set(_tables(connection))
+    return {
+        "flights": len(ids), "sales": sales[0], "revenue": round(float(sales[1] or 0), 2),
+        "cash_sheets": count(f"SELECT COUNT(*) FROM cash_sheets WHERE flight_id IN ({marks})") if "cash_sheets" in have else 0,
+        "reports": count(f"SELECT COUNT(*) FROM flight_reports WHERE flight_id IN ({marks})") if "flight_reports" in have else 0,
+        "loaded_units": count(f"SELECT COALESCE(SUM(loaded_quantity - returned_quantity),0) FROM inventory WHERE flight_id IN ({marks})"),
+        "flight_list": [dict(r) for r in connection.execute(
+            f"SELECT id, flight_number, flight_date, origin, destination FROM flights WHERE id IN ({marks}) ORDER BY flight_date, id LIMIT 200", ids)],
+    }
+
+
+@router.post("/admin/test-data/preview")
+def preview_test_data(data: TestDataIn, user: dict = Depends(requires("users"))):
+    connection = get_connection()
+    try:
+        ids, start, end = _test_flights(connection, data)
+        return {"from": start, "to": end, **_test_preview(connection, ids)}
+    finally:
+        connection.close()
+
+
+@router.post("/admin/test-data/delete")
+def delete_test_data(data: TestDataIn, user: dict = Depends(requires("users"))):
+    from database import DB_PATH
+    from pathlib import Path
+    from routers.warehouse import move_stock
+    if (data.confirm or "").strip() != "DELETE":
+        raise HTTPException(status_code=400, detail="Type DELETE to confirm.")
+    connection = get_connection()
+    try:
+        ids, start, end = _test_flights(connection, data)
+        if not ids:
+            raise HTTPException(status_code=400, detail="No flight in that period.")
+        preview = _test_preview(connection, ids)
+        # A full copy of the database first, so nothing is lost for good.
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = Path(DB_PATH).resolve().parent / f"obs-before-test-delete-{stamp}.db"
+        target = sqlite3.connect(str(backup))
+        connection.backup(target)
+        target.close()
+        marks = ",".join("?" * len(ids))
+        restored = 0
+        if data.restore_stock:
+            for row in connection.execute(
+                    f"""SELECT i.product_id, SUM(i.loaded_quantity - i.returned_quantity) AS qty FROM inventory i
+                        WHERE i.flight_id IN ({marks}) GROUP BY i.product_id""", ids).fetchall():
+                qty = int(row["qty"] or 0)
+                if qty > 0:
+                    move_stock(connection, row["product_id"], qty, "TEST_DATA_REMOVED",
+                               f"Test flights {start} to {end} removed", user["employee_id"])
+                    restored += qty
+        connection.execute(f"UPDATE main_inventory_txn SET flight_id=NULL WHERE flight_id IN ({marks})", ids)
+        counts = {}
+        for table in _tables(connection):
+            if table in KEEP_TABLES:
+                continue
+            cols = {r[1] for r in connection.execute(f"PRAGMA table_info('{table}')")}
+            for column in ("flight_id", "root_flight_id"):
+                if column in cols:
+                    _purge(connection, table, column, ids, counts)
+        connection.execute(f"UPDATE flights SET linked_flight_id=NULL WHERE id IN ({marks})", ids)
+        counts["flights"] = connection.execute(f"DELETE FROM flights WHERE id IN ({marks})", ids).rowcount
+        problems = connection.execute("PRAGMA foreign_key_check").fetchall()
+        orphan_tables = sorted({p[0] for p in problems})
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+    log_action(user, "ADMIN", "DELETE_TEST_DATA",
+               f"Removed {counts.get('flights', 0)} test flight(s) from {start} to {end}"
+               + (f" ({data.flight_number.strip().upper()})" if data.flight_number else "")
+               + f" with {preview['sales']} sale(s); {restored} unit(s) put back in the warehouse. Backup: {backup.name}.",
+               "flight", None, metadata={"removed": counts, "backup": backup.name})
+    return {"removed": counts, "restored_units": restored, "backup": backup.name, "orphans": orphan_tables,
+            "from": start, "to": end}

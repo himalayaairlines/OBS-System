@@ -178,7 +178,7 @@ function PhotoPicker({ label = 'Picture', value, onChange, wide }) {
         <input
           ref={input}
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/*,.heic,.heif,.avif"
           style={{ display: 'none' }}
           onChange={(event) => {
             const file = event.target.files?.[0];
@@ -267,7 +267,7 @@ function RowActions({ onEdit, onDelete }) {
 /* Items                                                              */
 /* ----------------------------------------------------------------- */
 const EMPTY_ITEM = {
-  section_id: null, name_en: '', name_zh: '', desc_en: '', desc_zh: '', price: '', photo: '', sort_order: '0', active: true,
+  section_id: null, name_en: '', name_zh: '', name_ne: '', desc_en: '', desc_zh: '', desc_ne: '', price: '', photo: '', sort_order: '0', active: true,
 };
 
 function ItemsTab({ menu, reload }) {
@@ -377,7 +377,7 @@ function toForm(item) {
     price: item.price === null || item.price === undefined ? '' : String(item.price),
     sort_order: String(item.sort_order ?? 0),
     active: !!item.active,
-    name_zh: item.name_zh || '', desc_en: item.desc_en || '', desc_zh: item.desc_zh || '', photo: item.photo || '',
+    name_zh: item.name_zh || '', name_ne: item.name_ne || '', desc_en: item.desc_en || '', desc_zh: item.desc_zh || '', desc_ne: item.desc_ne || '', photo: item.photo || '',
   };
 }
 
@@ -400,8 +400,8 @@ function ItemEditor({ item, sections, currency, onClose, onSaved }) {
     }
     const body = {
       section_id: form.section_id,
-      name_en: form.name_en.trim(), name_zh: form.name_zh.trim() || null,
-      desc_en: form.desc_en.trim() || null, desc_zh: form.desc_zh.trim() || null,
+      name_en: form.name_en.trim(), name_zh: form.name_zh.trim() || null, name_ne: (form.name_ne || '').trim() || null,
+      desc_en: form.desc_en.trim() || null, desc_zh: form.desc_zh.trim() || null, desc_ne: (form.desc_ne || '').trim() || null,
       price, photo: form.photo || null, sort_order: parseInt(form.sort_order, 10) || 0, active: form.active,
     };
     setSaving(true);
@@ -422,10 +422,12 @@ function ItemEditor({ item, sections, currency, onClose, onSaved }) {
         <Col><Field label="Name (English)" required value={form.name_en} onChangeText={set('name_en')} maxLength={160} /></Col>
         <Col><Field label="Name (中文)" value={form.name_zh} onChangeText={set('name_zh')} maxLength={160} /></Col>
       </TwoCols>
+      <Field label="Name (नेपाली) — leave empty to show the English name" value={form.name_ne} onChangeText={set('name_ne')} maxLength={160} />
       <TwoCols>
         <Col><Field label="Description (English)" multiline value={form.desc_en} onChangeText={set('desc_en')} maxLength={500} /></Col>
         <Col><Field label="Description (中文)" multiline value={form.desc_zh} onChangeText={set('desc_zh')} maxLength={500} /></Col>
       </TwoCols>
+      <Field label="Description (नेपाली)" multiline value={form.desc_ne} onChangeText={set('desc_ne')} maxLength={500} />
       <TwoCols>
         <Col>
           <Field label={`Price (${currency})`} value={form.price} onChangeText={set('price')} keyboardType="decimal-pad" placeholder="e.g. 1200" hint="Leave empty to show no price." />
@@ -465,7 +467,7 @@ function SectionsTab({ menu, reload }) {
     setSaving(true);
     try {
       const body = {
-        name_en: editing.name_en.trim(), name_zh: editing.name_zh.trim() || null,
+        name_en: editing.name_en.trim(), name_zh: editing.name_zh.trim() || null, name_ne: (editing.name_ne || '').trim() || null,
         sort_order: parseInt(editing.sort_order, 10) || 0, active: editing.active,
       };
       await api(editing.id ? `/qr-menu/sections/${editing.id}` : '/qr-menu/sections',
@@ -495,7 +497,7 @@ function SectionsTab({ menu, reload }) {
   }
 
   const edit = (s) => setEditing({
-    id: s.id, name_en: s.name_en, name_zh: s.name_zh || '', sort_order: String(s.sort_order ?? 0), active: !!s.active,
+    id: s.id, name_en: s.name_en, name_zh: s.name_zh || '', name_ne: s.name_ne || '', sort_order: String(s.sort_order ?? 0), active: !!s.active,
   });
 
   return (
@@ -537,6 +539,7 @@ function SectionsTab({ menu, reload }) {
             <Col><Field label="Name (English)" required value={editing.name_en} onChangeText={set('name_en')} maxLength={80} /></Col>
             <Col><Field label="Name (中文)" value={editing.name_zh} onChangeText={set('name_zh')} maxLength={80} /></Col>
           </TwoCols>
+          <Field label="Name (नेपाली)" value={editing.name_ne || ''} onChangeText={set('name_ne')} maxLength={80} />
           <TwoCols>
             <Col><Field label="Order" value={editing.sort_order} onChangeText={set('sort_order')} keyboardType="number-pad" hint="Lower numbers come first." /></Col>
             <Col><ActiveToggle value={editing.active} onChange={set('active')} /></Col>
@@ -707,13 +710,16 @@ h1{font-size:24px;margin:10mm 0 2mm}p{color:#5B6778;margin:0 0 8mm}svg{width:110
   return (
     <View style={{ flexDirection: narrow ? 'column' : 'row', gap: SPACE.lg, alignItems: 'flex-start' }}>
       <Card style={narrow ? { alignSelf: 'stretch' } : { flex: 3 }}>
-        <SectionTitle title="Menu page" description="Texts shown on the passenger page, in English and Chinese." />
+        <SectionTitle title="Menu page" description="Texts shown on the passenger page, in English, Chinese and Nepali." />
         <View style={{ height: SPACE.md }} />
         {TEXT_FIELDS.map(([key, label, max]) => (
           <TwoCols key={key}>
             <Col><Field label={`${label} (English)`} required={key === 'title'} multiline={max > 200} value={form[`${key}_en`] || ''} onChangeText={set(`${key}_en`)} maxLength={max} /></Col>
             <Col><Field label={`${label} (中文)`} multiline={max > 200} value={form[`${key}_zh`] || ''} onChangeText={set(`${key}_zh`)} maxLength={max} /></Col>
           </TwoCols>
+        ))}
+        {TEXT_FIELDS.map(([key, label, max]) => (
+          <Field key={`${key}_ne`} label={`${label} (नेपाली)`} multiline={max > 200} value={form[`${key}_ne`] || ''} onChangeText={set(`${key}_ne`)} maxLength={max} />
         ))}
         <TwoCols>
           <Col><Field label="Currency shown with prices" value={form.currency || ''} onChangeText={set('currency')} maxLength={8} autoCapitalize="characters" /></Col>

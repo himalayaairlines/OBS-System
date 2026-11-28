@@ -8,9 +8,9 @@ import { api, downloadReport, uploadFile } from '../api';
 import { BarChart, DonutChart, LineChartView, ProgressBar, Reveal } from '../charts';
 import { TargetsCard } from './CompareScreen';
 import Icon from '../icons';
-import { COLORS, MONTHS, compact, npr, styles } from '../theme';
+import { COLORS, MONTHS, compact, npr, styles, todayString } from '../theme';
 import {
-  Banner, Button, Card, Chip, KeyValue, Metric, Notice, OptionModal, PageHeader, Pill,
+  Banner, Button, CalendarModal, Card, Chip, Field, KeyValue, Metric, Notice, OptionModal, PageHeader, Pill,
   SectionTitle, Select,
 } from '../ui';
 
@@ -191,6 +191,8 @@ export default function DashboardScreen({ user }) {
         )}
       />
       {message && <Notice message={message} />}
+
+      <DataCoverage coverage={data.coverage} isAdmin={isAdmin} onRemoved={() => { load(); loadHistory(); }} />
 
       <Card tight>
         <View style={styles.wrap}>
@@ -630,6 +632,111 @@ function FlightPerformanceCard({ data }) {
           <Button title="Next ›" tone="ghost" small onPress={() => setPage(current + 1)} disabled={current >= pages - 1} />
         </View>
       )}
+    </Card>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Which data exists, and removing test data (7.18)                    */
+/* ------------------------------------------------------------------ */
+function DataCoverage({ coverage, isAdmin, onRemoved }) {
+  const [open, setOpen] = useState(false);
+  if (!coverage) return null;
+  const range = (a, b) => (a ? (a === b ? a : `${a} to ${b}`) : 'none yet');
+  return (
+    <Reveal>
+      <View style={{
+        flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginBottom: 12,
+        padding: 12, borderRadius: 12, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: '#CFE0F3',
+      }}
+      >
+        <View style={{ flex: 1, minWidth: 220 }}>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primary, letterSpacing: 0.4 }}>DATA IN THE SYSTEM</Text>
+          <Text style={{ fontSize: 13, color: COLORS.text, marginTop: 2 }}>
+            OBS sales: <Text style={{ fontWeight: '700' }}>{range(coverage.sales_first, coverage.sales_last)}</Text>
+            {` · ${coverage.sales || 0} sale line(s) · flights ${range(coverage.first, coverage.last)} (${coverage.flights || 0})`}
+          </Text>
+          <Text style={{ fontSize: 13, color: COLORS.text }}>
+            Uploaded reports: <Text style={{ fontWeight: '700' }}>{range(coverage.report_first, coverage.report_last)}</Text>
+            {coverage.report_uploads ? ` · ${coverage.report_uploads} upload(s)` : ''}
+          </Text>
+        </View>
+        {isAdmin && <Button title={open ? 'Close' : 'Remove test data'} tone={open ? 'ghost' : 'secondary'} small onPress={() => setOpen(!open)} />}
+      </View>
+      {isAdmin && open && <TestDataCard onRemoved={() => { setOpen(false); onRemoved?.(); }} />}
+    </Reveal>
+  );
+}
+
+function TestDataCard({ onRemoved }) {
+  const [form, setForm] = useState({ date_from: todayString(), date_to: todayString(), flight_number: '', restore_stock: true, confirm: '' });
+  const [calendar, setCalendar] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const body = { date_from: form.date_from, date_to: form.date_to, flight_number: form.flight_number.trim() || null, restore_stock: form.restore_stock };
+
+  async function check() {
+    setBusy(true);
+    try { setPreview(await api('/admin/test-data/preview', { method: 'POST', body })); setMessage(null); } catch (e) { setMessage({ tone: 'danger', text: e.message }); }
+    setBusy(false);
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      const out = await api('/admin/test-data/delete', { method: 'POST', body: { ...body, confirm: form.confirm.trim() }, timeout: 120000 });
+      setMessage({ tone: 'success', text: `Removed ${out.removed.flights || 0} flight(s)${out.restored_units ? ` and put ${out.restored_units} unit(s) back in the warehouse` : ''}. A copy of the database was saved first (${out.backup}).` });
+      setPreview(null);
+      setForm((f) => ({ ...f, confirm: '' }));
+      onRemoved?.();
+    } catch (e) { setMessage({ tone: 'danger', text: e.message }); }
+    setBusy(false);
+  }
+
+  return (
+    <Card style={{ borderColor: COLORS.danger, borderWidth: 1 }}>
+      <SectionTitle title="Remove test data" description="Removes the flights of a period (both legs of a round trip) with their sales, loads, stock returns, forms and cash sheets. A full copy of the database is saved first and the removal is in the audit log." />
+      {message && <Notice message={message} />}
+      <View style={[styles.row, { gap: 8, flexWrap: 'wrap' }]}>
+        <View style={{ flex: 1, minWidth: 140 }}><Select label="From" valueLabel={form.date_from} onPress={() => setCalendar('date_from')} /></View>
+        <View style={{ flex: 1, minWidth: 140 }}><Select label="To" valueLabel={form.date_to} onPress={() => setCalendar('date_to')} /></View>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <Field label="Flight number (optional)" value={form.flight_number} onChangeText={(v) => { setForm({ ...form, flight_number: v.toUpperCase() }); setPreview(null); }} autoCapitalize="characters" placeholder="All flights" />
+        </View>
+      </View>
+      <View style={[styles.row, { gap: 8, flexWrap: 'wrap', marginBottom: 8 }]}>
+        <Chip label="Put the loaded stock back in the warehouse" active={form.restore_stock} onPress={() => setForm({ ...form, restore_stock: !form.restore_stock })} />
+      </View>
+      <Button title={busy && !preview ? 'Checking…' : 'Check what would be removed'} tone="secondary" onPress={check} disabled={busy} style={{ alignSelf: 'flex-start' }} />
+      {!!preview && (
+        <View style={{ marginTop: 10 }}>
+          <View style={styles.wrap}>
+            <Metric label="Flights" value={String(preview.flights)} tone={preview.flights ? 'danger' : 'default'} />
+            <Metric label="Sale lines" value={String(preview.sales)} />
+            <Metric label="Revenue" value={npr(preview.revenue)} />
+            <Metric label="Cash sheets" value={String(preview.cash_sheets)} />
+            <Metric label="Forms" value={String(preview.reports)} />
+            <Metric label="Units back to warehouse" value={String(form.restore_stock ? preview.loaded_units : 0)} />
+          </View>
+          {(preview.flight_list || []).slice(0, 30).map((f) => (
+            <Text key={f.id} style={styles.mono}>{f.flight_date} · {f.flight_number} · {f.origin}→{f.destination}</Text>
+          ))}
+          {!!preview.flights && (
+            <>
+              <Field label='Type DELETE to confirm' value={form.confirm} onChangeText={(v) => setForm({ ...form, confirm: v })} autoCapitalize="characters" />
+              <Button title={busy ? 'Removing…' : `Remove ${preview.flights} flight(s) for good`} tone="danger" onPress={remove} disabled={busy || form.confirm.trim() !== 'DELETE'} style={{ alignSelf: 'flex-start' }} />
+            </>
+          )}
+        </View>
+      )}
+      <CalendarModal
+        visible={!!calendar}
+        title={calendar === 'date_from' ? 'From' : 'To'}
+        value={(calendar && form[calendar]) || todayString()}
+        onSelect={(value) => { setForm({ ...form, [calendar]: value }); setPreview(null); setCalendar(null); }}
+        onClose={() => setCalendar(null)}
+      />
     </Card>
   );
 }

@@ -30,7 +30,7 @@ button{font-family:inherit}
 .logo{height:34px;display:flex;align-items:center}
 .logo img{height:34px;width:auto;max-width:60vw;object-fit:contain;display:block}
 .logo b{color:var(--red);font-size:18px}
-.acts{display:flex;gap:8px;align-items:center;flex:none}
+.acts{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap;justify-content:flex-end}
 .lang{display:flex;background:var(--paper2);border:1px solid var(--line);border-radius:999px;padding:3px;flex:none}
 .dl{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 12px 7px 9px;color:var(--green);font:600 13px/1 inherit;text-decoration:none;white-space:nowrap}
 .dl svg{width:18px;height:18px;flex:none}
@@ -103,7 +103,19 @@ footer .hr{height:1px;background:var(--line);margin:0 0 12px}
 .ov.open{display:flex}
 .ov .top2{display:flex;justify-content:flex-end;padding:12px;padding-top:max(12px,env(safe-area-inset-top))}
 .ov .x{border:0;background:rgba(255,255,255,.18);color:#fff;width:44px;height:44px;border-radius:22px;font-size:26px;line-height:1;cursor:pointer}
-.ov .body{flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 16px 24px;touch-action:pan-x pan-y pinch-zoom}
+.ov .body{flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:0 16px 24px;touch-action:pan-x pan-y pinch-zoom}
+.ov .body>*{margin-top:auto;margin-bottom:auto}
+.ov .top2{justify-content:space-between!important;align-items:center}
+.ov .back{border:0;background:rgba(255,255,255,.18);color:#fff;height:44px;border-radius:22px;padding:0 16px 0 12px;font:700 15px/1 inherit;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.ov .back svg{width:20px;height:20px}
+.ov .big img{max-height:52vh;object-fit:contain!important}
+.ov .big .back2{margin-top:16px;width:100%;border:1px solid var(--line);background:#fff;color:var(--green);font:700 15px/1 inherit;padding:13px;border-radius:999px;cursor:pointer}
+.ov .pick{max-width:min(92vw,420px);width:100%;background:var(--card);border-radius:18px;padding:18px}
+.ov .pick h3{margin:0 0 6px;color:var(--green);font-size:19px}
+.ov .pick p{margin:0 0 14px;color:var(--muted);font-size:13px}
+.ov .pick a,.ov .pick button{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;border:1px solid var(--line);background:#fff;color:var(--ink);font:600 15px/1.2 inherit;padding:14px;border-radius:14px;cursor:pointer;text-decoration:none;margin-bottom:10px;text-align:left}
+.ov .pick a small,.ov .pick button small{display:block;font-weight:400;color:var(--muted);font-size:12px;margin-top:3px}
+.ov .pick .ic2{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;font-weight:800;font-size:12px;color:#fff}
 .ov .big{max-width:min(92vw,520px);width:100%;border-radius:18px;background:var(--card);overflow:hidden}
 .ov .big img{width:100%;display:block;aspect-ratio:1/1;object-fit:cover;background:#FFFCF1}
 .ov .big .tx{padding:16px 18px 18px}
@@ -137,25 +149,37 @@ footer .hr{height:1px;background:var(--line);margin:0 0 12px}
 <div class="top">
   <div class="logo">__LOGO__</div>
   <div class="acts">
-    <div class="lang"><button data-l="en">EN</button><button data-l="zh">中文</button></div>
-    <a class="dl" id="dl" href="__PDF__" download="koseli-menu.pdf"><svg class="pdf" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5L13 3.5zM7.5 13v6h1.4v-2.1h.9c1.4 0 2.3-.8 2.3-2s-.9-1.9-2.3-1.9H7.5zm1.4 1.1h.8c.6 0 1 .3 1 .8s-.4.8-1 .8h-.8v-1.6zM13 13v6h2c1.9 0 3-1.2 3-3s-1.1-3-3-3h-2zm1.4 1.1h.6c1 0 1.6.7 1.6 1.9s-.6 1.9-1.6 1.9h-.6v-3.8z"/></svg><span class="lbl" id="dll"></span><span class="sep"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg></a>
+    <div class="lang"><button data-l="en">EN</button><button data-l="zh">中文</button><button data-l="ne">नेपाली</button></div>
+    <a class="dl" id="dl" href="__PDF__" download="koseli-menu.pdf" role="button"><svg class="pdf" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V9h5.5L13 3.5zM7.5 13v6h1.4v-2.1h.9c1.4 0 2.3-.8 2.3-2s-.9-1.9-2.3-1.9H7.5zm1.4 1.1h.8c.6 0 1 .3 1 .8s-.4.8-1 .8h-.8v-1.6zM13 13v6h2c1.9 0 3-1.2 3-3s-1.1-3-3-3h-2zm1.4 1.1h.6c1 0 1.6.7 1.6 1.9s-.6 1.9-1.6 1.9h-.6v-3.8z"/></svg><span class="lbl" id="dll"></span><span class="sep"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg></a>
   </div>
 </div>
 <div class="banner" id="bn"></div>
 <nav><div class="row" id="tabs"></div></nav>
 <main id="m"></main>
 <footer id="ft"></footer>
-<div class="ov" id="ov"><div class="top2"><button class="x" id="x" aria-label="Close">×</button></div><div class="body" id="ovb"></div></div>
+<div class="ov" id="ov"><div class="top2"><button class="back" id="bk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span id="bkl">Back</span></button><button class="x" id="x" aria-label="Close">×</button></div><div class="body" id="ovb"></div></div>
 <script>
 (function(){
 var D=__DATA__, M="__MEDIA__";
-var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin crew.",dl:"Download Menu",
+var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin crew.",dl:"Download Menu",back:"Back",
+            pick:"Download the menu",pickp:"Choose the format you like.",pdf:"PDF document",pdfd:"Posters and the full price list (English & 中文)",
+            png:"Picture (PNG)",pngd:"One picture of the whole menu in this language",making:"Preparing the picture…",offer:"Offer",
             how:"How Koseli Works",
             howp:"Explore the Koseli collection, pre-purchase your favourites at the sales counter, present your receipt onboard, and enjoy your journey with Himalaya Airlines.",
             s1:"1. Explore the Menu",s1d:"Discover our selection of snacks, drinks, souvenirs and more.",
             s2:"2. Purchase at Counter",s2d:"Pre-purchase your favourites at the sales counter.",
             s3:"3. Show Receipt & Enjoy",s3d:"Present your receipt onboard and enjoy your items inflight."},
-        zh:{all:"全部",empty:"菜单正在更新，请咨询乘务员。",dl:"下载菜单",
+        ne:{all:"सबै",empty:"मेनु अद्यावधिक हुँदैछ। कृपया केबिन क्रुलाई सोध्नुहोस्।",dl:"मेनु डाउनलोड",back:"पछाडि",
+            pick:"मेनु डाउनलोड गर्नुहोस्",pickp:"मनपर्ने ढाँचा छान्नुहोस्।",pdf:"PDF फाइल",pdfd:"पोस्टर र पूरा मूल्य सूची (English & 中文)",
+            png:"तस्बिर (PNG)",pngd:"यो भाषामा पूरा मेनुको एउटै तस्बिर",making:"तस्बिर तयार हुँदैछ…",offer:"अफर",
+            how:"कोसेली कसरी काम गर्छ",
+            howp:"कोसेली संग्रह हेर्नुहोस्, बिक्री काउन्टरमा मनपर्ने सामान अग्रिम किन्नुहोस्, विमानमा रसिद देखाउनुहोस् र हिमालय एयरलाइन्ससँग यात्राको आनन्द लिनुहोस्।",
+            s1:"१. मेनु हेर्नुहोस्",s1d:"खाजा, पेय, उपहार सामग्री र अरू धेरै।",
+            s2:"२. काउन्टरमा किन्नुहोस्",s2d:"बिक्री काउन्टरमा मनपर्ने सामान अग्रिम किन्नुहोस्।",
+            s3:"३. रसिद देखाउनुहोस्",s3d:"विमानमा रसिद देखाएर आफ्नो सामान लिनुहोस्।"},
+        zh:{all:"全部",empty:"菜单正在更新，请咨询乘务员。",dl:"下载菜单",back:"返回",
+            pick:"下载菜单",pickp:"请选择格式。",pdf:"PDF 文件",pdfd:"海报和完整价目表（English & 中文）",
+            png:"图片 (PNG)",pngd:"当前语言的完整菜单图片",making:"正在生成图片…",offer:"优惠",
             how:"Koseli 如何使用",
             howp:"浏览 Koseli 精选，在销售柜台预购您喜爱的商品，登机后出示收据，与喜马拉雅航空一起享受旅程。",
             s1:"1. 浏览菜单",s1d:"发现我们的小吃、饮品、纪念品等。",
@@ -164,9 +188,10 @@ var UI={en:{all:"All",empty:"The menu is being updated. Please ask the cabin cre
 var ICONS={search:'<svg viewBox="0 0 24 24" fill="none" stroke="#2E6B3E" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
            card:'<svg viewBox="0 0 24 24" fill="none" stroke="#1B3F8F" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M7 15h3"/></svg>',
            receipt:'<svg viewBox="0 0 24 24" fill="none" stroke="#1B3F8F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-2.3-1.5L14.3 21 12 19.5 9.7 21 7.3 19.5 5 21z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>'};
-var q=new URLSearchParams(location.search), lang=(q.get("lang")==="zh")?"zh":"en", tab="all";
+var q=new URLSearchParams(location.search), lang=({zh:"zh",ne:"ne"})[q.get("lang")]||"en", tab="all";
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function t(o,k){var v=o[k+"_"+lang];return v||o[k+"_en"]||o[k+"_zh"]||""}
+function U(k){return UI[lang][k]||UI.en[k]||""}
 function money(n){return (D.settings.currency||"NPR")+" "+Number(n).toLocaleString("en-US",{maximumFractionDigits:2})}
 function price(p){if(p==null||p==="")return"";return money(p)}
 function img(src,alt){return src?'<img loading="lazy" src="'+M+esc(src)+'" alt="'+esc(alt)+'">':'<span>—</span>'}
@@ -178,7 +203,8 @@ function isCombo(s){return /combo|套餐/i.test((s.name_en||"")+(s.name_zh||""))
 function isOffer(s){return !isCombo(s)&&/offer|dhamaka|优惠|特惠/i.test((s.name_en||"")+(s.name_zh||""))}
 function ordered(){var live=D.sections.filter(function(s){return s.items.length});return live.filter(isOffer).concat(live.filter(function(s){return !isOffer(s)&&!isCombo(s)}),live.filter(isCombo))}
 function render(){
-  document.documentElement.lang=lang==="zh"?"zh-CN":"en";
+  document.documentElement.lang=({zh:"zh-CN",ne:"ne"})[lang]||"en";
+  document.getElementById("bkl").textContent=U("back");
   document.title=t(D.settings,"title");
   var bn="";
   if(D.settings.banner)bn+='<img src="'+M+esc(D.settings.banner)+'" alt="">';
@@ -201,7 +227,7 @@ function render(){
   }
   live.forEach(function(s){
     if(tab!=="all"&&tab!=="s"+s.id)return;
-    h+='<h2'+(isOffer(s)?' class="feat"':'')+'>'+(isOffer(s)?'<span class="tag">'+(lang==="zh"?"优惠":"Offer")+'</span>':'')+esc(t(s,"name"))+'</h2><div class="grid">'+s.items.map(card).join("")+'</div>';
+    h+='<h2'+(isOffer(s)?' class="feat"':'')+'>'+(isOffer(s)?'<span class="tag">'+esc(U("offer"))+'</span>':'')+esc(t(s,"name"))+'</h2><div class="grid">'+s.items.map(card).join("")+'</div>';
   });
   if(!D.sections.some(function(s){return s.items.length}))h+='<div class="empty">'+esc(UI[lang].empty)+'</div>';
   document.getElementById("m").innerHTML=h;
@@ -216,15 +242,77 @@ function close(){ov.className="ov";ovb.innerHTML=""}
    purchase is made at the sales counter, so there is no quantity or basket. */
 function detail(it){
   var other=lang==="en"?it.name_zh:it.name_en;
-  return '<div class="big" data-detail="'+it.id+'">'+(it.photo?'<img src="'+M+esc(it.photo)+'" alt="">':'')+'<div class="tx"><div class="nm">'+esc(t(it,"name"))+'</div>'+(other&&other!==t(it,"name")?'<div class="nm2">'+esc(other)+'</div>':'')+'<div class="pr">'+esc(price(it.price))+'</div>'+(t(it,"desc")?'<div class="ds">'+esc(t(it,"desc"))+'</div>':'')+'</div></div>';
+  return '<div class="big" data-detail="'+it.id+'">'+(it.photo?'<img src="'+M+esc(it.photo)+'" alt="'+esc(t(it,"name"))+'">':'')+'<div class="tx"><div class="nm">'+esc(t(it,"name"))+'</div>'+(other&&other!==t(it,"name")?'<div class="nm2">'+esc(other)+'</div>':'')+'<div class="pr">'+esc(price(it.price))+'</div>'+(t(it,"desc")?'<div class="ds">'+esc(t(it,"desc"))+'</div>':'')+'<button class="back2" data-back="1">\u2190 '+esc(U("back"))+'</button></div></div>';
 }
 document.addEventListener("click",function(e){
   var el=e.target.closest("button");if(!el)return;
   if(el.parentNode&&el.parentNode.className==="lang"){lang=el.getAttribute("data-l");render();if(ov.className.indexOf("open")>=0){var d=ovb.querySelector("[data-detail]");if(d)ovb.innerHTML=detail(byId[d.getAttribute("data-detail")])}return}
   if(el.hasAttribute("data-k")){tab=el.getAttribute("data-k");render();window.scrollTo(0,0);return}
   if(el.hasAttribute("data-id")){open(detail(byId[el.getAttribute("data-id")]));return}
-  if(el.id==="x"){history.back();return}
+  if(el.id==="x"||el.id==="bk"||el.hasAttribute("data-back")){history.back();return}
+  if(el.hasAttribute("data-png")){makePicture(el);return}
 });
+// "Download Menu": choose a PDF or a picture.
+document.getElementById("dl").addEventListener("click",function(e){
+  e.preventDefault();
+  open('<div class="pick"><h3>'+esc(U("pick"))+'</h3><p>'+esc(U("pickp"))+'</p>'
+    +'<a href="__PDF__" download="koseli-menu.pdf"><span class="ic2" style="background:#D4452B">PDF</span><span>'+esc(U("pdf"))+'<small>'+esc(U("pdfd"))+'</small></span></a>'
+    +'<button data-png="1"><span class="ic2" style="background:#2E6B3E">PNG</span><span>'+esc(U("png"))+'<small>'+esc(U("pngd"))+'</small></span></button></div>');
+});
+/* The whole menu drawn as one picture in the chosen language. The browser
+   draws the text, so Nepali and Chinese come out right; pictures come from
+   this same site, so the picture can be saved. */
+function loadImg(src){return new Promise(function(ok){if(!src)return ok(null);var i=new Image();i.onload=function(){ok(i)};i.onerror=function(){ok(null)};i.src=M+src})}
+function wrap(ctx,text,width){var words=String(text||"").split(/(\s+)/),lines=[],line="";
+  words.forEach(function(w){var test=line+w;if(ctx.measureText(test).width>width&&line.trim()){lines.push(line.trim());line=w.trim()}else line=test});
+  if(line.trim())lines.push(line.trim());return lines}
+function makePicture(btn){
+  var small=btn.querySelector("small");if(small)small.textContent=U("making");btn.disabled=true;
+  var live=ordered(),W=1080,P=56,TH=132,F='"Noto Sans","Noto Sans Devanagari","Segoe UI",-apple-system,Roboto,"PingFang SC","Microsoft YaHei",sans-serif';
+  var all=[];live.forEach(function(s){s.items.forEach(function(i){all.push(i)})});
+  Promise.all(all.map(function(i){return loadImg(i.photo)})).then(function(imgs){
+    var pic={};all.forEach(function(i,n){pic[i.id]=imgs[n]});
+    var c=document.createElement("canvas"),ctx=c.getContext("2d");
+    function layout(draw){
+      var y=P;
+      ctx.textBaseline="top";
+      ctx.fillStyle="#2E6B3E";ctx.font="800 54px "+F;if(draw)ctx.fillText(t(D.settings,"title"),P,y);y+=70;
+      ctx.font="500 28px "+F;ctx.fillStyle="#6B6F66";if(t(D.settings,"subtitle")){if(draw)ctx.fillText(t(D.settings,"subtitle"),P,y);y+=44}
+      y+=10;
+      live.forEach(function(s){
+        y+=18;ctx.font="800 38px "+F;ctx.fillStyle=isOffer(s)?"#D4452B":"#2E6B3E";if(draw)ctx.fillText(t(s,"name"),P,y);y+=54;
+        if(draw){ctx.fillStyle="#E6DEC9";ctx.fillRect(P,y-8,W-2*P,3)}
+        s.items.forEach(function(it){
+          var x=P+TH+24,tw=W-x-P-200,top=y+12,yy=top;
+          ctx.font="700 30px "+F;var nl=wrap(ctx,t(it,"name"),tw);
+          ctx.font="400 23px "+F;var dl=wrap(ctx,t(it,"desc"),tw).slice(0,3);
+          var h=Math.max(TH,nl.length*38+dl.length*30+8);
+          if(draw){
+            ctx.fillStyle="#FFFFFF";ctx.fillRect(P-12,top-12,W-2*P+24,h+24);
+            var im=pic[it.id];
+            if(im){var r=Math.max(TH/im.width,TH/im.height),sw=TH/r,sh=TH/r;ctx.drawImage(im,(im.width-sw)/2,(im.height-sh)/2,sw,sh,P,top,TH,TH)}
+            else{ctx.fillStyle="#F3EEDF";ctx.fillRect(P,top,TH,TH)}
+            ctx.fillStyle="#2E6B3E";ctx.font="700 30px "+F;nl.forEach(function(l){ctx.fillText(l,x,yy);yy+=38});
+            ctx.fillStyle="#6B6F66";ctx.font="400 23px "+F;dl.forEach(function(l){ctx.fillText(l,x,yy);yy+=30});
+            ctx.fillStyle="#B4862A";ctx.font="900 32px "+F;var pr=price(it.price);ctx.fillText(pr,W-P-ctx.measureText(pr).width,top+4);
+          }
+          y=top+h+26;
+        });
+      });
+      var f=t(D.settings,"footer");
+      if(f){y+=10;ctx.font="400 22px "+F;ctx.fillStyle="#6B6F66";f.split(/\n+/).forEach(function(line){wrap(ctx,line,W-2*P).forEach(function(l){if(draw)ctx.fillText(l,P,y);y+=30})})}
+      return y+P;
+    }
+    c.width=W;c.height=Math.min(30000,layout(false));
+    ctx.fillStyle="#FBF7EC";ctx.fillRect(0,0,c.width,c.height);
+    layout(true);
+    c.toBlob(function(blob){
+      var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="koseli-menu-"+lang+".png";
+      document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},4000);
+      btn.disabled=false;if(small)small.textContent=U("pngd");
+    },"image/png");
+  });
+}
 // Stay on the menu: the back button only closes an open picture.
 history.replaceState({menu:1},"");history.pushState({menu:2},"");
 window.addEventListener("popstate",function(){if(ov.className.indexOf("open")>=0){close()}else{history.pushState({menu:2},"")}});

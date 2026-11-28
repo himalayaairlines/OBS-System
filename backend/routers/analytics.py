@@ -162,6 +162,20 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
         ).fetchall()]
         # 7.18: the target the administrator set for this period.
         target = targets_for(connection, *_period_bounds(year, month, day))
+        # 7.18: which data exists at all, so the page can say "from ... to ...".
+        cov = connection.execute(
+            """SELECT MIN(f.flight_date) AS first, MAX(f.flight_date) AS last, COUNT(*) AS flights,
+                      (SELECT MIN(f2.flight_date) FROM flights f2 WHERE EXISTS (SELECT 1 FROM sales s WHERE s.flight_id=f2.id)) AS sales_first,
+                      (SELECT MAX(f2.flight_date) FROM flights f2 WHERE EXISTS (SELECT 1 FROM sales s WHERE s.flight_id=f2.id)) AS sales_last,
+                      (SELECT COUNT(*) FROM sales WHERE sale_type='NORMAL') AS sales
+               FROM flights f""").fetchone()
+        coverage = dict(cov)
+        try:
+            up = connection.execute("SELECT MIN(period_start) AS first, MAX(period_end) AS last, COUNT(DISTINCT upload_id) AS uploads FROM sales_history").fetchone()
+            coverage["report_first"], coverage["report_last"], coverage["report_uploads"] = up["first"], up["last"], up["uploads"]
+        except Exception:
+            coverage["report_first"] = coverage["report_last"] = None
+            coverage["report_uploads"] = 0
     finally:
         connection.close()
 
@@ -177,6 +191,7 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
         "gap": round(rpp - target_rpp, 2),
         "achievement": round(rpp / target_rpp * 100, 2) if target_rpp else 0.0,
         "hub": hub,
+        "coverage": coverage,
         "stations": stations_from(flights, hub),
         "revenue": round(revenue, 2),
         "passengers": passengers,

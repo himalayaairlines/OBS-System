@@ -470,6 +470,41 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/logs?page=1", "FIN001")[0], 403)
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", CREW[0])[0], 403)
 
+    def test_admin_removes_test_data(self):
+        # Test flights go with everything hanging off them; stock goes back; a backup is kept.
+        legs, product, price = self.trip("ROUND_TRIP", loaded=6, crew=CREW[:1], days=-300)
+        legs.sort(key=lambda l: 0 if l["direction"] == "OUTBOUND" else 1)
+        self.open_leg(legs[0])
+        self.offline_sale(CREW[0], legs[0], product, qty=2)
+        call("PUT", f"/cash/flights/{legs[0]['id']}/blocks", "INV001",
+             {"crew_account": CREW[0], "section": "float_open", "denominations": {"100": 5}})
+        call("POST", "/flight-reports", CREW[0], {"flight_id": legs[0]["id"], "report_type": "CABIN_DEFECT",
+                                                  "payload": {}, "submit": False})
+        stock = lambda: [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == product][0]["quantity"]  # noqa: E731
+        before = stock()
+        day = legs[0]["flight_date"]
+        body = {"date_from": day, "date_to": day}
+        self.assertEqual(call("POST", "/admin/test-data/preview", "MGT001", body)[0], 403)
+        status, preview = call("POST", "/admin/test-data/preview", "ADMIN001", body)
+        self.assertEqual(status, 200, preview)
+        self.assertGreaterEqual(preview["flights"], 2)            # both legs of the trip
+        self.assertGreaterEqual(preview["sales"], 1)
+        self.assertEqual(call("POST", "/admin/test-data/delete", "ADMIN001", body)[0], 400)   # no confirmation
+        status, out = call("POST", "/admin/test-data/delete", "ADMIN001", {**body, "confirm": "DELETE"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["orphans"], [])
+        self.assertTrue(out["backup"].startswith("obs-before-test-delete-"))
+        self.assertEqual(stock(), before + 6)                       # the loaded units are back
+        connection = get_connection()
+        try:
+            for leg in legs:
+                self.assertIsNone(connection.execute("SELECT 1 FROM flights WHERE id=?", (leg["id"],)).fetchone())
+                self.assertIsNone(connection.execute("SELECT 1 FROM sales WHERE flight_id=?", (leg["id"],)).fetchone())
+                self.assertIsNone(connection.execute("SELECT 1 FROM cash_sheets WHERE flight_id=?", (leg["id"],)).fetchone())
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            connection.close()
+
     def test_targets_compare_and_round_trip_routes(self):
         # Admin sets targets; Management compares two periods; routes group by station.
         legs, product, price = self.trip("ROUND_TRIP", loaded=10, crew=CREW[:1], days=-1)

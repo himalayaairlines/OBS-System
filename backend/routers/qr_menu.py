@@ -66,12 +66,22 @@ DEFAULT_SETTINGS = {
     "note_zh": "浏览 Koseli 机上销售菜单，在销售柜台预购您喜爱的商品，登机后出示收据，与喜马拉雅航空一起享受旅程。",
     "footer_en": "Prices are in Nepalese Rupees. Other currencies accepted at the day's rate.",
     "footer_zh": "价格以尼泊尔卢比计。可按当日汇率使用其他货币支付。",
+    # 7.18: Nepali.
+    "title_ne": "कोसेली अनबोर्ड मेनु", "subtitle_ne": "हिमालय एयरलाइन्स",
+    "note_ne": "कोसेली अनबोर्ड बिक्री मेनु हेर्नुहोस्, बिक्री काउन्टरमा मनपर्ने सामान अग्रिम किन्नुहोस्, विमानमा रसिद देखाउनुहोस् र हिमालय एयरलाइन्ससँग यात्राको आनन्द लिनुहोस्।",
+    "footer_ne": "मूल्यहरू नेपाली रुपैयाँमा छन्। अन्य मुद्रा उस दिनको विनिमय दरमा स्वीकार गरिन्छ।",
     "currency": "NPR", "logo": "", "banner": "",
 }
 
 
 def initialize_qr_menu(connection):
     connection.executescript(SCHEMA)
+    # 7.18: Nepali names and descriptions (empty = the English text is shown).
+    for table, columns in (("qr_menu_sections", ("name_ne",)), ("qr_menu_items", ("name_ne", "desc_ne"))):
+        have = {r[1] for r in connection.execute(f"PRAGMA table_info({table})")}
+        for column in columns:
+            if column not in have:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     for key, value in DEFAULT_SETTINGS.items():
         connection.execute("INSERT OR IGNORE INTO qr_menu_settings(key,value) VALUES (?,?)", (key, value))
     # The old "tap an item" wording no longer fits: purchases are made at the
@@ -87,6 +97,17 @@ def initialize_qr_menu(connection):
             "SELECT 1 FROM qr_menu_settings WHERE key='seeded'").fetchone():
         load_koseli_menu(connection, MEDIA_DIR)
         connection.execute("INSERT OR REPLACE INTO qr_menu_settings(key,value) VALUES ('seeded','1')")
+    _nepali_section_names(connection)
+    connection.commit()
+
+
+def _nepali_section_names(connection):
+    """Nepali names for the standard Koseli sections, where none is set yet."""
+    for name_en, name_ne in (("Dashain Dhamaka Offer", "दशैँ धमाका अफर"), ("Snacks", "खाजा"), ("Drinks", "पेय पदार्थ"),
+                             ("Beer & Spirits", "बियर र स्पिरिट"), ("Souvenirs & Games", "उपहार र खेल"),
+                             ("Combo Offers", "कम्बो अफर")):
+        connection.execute("UPDATE qr_menu_sections SET name_ne=? WHERE name_en=? AND (name_ne IS NULL OR name_ne='')",
+                           (name_ne, name_en))
 
 
 def _now():
@@ -118,10 +139,10 @@ def menu_data(connection, include_hidden=False) -> dict:
 
 def _public_data(connection) -> dict:
     data = menu_data(connection)
-    keep_item = ("id", "name_en", "name_zh", "desc_en", "desc_zh", "price", "photo")
+    keep_item = ("id", "name_en", "name_zh", "name_ne", "desc_en", "desc_zh", "desc_ne", "price", "photo")
     return {
         "settings": data["settings"],
-        "sections": [{"id": s["id"], "name_en": s["name_en"], "name_zh": s["name_zh"],
+        "sections": [{"id": s["id"], "name_en": s["name_en"], "name_zh": s["name_zh"], "name_ne": s.get("name_ne"),
                       "items": [{k: i[k] for k in keep_item} for i in s["items"]]} for s in data["sections"]],
         "posters": [{"title": p["title"], "image": p["image"]} for p in data["posters"]],
     }
@@ -176,6 +197,7 @@ def public_menu_media(name: str):
 class SectionIn(BaseModel):
     name_en: str = Field(min_length=1, max_length=80)
     name_zh: str | None = Field(default=None, max_length=80)
+    name_ne: str | None = Field(default=None, max_length=80)
     sort_order: int = 0
     active: bool = True
 
@@ -184,8 +206,10 @@ class ItemIn(BaseModel):
     section_id: int
     name_en: str = Field(min_length=1, max_length=160)
     name_zh: str | None = Field(default=None, max_length=160)
+    name_ne: str | None = Field(default=None, max_length=160)
     desc_en: str | None = Field(default=None, max_length=500)
     desc_zh: str | None = Field(default=None, max_length=500)
+    desc_ne: str | None = Field(default=None, max_length=500)
     price: float | None = Field(default=None, ge=0)
     photo: str | None = Field(default=None, max_length=120)
     sort_order: int = 0
@@ -208,6 +232,10 @@ class SettingsIn(BaseModel):
     note_zh: str | None = Field(default=None, max_length=400)
     footer_en: str | None = Field(default=None, max_length=1500)
     footer_zh: str | None = Field(default=None, max_length=1500)
+    title_ne: str | None = Field(default=None, max_length=120)
+    subtitle_ne: str | None = Field(default=None, max_length=160)
+    note_ne: str | None = Field(default=None, max_length=400)
+    footer_ne: str | None = Field(default=None, max_length=1500)
     currency: str = Field(default="NPR", min_length=1, max_length=8)
     logo: str | None = Field(default=None, max_length=120)
     banner: str | None = Field(default=None, max_length=120)
@@ -227,17 +255,60 @@ def admin_menu(user: dict = Depends(requires("qr_menu"))):
         connection.close()
 
 
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+def _normalise_picture(body: bytes) -> tuple[bytes, str]:
+    """7.18: accept any picture a phone or computer produces (JPG, PNG, WebP,
+    GIF, BMP, TIFF, HEIC/HEIF, AVIF...). JPG, PNG and WebP are kept as they
+    are once they decode; anything else is converted to JPG (PNG when it has
+    transparency) so every browser and the PDF can show it. Vector files
+    (SVG) can carry script and are refused."""
+    from io import BytesIO
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:  # pragma: no cover - Pillow ships with reportlab
+        raise HTTPException(status_code=400, detail="Upload a JPG, PNG or WebP picture.")
+    try:
+        import pillow_heif  # optional: iPhone HEIC photos
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+    head = body[:256].lstrip().lower()
+    if head.startswith(b"<?xml") or head.startswith(b"<svg") or b"<svg" in head:
+        raise HTTPException(status_code=400, detail="SVG drawings are not accepted. Save it as a JPG or PNG first.")
+    try:
+        image = Image.open(BytesIO(body))
+        image.load()
+    except Exception:
+        raise HTTPException(status_code=400, detail="That file is not a picture this system can read. Try JPG or PNG.")
+    if image.width * image.height > 60_000_000:
+        raise HTTPException(status_code=400, detail="The picture is too large. Use one under 60 megapixels.")
+    kind = (image.format or "").upper()
+    if kind in ("JPEG", "PNG", "WEBP") and not getattr(image, "is_animated", False):
+        return body, {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}[kind]
+    image = ImageOps.exif_transpose(image)
+    if getattr(image, "is_animated", False):
+        image.seek(0)
+    image.thumbnail((2400, 2400))
+    out = BytesIO()
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        image.convert("RGBA").save(out, "PNG", optimize=True)
+        return out.getvalue(), ".png"
+    image.convert("RGB").save(out, "JPEG", quality=88, optimize=True)
+    return out.getvalue(), ".jpg"
+
+
 @router.post("/qr-menu/images")
 async def upload_image(file: UploadFile = File(...), user: dict = Depends(requires("qr_menu"))):
-    ext = IMAGE_TYPES.get((file.content_type or "").lower())
-    if not ext:
-        raise HTTPException(status_code=400, detail="Upload a JPG, PNG or WebP picture.")
-    body = await file.read()
+    body = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(body) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="The picture is larger than 20 MB. Use a smaller one.")
+    if not body:
+        raise HTTPException(status_code=400, detail="The file is empty.")
+    body, ext = _normalise_picture(body)
     if len(body) > MAX_IMAGE_BYTES:
-        raise HTTPException(status_code=400, detail="The picture is larger than 6 MB. Use a smaller one.")
-    signatures = {".jpg": (b"\xff\xd8",), ".png": (b"\x89PNG",), ".webp": (b"RIFF",)}
-    if not body.startswith(signatures[ext]):
-        raise HTTPException(status_code=400, detail="That file is not a valid picture.")
+        raise HTTPException(status_code=400, detail="The picture is larger than 6 MB after conversion. Use a smaller one.")
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     name = f"{secrets.token_hex(8)}{ext}"
     (MEDIA_DIR / name).write_bytes(body)
@@ -386,6 +457,8 @@ def restore_koseli(user: dict = Depends(requires("qr_menu"))):
     connection = get_connection()
     try:
         result = load_koseli_menu(connection, MEDIA_DIR, by=user["employee_id"])
+        _nepali_section_names(connection)
+        connection.commit()
         connection.execute("INSERT OR REPLACE INTO qr_menu_settings(key,value) VALUES ('seeded','1')")
         connection.commit()
     finally:

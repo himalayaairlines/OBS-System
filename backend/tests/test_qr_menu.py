@@ -30,7 +30,15 @@ PORT = free_port()
 BASE = f"http://127.0.0.1:{PORT}"
 TOKENS = {}
 _server = None
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+def _png():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (46, 107, 62)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+# A real picture: uploads are decoded, so a header followed by zeros is refused.
+PNG = _png()
 
 
 def setUpModule():
@@ -157,6 +165,25 @@ class QrMenuTests(unittest.TestCase):
         self.assertEqual(upload("ADMIN001", b"not a picture")[0], 400)
         self.assertEqual(upload("ADMIN001", b"GIF89a", "a.gif", "image/gif")[0], 400)
         self.assertEqual(upload("INV001", PNG)[0], 403)
+        self.assertEqual(upload("ADMIN001", b'<?xml version="1.0"?><svg onload="alert(1)"></svg>', "a.svg", "image/svg+xml")[0], 400)
+
+    def test_any_picture_is_accepted_and_converted(self):
+        from PIL import Image
+        for fmt, mime, ext in (("GIF", "image/gif", ".png"), ("BMP", "image/bmp", ".jpg"), ("TIFF", "image/tiff", ".jpg"),
+                               ("JPEG", "application/octet-stream", ".jpg")):
+            buf = io.BytesIO()
+            Image.new("RGB", (40, 30), (200, 30, 30)).save(buf, fmt)
+            status, out = upload("ADMIN001", buf.getvalue(), "photo." + fmt.lower(), mime)
+            self.assertEqual(status, 200, (fmt, out))
+            if fmt != "GIF":
+                self.assertTrue(out["name"].endswith(ext), (fmt, out))
+
+    def test_public_page_languages_and_download_choice(self):
+        status, page, _ = raw("GET", "/public/menu")
+        page = page.decode()
+        self.assertEqual(status, 200)
+        for needle in ('data-l="ne"', "नेपाली", "makePicture", "koseli-menu.pdf", 'id="bk"'):
+            self.assertIn(needle, page)
         self.assertEqual(call("POST", "/qr-menu/items", "ADMIN001", {
             "section_id": 1, "name_en": "x", "photo": "missing.png"})[0], 400)
 
