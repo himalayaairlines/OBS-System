@@ -127,7 +127,10 @@ export function initials(name) {
 }
 
 export const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.background },
+  // Pages are see-through so the soft background shapes show between cards;
+  // the app shell (appRoot) carries the background colour.
+  screen: { flex: 1, backgroundColor: 'transparent' },
+  appRoot: { flex: 1, backgroundColor: COLORS.background },
   // Content column: full width on phones and tablets, capped and centred on
   // wide screens so rows stay scannable.
   scroll: {

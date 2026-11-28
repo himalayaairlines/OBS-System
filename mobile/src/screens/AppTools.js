@@ -119,20 +119,54 @@ export function confirmFeedback() {
   }
 }
 
-/** The page fades and lifts in when it opens. */
+/** Soft brand-coloured shapes drifting slowly behind the pages. */
+function Bubble({ size, color, opacity, style, drift = 14, duration = 9000 }) {
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(value, { toValue: 1, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: false }),
+      Animated.timing(value, { toValue: 0, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: false }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [value, duration]);
+  return (
+    <Animated.View pointerEvents="none" style={[{
+      position: 'absolute', width: size, height: size, borderRadius: size / 2, backgroundColor: color, opacity,
+      transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [0, drift] }) },
+        { translateX: value.interpolate({ inputRange: [0, 1], outputRange: [0, -drift / 2] }) }],
+    }, style]} />
+  );
+}
+
+export function Backdrop() {
+  const dark = COLORS.background !== '#F4F6F9';
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden' }}>
+      <Bubble size={520} color={COLORS.primary} opacity={dark ? 0.08 : 0.05} style={{ top: -220, right: -180 }} duration={11000} />
+      <Bubble size={380} color={COLORS.accent} opacity={dark ? 0.06 : 0.04} style={{ bottom: -160, left: -140 }} drift={18} duration={13000} />
+      <Bubble size={180} color={COLORS.primary} opacity={dark ? 0.06 : 0.035} style={{ top: '42%', right: -60 }} drift={10} duration={8000} />
+    </View>
+  );
+}
+
+/** The page fades and lifts in when it opens, over the soft backdrop. */
 export function PageFade({ children }) {
   const value = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.timing(value, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [value]);
   return (
-    <Animated.View style={{
-      flex: 1, opacity: value,
-      transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
-    }}
-    >
-      {children}
-    </Animated.View>
+    <View style={{ flex: 1 }}>
+      <Backdrop />
+      <Animated.View style={{
+        flex: 1, opacity: value,
+        transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+      }}
+      >
+        {children}
+      </Animated.View>
+    </View>
   );
 }
 

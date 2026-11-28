@@ -418,7 +418,7 @@ function AppContent() {
   // A weak or administrator-set password has to be replaced before anything else.
   if (user.must_change_password) {
     return (
-      <SafeAreaView style={styles.screen} edges={['left', 'right', 'bottom']}>
+      <SafeAreaView style={styles.appRoot} edges={['left', 'right', 'bottom']}>
         <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
         <View style={{ backgroundColor: COLORS.primary, paddingTop: insets.top + 12, paddingBottom: 12, paddingHorizontal: 16 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '600', width: '100%', maxWidth: CONTENT_MAX_WIDTH, alignSelf: 'center' }}>
@@ -564,7 +564,7 @@ function AppContent() {
 
   /* ---------------- phones and tablets: unchanged layout ---------------- */
   return (
-    <SafeAreaView style={styles.screen} edges={['left', 'right', 'bottom']}>
+    <SafeAreaView style={styles.appRoot} edges={['left', 'right', 'bottom']}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
 
       {/* Blue header runs under the status bar; its content starts below it. */}
@@ -860,8 +860,12 @@ function Sidebar({ items, page, onSelect, collapsed, folded, onFold }) {
                     accessibilityState={{ selected: active }}
                     style={({ hovered }) => ({
                       flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 10,
-                      paddingHorizontal: collapsed ? 13 : 12, height: 40, borderRadius: 8,
+                      paddingHorizontal: collapsed ? 13 : 12, height: 40, borderRadius: 12,
                       backgroundColor: active ? SIDEBAR.active : hovered ? SIDEBAR.hover : 'transparent',
+                      // 7.18: the open page glows softly; a hovered one slides a touch.
+                      ...(active ? { shadowColor: SIDEBAR.accent, shadowOpacity: 0.25, shadowRadius: 10, shadowOffset: { width: 0, height: 2 } } : {}),
+                      transform: [{ translateX: hovered && !active ? 2 : 0 }],
+                      ...(Platform.OS === 'web' ? { transitionProperty: 'transform, background-color', transitionDuration: '150ms' } : {}),
                     })}
                   >
                     {active && (

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions,
+  ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions,
 } from 'react-native';
 import { Text, TextInput } from './text';
 
@@ -24,6 +24,10 @@ const BUTTON_TONES = {
   warning: { bg: COLORS.warning, fg: '#FFFFFF', border: COLORS.warning },
 };
 
+const FILLED = new Set(['primary', 'success', 'danger', 'warning']);
+// Smooth state changes on the web (ignored by the phone apps).
+const MOTION = Platform.OS === 'web' ? { transitionProperty: 'transform, box-shadow, background-color, opacity', transitionDuration: '160ms', transitionTimingFunction: 'ease-out' } : {};
+
 export function Button({ title, onPress, disabled, tone = 'primary', small, style, loading, accessibilityLabel }) {
   const palette = BUTTON_TONES[tone] || BUTTON_TONES.primary;
   const inactive = disabled || loading;
@@ -39,14 +43,21 @@ export function Button({ title, onPress, disabled, tone = 'primary', small, styl
           backgroundColor: palette.bg,
           borderColor: palette.border,
           borderWidth: 1,
-          borderRadius: RADIUS.md,
+          borderRadius: small ? RADIUS.pill : RADIUS.xl,
           minHeight: small ? CONTROL.heightSmall : CONTROL.height,
-          paddingHorizontal: small ? SPACE.md : SPACE.lg,
+          paddingHorizontal: small ? SPACE.md + 2 : SPACE.lg + 2,
           alignItems: 'center',
           justifyContent: 'center',
           flexDirection: 'row',
           gap: SPACE.sm,
-          opacity: inactive ? 0.5 : pressed ? 0.85 : hovered ? 0.93 : 1,
+          opacity: inactive ? 0.5 : pressed ? 0.9 : 1,
+          // 7.18: a light lift on hover and a press-in, like a real key.
+          ...(FILLED.has(tone) && !inactive ? {
+            shadowColor: palette.bg, shadowOpacity: hovered ? 0.34 : 0.22, shadowRadius: hovered ? 12 : 8,
+            shadowOffset: { width: 0, height: hovered ? 6 : 3 }, elevation: hovered ? 4 : 2,
+          } : {}),
+          transform: [{ translateY: hovered && !pressed && !inactive ? -1 : 0 }, { scale: pressed && !inactive ? 0.97 : 1 }],
+          ...MOTION,
         },
         style,
       ]}
@@ -71,15 +82,18 @@ export function Chip({ label, active, onPress, tone = 'primary', disabled }) {
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ selected: !!active, disabled: !!disabled }}
-      style={({ hovered }) => ({
-        minHeight: 32,
+      style={({ hovered, pressed }) => ({
+        minHeight: 34,
         justifyContent: 'center',
-        paddingHorizontal: SPACE.md,
-        borderRadius: RADIUS.md,
+        paddingHorizontal: SPACE.md + 2,
+        borderRadius: RADIUS.pill,
         borderWidth: 1,
-        borderColor: active ? color : COLORS.borderStrong,
-        backgroundColor: active ? color : hovered ? COLORS.surfaceAlt : COLORS.surface,
+        borderColor: active ? color : COLORS.border,
+        backgroundColor: active ? color : hovered ? COLORS.primarySoft : COLORS.surface,
         opacity: disabled ? 0.45 : 1,
+        ...(active ? { shadowColor: color, shadowOpacity: 0.28, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 2 } : {}),
+        transform: [{ scale: pressed ? 0.96 : 1 }],
+        ...MOTION,
       })}
     >
       <Text style={{ color: active ? '#FFFFFF' : COLORS.text, fontSize: 13, fontWeight: active ? '600' : '500' }}>
@@ -102,7 +116,7 @@ export function Pill({ label, tone = 'info' }) {
   const palette = PILL_TONES[tone] || PILL_TONES.info;
   return (
     <View style={{
-      backgroundColor: palette.bg, borderRadius: RADIUS.sm, paddingVertical: 3, paddingHorizontal: SPACE.sm,
+      backgroundColor: palette.bg, borderRadius: RADIUS.pill, paddingVertical: 3, paddingHorizontal: SPACE.sm + 2,
     }}>
       <Text style={[TYPE.badge, { color: palette.fg, letterSpacing: 0.3 }]}>{label}</Text>
     </View>
@@ -150,6 +164,11 @@ export function PageHeader({ title, description, right }) {
     <View style={[narrow ? { flexDirection: 'column' } : styles.rowBetween, { marginBottom: SPACE.lg, gap: SPACE.md, alignItems: narrow ? 'stretch' : 'flex-start' }]}>
       <View style={narrow ? null : styles.flex1}>
         <Text style={styles.pageTitle} accessibilityRole="header">{title}</Text>
+        {/* 7.18: a short two-tone rule under every page title (airline blue and red). */}
+        <View style={{ flexDirection: 'row', gap: 4, marginTop: 6, marginBottom: description ? 6 : 0 }}>
+          <View style={{ width: 28, height: 3, borderRadius: 2, backgroundColor: COLORS.primary }} />
+          <View style={{ width: 10, height: 3, borderRadius: 2, backgroundColor: COLORS.accent }} />
+        </View>
         {!!description && <Text style={styles.pageDescription}>{description}</Text>}
       </View>
       {right}
@@ -167,13 +186,19 @@ export function Metric({ label, value, sub, tone = 'default', width }) {
     <View
       style={{
         backgroundColor: COLORS.surfaceAlt,
-        borderRadius: RADIUS.md,
+        borderRadius: RADIUS.xl,
         paddingVertical: SPACE.md,
-        paddingHorizontal: SPACE.md,
+        paddingHorizontal: SPACE.md + 2,
         minWidth: width || 132,
         flexGrow: 1,
+        overflow: 'hidden',
       }}
     >
+      {/* 7.18: a soft bubble in the corner, in the figure's own colour. */}
+      <View pointerEvents="none" style={{
+        position: 'absolute', right: -18, top: -18, width: 64, height: 64, borderRadius: 32,
+        backgroundColor: color, opacity: tone === 'default' ? 0.04 : 0.08,
+      }} />
       <Text style={[TYPE.caption, { color: COLORS.muted, fontWeight: '500' }]} numberOfLines={1}>{label}</Text>
       <Text style={[TYPE.metric, NUMERIC, { color, marginTop: SPACE.xs }]}>
         {value}
