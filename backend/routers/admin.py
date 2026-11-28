@@ -546,3 +546,65 @@ def _crew_members(include_inactive: bool):
         return [dict(r) for r in connection.execute(sql).fetchall()]
     finally:
         connection.close()
+
+
+# --------------------------------------------------------------------------- #
+# App demo video (7.18)
+# --------------------------------------------------------------------------- #
+# A short "how to use the app" video for the crew. The administrator sets the
+# link (YouTube, Google Drive, a company page...); the app shows a small
+# "App demo video" button that opens it. Only https links are accepted, so a
+# link can never run script in the app.
+DEMO_VIDEO_KEYS = ("demo_video_url", "demo_video_title")
+
+
+class DemoVideoIn(BaseModel):
+    url: str = Field(default="", max_length=500)
+    title: str = Field(default="", max_length=80)
+
+
+def _demo_video(connection):
+    rows = {r["key"]: r for r in connection.execute(
+        "SELECT key, value, updated_by, updated_at FROM app_settings WHERE key IN (?,?)", DEMO_VIDEO_KEYS)}
+    url = rows.get("demo_video_url")
+    title = rows.get("demo_video_title")
+    return {
+        "url": (url["value"] if url else "") or "",
+        "title": (title["value"] if title else "") or "App demo video",
+        "updated_by": url["updated_by"] if url else None,
+        "updated_at": url["updated_at"] if url else None,
+    }
+
+
+@router.get("/app-video")
+def get_demo_video(user: dict = Depends(current_user)):
+    connection = get_connection()
+    try:
+        return _demo_video(connection)
+    finally:
+        connection.close()
+
+
+@router.put("/app-video")
+def set_demo_video(data: DemoVideoIn, user: dict = Depends(requires("users"))):
+    from urllib.parse import urlparse
+    url = data.url.strip()
+    if url:
+        parts = urlparse(url)
+        if parts.scheme != "https" or not parts.netloc or any(c in url for c in ' <>"\'\\\n\r\t'):
+            raise HTTPException(status_code=400, detail="Enter a full https:// link, e.g. https://youtu.be/…")
+    title = data.title.strip() or "App demo video"
+    connection = get_connection()
+    try:
+        for key, value in (("demo_video_url", url), ("demo_video_title", title)):
+            connection.execute(
+                """INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES (?,?,?,?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by,
+                                                  updated_at=excluded.updated_at""",
+                (key, value, user["employee_id"], now_iso()))
+        connection.commit()
+        result = _demo_video(connection)
+    finally:
+        connection.close()
+    log_action(user, "ADMIN", "DEMO_VIDEO", f"App demo video {'set to ' + url if url else 'removed'}.", "app_settings", None)
+    return result

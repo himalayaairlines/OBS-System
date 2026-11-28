@@ -3,7 +3,7 @@
  * the crew roster used to build duty groups, and the sign-in settings.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Linking, Modal, Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
 
 import { api } from '../api';
@@ -45,6 +45,7 @@ export default function AdminScreen({ user, online }) {
         <Chip label="Login accounts" active={tab === 'users'} onPress={() => { setTab('users'); setMessage(null); }} />
         <Chip label="Crew roster" active={tab === 'crew'} onPress={() => { setTab('crew'); setMessage(null); }} />
         <Chip label="Sign-in settings" active={tab === 'settings'} onPress={() => { setTab('settings'); setMessage(null); }} />
+        <Chip label="App demo video" active={tab === 'video'} onPress={() => { setTab('video'); setMessage(null); }} />
       </View>
       {!online && <Banner tone="warning" message="Users & Access needs a connection." />}
       {message && <Notice message={message} />}
@@ -52,6 +53,7 @@ export default function AdminScreen({ user, online }) {
       {online && tab === 'users' && <LoginAccounts me={user} notify={setMessage} />}
       {online && tab === 'crew' && <CrewRoster notify={setMessage} />}
       {online && tab === 'settings' && <SignInSettings notify={setMessage} />}
+      {online && tab === 'video' && <DemoVideoSettings notify={setMessage} />}
     </ScrollView>
   );
 }
@@ -743,6 +745,59 @@ function SignInSettings({ notify }) {
         Application address for e-mail links: {saved.app_url_from_environment || saved.app_url || 'not set'} (change it under SMTP Settings).
       </Text>
       <Button title="Save sign-in settings" onPress={save} style={{ alignSelf: 'flex-start' }} />
+    </Card>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* App demo video (7.18)                                               */
+/* ------------------------------------------------------------------ */
+function DemoVideoSettings({ notify }) {
+  const [form, setForm] = useState({ url: '', title: '' });
+  const [saved, setSaved] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api('/app-video').then((v) => { setSaved(v); setForm({ url: v.url || '', title: v.url ? v.title : '' }); })
+      .catch((e) => notify({ tone: 'danger', text: e.message }));
+  }, [notify]);
+
+  const url = form.url.trim();
+  const valid = !url || /^https:\/\/[^\s<>"']+\.[^\s<>"']+$/.test(url);
+
+  async function save(remove) {
+    setBusy(true);
+    try {
+      const v = await api('/app-video', { method: 'PUT', body: remove ? { url: '', title: '' } : { url, title: form.title.trim() } });
+      setSaved(v);
+      setForm({ url: v.url || '', title: v.url ? v.title : '' });
+      notify({ tone: 'success', text: v.url ? 'Saved. Everyone sees the button in the menu under their name.' : 'Removed. The button is hidden.' });
+    } catch (e) {
+      notify({ tone: 'danger', text: e.message });
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Card>
+      <SectionTitle
+        title="App demo video"
+        description="A link to a short how-to video (YouTube, Google Drive, a company page…). It appears as a small button at the top of the menu that opens when anyone taps their name, on phones, tablets and computers."
+      />
+      <Field label="Video link (https://…)" value={form.url} onChangeText={(v) => setForm({ ...form, url: v })}
+        autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://youtu.be/…"
+        error={valid ? null : 'Enter a full link starting with https://'} />
+      <Field label="Button text" value={form.title} onChangeText={(v) => setForm({ ...form, title: v })}
+        placeholder="App demo video" maxLength={80} />
+      <View style={[styles.row, styles.gap8, { flexWrap: 'wrap' }]}>
+        <Button title={busy ? 'Saving…' : 'Save'} onPress={() => save(false)} disabled={busy || !url || !valid} />
+        {!!saved?.url && <Button title="Watch" tone="secondary" onPress={() => Linking.openURL(saved.url)} />}
+        {!!saved?.url && <Button title="Remove" tone="ghost" onPress={() => save(true)} disabled={busy} />}
+      </View>
+      {!!saved?.updated_by && !!saved?.url && (
+        <Text style={[styles.mono, { marginTop: 8 }]}>Set by {saved.updated_by} · {String(saved.updated_at || '').replace('T', ' ').slice(0, 16)}</Text>
+      )}
     </Card>
   );
 }

@@ -470,6 +470,17 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/logs?page=1", "FIN001")[0], 403)
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", CREW[0])[0], 403)
 
+    def test_app_demo_video_link(self):
+        # The administrator sets it; every login can read it; only https links.
+        self.assertEqual(call("PUT", "/app-video", CREW[0], {"url": "https://youtu.be/x"})[0], 403)
+        self.assertEqual(call("PUT", "/app-video", "MGT001", {"url": "https://youtu.be/x"})[0], 403)
+        for bad in ("javascript:alert(1)", "http://example.com/v", "https://", "https://a.b/x\"onerror=1"):
+            self.assertEqual(call("PUT", "/app-video", "ADMIN001", {"url": bad})[0], 400, bad)
+        status, video = call("PUT", "/app-video", "ADMIN001", {"url": "https://youtu.be/demo123", "title": "How to sell"})
+        self.assertEqual((status, video["url"], video["title"]), (200, "https://youtu.be/demo123", "How to sell"))
+        self.assertEqual(call("GET", "/app-video", CREW[1])[1]["url"], "https://youtu.be/demo123")
+        self.assertEqual(call("PUT", "/app-video", "ADMIN001", {"url": ""})[1]["url"], "")
+
     def test_stock_return_counts_every_phone_once_synced(self):
         # 10 loaded; phone A sells 2, phone B sells 1: every phone sees 3 sold, 7 left.
         (leg,), product, price = self.trip("ONE_WAY", loaded=10, crew=CREW[:2])

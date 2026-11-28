@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Modal, Platform, Pressable, ScrollView, StatusBar, View } from 'react-native';
+import { Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar, View, useWindowDimensions } from 'react-native';
 import { Text } from './src/text';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
 
 import {
-  API_BASE, KEYS, api, checkBackendVersion, flushAll, readQueue,
+  API_BASE, KEYS, api, cached, checkBackendVersion, flushAll, readQueue,
   readReconQueue, setSessionEndedHandler, setToken,
 } from './src/api';
 import { flushTripActions, outboxCount } from './src/tripLocal';
@@ -657,6 +657,24 @@ function AppContent() {
 function ProfileModal({ visible, user, onClose, onLogout, onAccount }) {
   const [form, setForm] = useState({ old_password: '', new_password: '', confirm_password: '' });
   const [message, setMessage] = useState(null);
+  const { height } = useWindowDimensions();
+  // 7.18: the "App demo video" link the administrator sets (cached for offline).
+  const [video, setVideo] = useState(null);
+  useEffect(() => {
+    if (!visible) return;
+    cached('appVideo', '/app-video', null).then((r) => setVideo(r.data || null)).catch(() => {});
+  }, [visible]);
+
+  async function openVideo() {
+    const url = video?.url || '';
+    // Only https links are stored; checked again here before opening.
+    if (!/^https:\/\/[^\s<>"']+$/.test(url)) return;
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      setMessage({ tone: 'danger', text: 'Could not open the video. Check the internet connection and try again.' });
+    }
+  }
 
   async function changePassword() {
     try {
@@ -677,11 +695,31 @@ function ProfileModal({ visible, user, onClose, onLogout, onAccount }) {
         <Pressable
           onPress={(e) => e.stopPropagation()}
           style={{
-            backgroundColor: COLORS.background, borderRadius: 12, padding: 20,
-            width: '100%', maxWidth: 420,
+            backgroundColor: COLORS.background, borderRadius: 12,
+            width: '100%', maxWidth: 420, maxHeight: Math.max(320, height - 40), overflow: 'hidden',
           }}
         >
-          <View>
+          {/* Scrolls on a small phone; the whole card shows on a tablet or laptop. */}
+          <ScrollView contentContainerStyle={{ padding: 20 }} keyboardShouldPersistTaps="handled">
+            {!!video?.url && (
+              <Pressable
+                onPress={openVideo}
+                accessibilityRole="link"
+                accessibilityLabel={video.title || 'App demo video'}
+                hitSlop={8}
+                style={({ pressed }) => ({
+                  alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
+                  paddingVertical: 6, paddingHorizontal: 10, marginBottom: 10, borderRadius: 999,
+                  borderWidth: 1, borderColor: COLORS.primary, backgroundColor: pressed ? COLORS.surfaceAlt : 'transparent',
+                  minHeight: 32,
+                })}
+              >
+                <Text style={{ fontSize: 12, color: COLORS.primary }}>{'\u25B6'}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }} numberOfLines={1}>
+                  {video.title || 'App demo video'}
+                </Text>
+              </Pressable>
+            )}
             <Text style={{ fontSize: 16, fontWeight: '600', color: COLORS.text }} numberOfLines={1}>
               {user.name}
             </Text>
@@ -719,7 +757,7 @@ function ProfileModal({ visible, user, onClose, onLogout, onAccount }) {
               <Button title="Close" tone="ghost" style={styles.flex1} onPress={onClose} />
               <Button title="Sign out" tone="danger" style={styles.flex1} onPress={onLogout} />
             </View>
-          </View>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>

@@ -449,7 +449,7 @@ const paper = {
   crewTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text, marginBottom: 4 },
   name: { fontSize: 13, color: COLORS.text, marginTop: 4 },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' },
-  crewFloat: { flexGrow: 1, flexBasis: 420, minWidth: 280, marginBottom: 10 },
+  crewFloat: { flexGrow: 1, flexShrink: 1, flexBasis: 420, minWidth: 0, marginBottom: 10 },
   crewCollect: { marginBottom: 10, paddingTop: 6 },
   divider: { borderTopWidth: 1, borderTopColor: COLORS.border, marginTop: 6 },
   table: { borderWidth: 1, borderColor: '#555', alignSelf: 'stretch' },
@@ -568,7 +568,7 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave }) {
   }
 
   return (
-    <View style={{ flexGrow: 1, flexBasis: 200, minWidth: 190 }}>
+    <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 180 }}>
       <View style={[styles.rowBetween, { marginBottom: 2 }]}>
         <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>{title}</Text>
         {edit.saved ? <Pill label="SAVED" tone="success" /> : null}
@@ -662,14 +662,16 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
         Cash counted {edit.saved ? '' : '(enter the notes and foreign currency actually handed in, then save)'}
       </Text>
       <View style={paper.wrapRow}>
-        <View style={{ flexGrow: 1, flexBasis: 220, minWidth: 200, maxWidth: 360 }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 180, maxWidth: 360 }}>
           <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Currency: NPR</Text>
           <DenoGrid values={notes} onChange={setNotes} editable={edit.editing} />
         </View>
 
-        <View style={{ flexGrow: 2, flexBasis: 420, minWidth: 300 }}>
+        <View style={{ flexGrow: 2, flexShrink: 1, flexBasis: 420, minWidth: 0 }}>
           <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Currency (FCY)</Text>
-          <View style={paper.table}>
+          {/* Six columns: on a phone the table scrolls sideways instead of squeezing. */}
+          <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+          <View style={[paper.table, { flexGrow: 1, minWidth: 460 }]}>
             <View style={[paper.tr, paper.head]}>
               <Cell><Text style={paper.th}>Currency</Text></Cell>
               <Cell><Text style={paper.th}>Deno</Text></Cell>
@@ -716,6 +718,7 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
               <Cell flex={1.3 + (edit.editing ? 0.35 : 0)} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(fcyNpr)}</Text></Cell>
             </View>
           </View>
+          </ScrollView>
           {edit.editing && (
             <Button title="+ Add currency line" tone="ghost" small style={{ alignSelf: 'flex-start' }}
               onPress={() => setFcy((lines) => [...lines, { ...BLANK_LINE }])} />
@@ -760,7 +763,8 @@ function AutoCollection({ auto }) {
       <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>
         Recorded from sales (automatic)
       </Text>
-      <View style={[paper.table, { maxWidth: 560 }]}>
+      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+      <View style={[paper.table, { flexGrow: 1, maxWidth: 560, minWidth: 380 }]}>
         <View style={[paper.tr, paper.head]}>
           <Cell><Text style={paper.th}>Currency</Text></Cell>
           <Cell flex={1.2} align="right"><Text style={paper.th}>Amount</Text></Cell>
@@ -785,6 +789,7 @@ function AutoCollection({ auto }) {
           <Cell flex={2.1} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(auto?.total_npr)}</Text></Cell>
         </View>
       </View>
+      </ScrollView>
       <Text style={styles.mono}>Adds up by itself as each sale syncs from the phone.</Text>
     </View>
   );
