@@ -1051,6 +1051,9 @@ def initialize_database():
         # Passenger QR menu (7.8).
         from routers.qr_menu import initialize_qr_menu
         initialize_qr_menu(connection)
+        # 7.19: the QR menu's chat assistant (feedback table).
+        from routers.menu_chat import initialize_menu_chat
+        initialize_menu_chat(connection)
         from routers.history import initialize_sales_history
         initialize_sales_history(connection)
         # 7.17: the inventory supervisor role is folded into "inventory".

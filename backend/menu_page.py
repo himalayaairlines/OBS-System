@@ -37,6 +37,7 @@ button{font-family:inherit}
 .dl .pdf{color:var(--red)}
 .dl .sep{width:1px;height:18px;background:var(--line)}
 @media(max-width:420px){.dl .lbl{display:none}}
+@media(max-width:440px){.top{flex-wrap:wrap;row-gap:8px}.acts{flex:1 1 auto}.lang button{padding:8px 9px}.logo img{max-width:52vw}}
 .how{background:var(--paper2);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;margin:16px 0 4px}
 .how h3{margin:0 0 4px;font-size:20px;color:var(--green);font-family:Georgia,"Times New Roman",serif}
 .how p{margin:0 0 12px;font-size:13px;color:var(--muted);line-height:1.45}
@@ -145,7 +146,7 @@ footer .hr{height:1px;background:var(--line);margin:0 0 12px}
 .ov .list .act{display:flex;gap:10px;margin-top:12px}
 .ov .list .act button{flex:1;border:1px solid var(--line);background:#fff;color:var(--green);font:600 14px/1 inherit;padding:12px;border-radius:999px;cursor:pointer}
 .ov .list .act button.pri{background:var(--green);color:#fff;border-color:var(--green)}
-</style>
+__CHATCSS__</style>
 </head>
 <body>
 <div class="top">
@@ -160,6 +161,7 @@ footer .hr{height:1px;background:var(--line);margin:0 0 12px}
 <main id="m"></main>
 <footer id="ft"></footer>
 <div class="ov" id="ov"><div class="top2"><button class="back" id="bk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span id="bkl">Back</span></button><button class="x" id="x" aria-label="Close">×</button></div><div class="body" id="ovb"></div></div>
+__CHATHTML__
 <script>
 (function(){
 var D=__DATA__, M="__MEDIA__", LIKE="__LIKE__";
@@ -322,6 +324,7 @@ function makePicture(btn){
     },"image/png");
   });
 }
+__CHATJS__
 // Stay on the menu: the back button only closes an open picture.
 history.replaceState({menu:1},"");history.pushState({menu:2},"");
 window.addEventListener("popstate",function(){if(ov.className.indexOf("open")>=0){close()}else{history.pushState({menu:2},"")}});
@@ -334,11 +337,15 @@ render();
 
 
 def render_menu(data: dict, media_base: str, logo_html: str = "", pdf_url: str = "koseli-menu.pdf",
-                like_url: str = "") -> str:
+                like_url: str = "", chat_url: str = "", feedback_url: str = "") -> str:
     """`data` = {settings, sections:[{..., items:[...]}], posters:[...]}."""
     title = (data.get("settings") or {}).get("title_en") or "Onboard Menu"
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    return (PAGE.replace("__DATA__", payload)
+    from menu_chat_page import CHAT_CSS, CHAT_HTML, CHAT_JS
+    page = (PAGE.replace("__CHATCSS__", CHAT_CSS).replace("__CHATHTML__", CHAT_HTML)
+                .replace("__CHATJS__", CHAT_JS.replace("__CHAT__", chat_url.replace('"', ""))
+                         .replace("__FEEDBACK__", feedback_url.replace('"', ""))))
+    return (page.replace("__DATA__", payload)
                 .replace("__MEDIA__", media_base.replace('"', ""))
                 .replace("__PDF__", pdf_url.replace('"', ""))
                 .replace("__LIKE__", like_url.replace('"', ""))

@@ -214,3 +214,111 @@ class QrMenuTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MenuChatTests(unittest.TestCase):
+    """7.19: the QR menu's chat assistant. No real AI service is called."""
+
+    def tearDown(self):
+        call("PUT", "/qr-menu/chat-settings", "ADMIN001", {"enabled": True, "provider": "none", "api_key": "-"})
+
+    def test_page_has_the_assistant_and_chat_falls_back_without_ai(self):
+        page = raw("GET", "/public/menu")[1].decode()
+        self.assertIn('id="kcFab"', page)
+        self.assertIn("customercare@himalaya-airlines.com", page)
+        self.assertIn("cash only", page)
+        self.assertIn('"ai": false', page)
+        status, out = call("POST", "/public/menu/chat", body={"messages": [{"role": "user", "content": "hello"}]})
+        self.assertEqual((status, out), (200, {"fallback": True}))
+        # Only passengers' turns end a conversation; empty or odd roles are refused.
+        self.assertEqual(call("POST", "/public/menu/chat", body={"messages": [{"role": "system", "content": "x"}]})[0], 422)
+
+    def test_settings_keep_the_key_secret(self):
+        self.assertEqual(call("GET", "/qr-menu/chat-settings", "INV001")[0], 403)
+        self.assertEqual(call("PUT", "/qr-menu/chat-settings", "ADMIN001", {"provider": "openai"})[0], 400)
+        self.assertEqual(call("PUT", "/qr-menu/chat-settings", "ADMIN001", {"provider": "gemini", "api_key": "<script>"})[0], 400)
+        key = "TESTKEY_" + "x" * 30 + "9876"
+        status, out = call("PUT", "/qr-menu/chat-settings", "ADMIN001",
+                           {"enabled": True, "provider": "gemini", "api_key": key, "bot_name": "Koseli friend"})
+        self.assertEqual(status, 200, out)
+        self.assertTrue(out["key_saved"])
+        self.assertEqual(out["key_hint"], "…9876")
+        self.assertNotIn(key, json.dumps(out))
+        connection = get_connection()
+        stored = connection.execute("SELECT value FROM app_settings WHERE key='chat_key'").fetchone()[0]
+        connection.close()
+        self.assertNotIn(key, stored)
+        page = raw("GET", "/public/menu")[1].decode()
+        self.assertNotIn(key, page)
+        self.assertIn('"ai": true', page)
+        self.assertIn("Koseli friend", page)
+        # Saving again without a key keeps it; "-" removes it.
+        self.assertTrue(call("PUT", "/qr-menu/chat-settings", "ADMIN001", {"provider": "gemini"})[1]["key_saved"])
+        self.assertFalse(call("PUT", "/qr-menu/chat-settings", "ADMIN001", {"provider": "gemini", "api_key": "-"})[1]["key_saved"])
+
+    def test_ai_answer_uses_the_live_menu_and_falls_back_on_error(self):
+        from routers import menu_chat
+        call("PUT", "/qr-menu/chat-settings", "ADMIN001", {"provider": "groq", "api_key": "gsk_" + "a" * 40})
+        seen = {}
+
+        def fake(url, payload, headers):
+            seen["url"], seen["payload"], seen["headers"] = url, payload, headers
+            return {"choices": [{"message": {"content": "Welcome aboard! Try the **Gurkhas & Guns Whiskey (90ml)** with Cup Noodles."}}]}
+
+        original = menu_chat._call_json
+        menu_chat._call_json = fake
+        try:
+            status, out = call("POST", "/public/menu/chat", body={
+                "messages": [{"role": "user", "content": "What goes with whiskey?"}], "lang": "en", "destination": "Dubai"})
+        finally:
+            menu_chat._call_json = original
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["engine"], "ai")
+        self.assertNotIn("**", out["reply"])
+        self.assertTrue(out["items"], out)
+        system = seen["payload"]["messages"][0]["content"]
+        self.assertIn("Gurkhas & Guns Whiskey (90ml)", system)        # the live menu
+        self.assertIn("CASH only", system)
+        self.assertIn("customercare@himalaya-airlines.com", system)
+        self.assertIn("Dubai", system)
+        self.assertTrue(seen["headers"]["Authorization"].startswith("Bearer gsk_"))
+        # A product removed from the menu is gone from what the AI is told.
+        _, menu = call("GET", "/qr-menu", "ADMIN001")
+        item = [i for s in menu["sections"] for i in s["items"] if i["name_en"] == "Gurkhas & Guns Whiskey (90ml)"][0]
+        self.assertEqual(call("DELETE", f"/qr-menu/items/{item['id']}", "ADMIN001")[0], 200)
+        menu_chat._call_json = fake
+        try:
+            call("POST", "/public/menu/chat", body={"messages": [{"role": "user", "content": "whiskey?"}]})
+        finally:
+            menu_chat._call_json = original
+        self.assertNotIn("Gurkhas & Guns Whiskey (90ml)", seen["payload"]["messages"][0]["content"])
+        call("POST", "/qr-menu/restore-koseli", "ADMIN001")
+
+        def broken(url, payload, headers):
+            raise RuntimeError("HTTP 429: quota")
+        menu_chat._call_json = broken
+        try:
+            self.assertEqual(call("POST", "/public/menu/chat", body={"messages": [{"role": "user", "content": "hi"}]})[1], {"fallback": True})
+        finally:
+            menu_chat._call_json = original
+
+    def test_feedback_is_kept_with_optional_details(self):
+        self.assertEqual(call("POST", "/public/menu/feedback", body={})[0], 400)
+        status, _ = call("POST", "/public/menu/feedback", body={
+            "rating": 5, "message": "Lovely crew", "name": "Test Passenger", "phone": "+977 98-000<x>", "pnr": "ab-12cd"})
+        self.assertEqual(status, 200)
+        self.assertEqual(call("GET", "/qr-menu/feedback", "INV001")[0], 403)
+        _, data = call("GET", "/qr-menu/feedback", "ADMIN001")
+        row = data["items"][0]
+        self.assertEqual((row["rating"], row["pnr"], row["phone"]), (5, "AB12CD", "+977 98-000"))
+        self.assertGreaterEqual(data["new"], 1)
+        self.assertEqual(call("POST", f"/qr-menu/feedback/{row['id']}/reviewed", "ADMIN001")[0], 200)
+        self.assertEqual(call("DELETE", f"/qr-menu/feedback/{row['id']}", "ADMIN001")[0], 200)
+        self.assertEqual(call("DELETE", f"/qr-menu/feedback/{row['id']}", "ADMIN001")[0], 404)
+
+    def test_offline_package_has_the_built_in_assistant(self):
+        status, body, _ = raw("GET", "/qr-menu/offline.zip", "ADMIN001")
+        self.assertEqual(status, 200)
+        html = zipfile.ZipFile(io.BytesIO(body)).read("koseli-menu/public/index.html").decode()
+        self.assertIn('id="kcFab"', html)
+        self.assertIn('"ai": false', html)

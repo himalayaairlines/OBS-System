@@ -169,10 +169,12 @@ def public_menu_page():
     connection = get_connection()
     try:
         data = _public_data(connection)
+        from routers.menu_chat import public_chat_settings
+        data["chat"] = public_chat_settings(connection)
     finally:
         connection.close()
     html = render_menu(data, "/menu/media/", _logo_html(data["settings"], "/menu/media/"), "/menu/koseli-menu.pdf",
-                       like_url="/menu/like/")
+                       like_url="/menu/like/", chat_url="/menu/chat", feedback_url="/menu/feedback")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex",
                                        "Referrer-Policy": "no-referrer"})
 
@@ -517,6 +519,9 @@ def offline_package(user: dict = Depends(requires("qr_menu"))):
     connection = get_connection()
     try:
         data = _public_data(connection)
+        # 7.19: the built-in assistant works offline too (no AI, no feedback upload).
+        from routers.menu_chat import public_chat_settings
+        data["chat"] = {**public_chat_settings(connection), "ai": False}
     finally:
         connection.close()
     used = {i["photo"] for s in data["sections"] for i in s["items"] if i["photo"]}

@@ -28,6 +28,8 @@ const TABS = [
   { key: 'sections', label: 'Sections' },
   { key: 'posters', label: 'Posters' },
   { key: 'settings', label: 'Settings & QR' },
+  { key: 'chat', label: 'Chat assistant' },
+  { key: 'feedback', label: 'Passenger feedback' },
 ];
 
 export const mediaUrl = (name) => (name ? `${API_BASE}/public/menu/media/${encodeURIComponent(name)}` : null);
@@ -120,6 +122,8 @@ export default function QrMenuScreen({ online }) {
       {menu && tab === 'sections' && <SectionsTab menu={menu} reload={load} />}
       {menu && tab === 'posters' && <PostersTab menu={menu} reload={load} />}
       {menu && tab === 'settings' && <SettingsTab menu={menu} reload={load} />}
+      {tab === 'chat' && <ChatAssistantTab />}
+      {tab === 'feedback' && <FeedbackTab />}
     </ScrollView>
   );
 }
@@ -758,5 +762,168 @@ h1{font-size:24px;margin:10mm 0 2mm}p{color:#5B6778;margin:0 0 8mm}svg{width:110
         </Text>
       </Card>
     </View>
+  );
+}
+
+
+/* ----------------------------------------------------------------- */
+/* 7.19: chat assistant and passenger feedback                        */
+/* ----------------------------------------------------------------- */
+function ChatAssistantTab() {
+  const [data, setData] = useState(null);
+  const [form, setForm] = useState(null);
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null);
+  const [test, setTest] = useState(null);
+  const [picker, setPicker] = useState(false);
+
+  const fill = (d) => { setData(d); setForm({ enabled: d.enabled, provider: d.provider, model: d.model || '', bot_name: d.bot_name }); };
+  useEffect(() => { api('/qr-menu/chat-settings').then(fill).catch((e) => setMessage({ tone: 'danger', text: e.message })); }, []);
+
+  async function save(removeKey = false) {
+    setBusy(true); setMessage(null);
+    try {
+      const d = await api('/qr-menu/chat-settings', { method: 'PUT', body: { ...form, api_key: removeKey ? '-' : key.trim() } });
+      fill(d); setKey('');
+      setMessage({ tone: 'success', text: 'Saved. Passengers get the change the next time they open the menu.' });
+    } catch (e) {
+      setMessage({ tone: 'danger', text: e.message });
+    }
+    setBusy(false);
+  }
+
+  async function runTest() {
+    setBusy(true); setTest(null);
+    try { setTest(await api('/qr-menu/chat-test', { method: 'POST' })); } catch (e) { setTest({ ok: false, reply: e.message }); }
+    setBusy(false);
+  }
+
+  if (!data || !form) return message ? <Banner tone={message.tone} message={message.text} /> : <Loading />;
+  const provider = data.providers.find((p) => p.value === form.provider) || data.providers[0];
+  const usesAi = form.provider !== 'none';
+  return (
+    <>
+      <Card>
+        <SectionTitle
+          title="Chat assistant on the QR menu"
+          description="Passengers tap “Ask me” on the menu. The assistant greets them for Himalaya Airlines, recommends only what is on this menu (it always reads the live menu), answers prices and details, suggests what goes well together, shares destination tips, reminds them that payment on board is cash only (online at the check-in / sales counter), sends anything else to customercare@himalaya-airlines.com, and takes feedback."
+        />
+        {message && <Banner tone={message.tone} message={message.text} />}
+        <View style={[styles.wrap, { marginBottom: 12 }]}>
+          <Chip label="Assistant on" tone="success" active={form.enabled} onPress={() => setForm({ ...form, enabled: true })} />
+          <Chip label="Assistant off" tone="danger" active={!form.enabled} onPress={() => setForm({ ...form, enabled: false })} />
+        </View>
+        <Field label="Assistant name" value={form.bot_name} onChangeText={(v) => setForm({ ...form, bot_name: v })} maxLength={40} placeholder="Koseli assistant" />
+        <Select label="Engine" valueLabel={provider.label} onPress={() => setPicker(true)} />
+        <View style={{ padding: 12, borderRadius: 12, backgroundColor: COLORS.surfaceAlt, marginBottom: 12 }}>
+          <Text style={{ fontWeight: '700', color: COLORS.text, marginBottom: 4 }}>
+            {usesAi ? 'Real AI, with the built-in assistant as back-up' : 'Built-in assistant only'}
+          </Text>
+          <Text style={styles.mono}>
+            {usesAi
+              ? 'Each message goes to the AI service with the live menu and the airline rules. If the key is wrong, the free quota is used up or there is no internet, the built-in assistant answers instead — passengers always get a reply. Nothing passengers type is stored except feedback they send.'
+              : 'Free, private and instant. It runs inside the menu page itself, so it also works from the offline onboard package. Add a free AI key below for more natural conversation.'}
+          </Text>
+        </View>
+        {usesAi && (
+          <>
+            <Field
+              label={data.key_saved ? `API key (saved ${data.key_hint}; leave empty to keep it)` : 'API key'}
+              value={key}
+              onChangeText={setKey}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={form.provider === 'gemini' ? 'From Google AI Studio' : 'From console.groq.com'}
+            />
+            <Text style={[styles.mono, { marginTop: -6, marginBottom: 10 }]}>
+              {form.provider === 'gemini'
+                ? 'Free key: sign in at aistudio.google.com → “Get API key”. The free tier has a daily limit; when it runs out the built-in assistant answers.'
+                : 'Free key: sign in at console.groq.com → “API Keys”. The free tier has a daily limit; when it runs out the built-in assistant answers.'}
+              {' '}The key is stored encrypted on the server and never shown again or sent to passengers.
+            </Text>
+            <Field label={`Model (empty = ${provider.model})`} value={form.model} onChangeText={(v) => setForm({ ...form, model: v.trim() })} autoCapitalize="none" autoCorrect={false} placeholder={provider.model} />
+          </>
+        )}
+        <View style={[styles.wrap, { gap: 8 }]}>
+          <Button title={busy ? 'Saving…' : 'Save'} onPress={() => save(false)} disabled={busy} />
+          <Button title="Test the assistant" tone="secondary" onPress={runTest} disabled={busy} />
+          {data.key_saved && <Button title="Remove the key" tone="ghost" onPress={() => save(true)} disabled={busy} />}
+        </View>
+        {test && (
+          <View style={{ marginTop: 12, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: test.ok ? COLORS.success : COLORS.danger }}>
+            <Text style={{ fontWeight: '700', color: test.ok ? COLORS.success : COLORS.danger, marginBottom: 4 }}>
+              {test.ok ? `Working (${test.engine})` : `Not working (${test.engine}) — passengers get the built-in assistant`}
+            </Text>
+            <Text style={{ color: COLORS.text }}>{test.reply}</Text>
+          </View>
+        )}
+        {!!data.updated_by && <Text style={[styles.mono, { marginTop: 10 }]}>Last changed by {data.updated_by} · {String(data.updated_at || '').replace('T', ' ').slice(0, 16)}</Text>}
+      </Card>
+      <OptionModal
+        visible={picker}
+        title="Engine"
+        options={data.providers.map((p) => ({ value: p.value, label: p.label, sub: p.model ? `Default model: ${p.model}` : 'No key, no cost, works offline' }))}
+        selectedValue={form.provider}
+        onSelect={(v) => { setForm({ ...form, provider: v, model: '' }); setPicker(false); }}
+        onClose={() => setPicker(false)}
+      />
+    </>
+  );
+}
+
+function FeedbackTab() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const load = useCallback(() => api('/qr-menu/feedback?limit=500').then((d) => { setData(d); setError(null); }).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const pager = usePagedArray(data?.items || [], { pageSize: 10, resetKey: data ? data.items.length : 0 });
+
+  async function reviewed(id) {
+    try { await api(`/qr-menu/feedback/${id}/reviewed`, { method: 'POST' }); load(); } catch (e) { setError(e.message); }
+  }
+  async function remove(id) {
+    if (!await confirm({ title: 'Delete this feedback?', message: 'It cannot be brought back.', confirmText: 'Delete', tone: 'danger' })) return;
+    try { await api(`/qr-menu/feedback/${id}`, { method: 'DELETE' }); load(); } catch (e) { setError(e.message); }
+  }
+
+  if (error) return <Banner tone="danger" message={error} />;
+  if (!data) return <Loading />;
+  return (
+    <Card>
+      <SectionTitle title="Passenger feedback" description="Sent from the chat on the QR menu. Name, phone and PNR are optional for passengers." />
+      <View style={[styles.wrap, { marginBottom: 12 }]}>
+        <Pill label={`${data.total} in total`} />
+        <Pill label={`${data.new} new`} tone={data.new ? 'warning' : 'success'} />
+        {data.average != null && <Pill label={`Average ${data.average} ★`} tone="success" />}
+        <Button small tone="ghost" title="Refresh" onPress={load} />
+      </View>
+      {!data.items.length && <Text style={styles.empty}>No feedback yet.</Text>}
+      {pager.items.map((f) => (
+        <View key={f.id} style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: COLORS.border }}>
+          <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 6 }]}>
+            <Text style={{ fontSize: 16, color: '#E0A422', fontWeight: '700' }}>
+              {f.rating ? '★'.repeat(f.rating) + '☆'.repeat(5 - f.rating) : 'No rating'}
+            </Text>
+            <View style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+              {!f.reviewed_at && <Pill label="New" tone="warning" />}
+              <Text style={styles.mono}>{String(f.created_at).replace('T', ' ').slice(0, 16)}</Text>
+            </View>
+          </View>
+          {!!f.message && <Text style={{ color: COLORS.text, fontSize: 14, marginTop: 6, lineHeight: 20 }}>{f.message}</Text>}
+          <Text style={[styles.mono, { marginTop: 6 }]}>
+            {[f.name && `Name: ${f.name}`, f.phone && `Phone: ${f.phone}`, f.pnr && `PNR: ${f.pnr}`, f.destination && `To: ${f.destination}`, f.lang && f.lang !== 'en' && `Language: ${f.lang}`]
+              .filter(Boolean).join(' · ') || 'No contact details given'}
+          </Text>
+          {!!f.reviewed_at && <Text style={styles.mono}>Reviewed by {f.reviewed_by} · {String(f.reviewed_at).replace('T', ' ').slice(0, 16)}</Text>}
+          <View style={[styles.row, { gap: 8, marginTop: 8 }]}>
+            {!f.reviewed_at && <Button small tone="secondary" title="Mark as reviewed" onPress={() => reviewed(f.id)} />}
+            <Button small tone="ghost" title="Delete" onPress={() => remove(f.id)} />
+          </View>
+        </View>
+      ))}
+      <Pagination pager={pager} />
+    </Card>
   );
 }
