@@ -31,6 +31,7 @@ import NotificationsScreen from './src/screens/NotificationsScreen';
 import { BellIcon } from './src/screens/comms/shared';
 import CrewScreen from './src/screens/CrewScreen';
 import FlightSalesScreen from './src/screens/FlightSalesScreen';
+import SalesHub from './src/screens/SalesHub';
 import DashboardScreen from './src/screens/DashboardScreen';
 import FinanceScreen from './src/screens/FinanceScreen';
 import InventoryScreen from './src/screens/InventoryScreen';
@@ -92,6 +93,22 @@ const canSee = (item, permissions = [], role = '') => !(item.hideRoles || []).in
     : permissions.includes(item.permission)));
 // 7.18: a crew member's own login, or the earlier shared iPad account.
 export const CREW_ROLES = ['crew', 'crew_supervisor'];
+// 7.19: Management and the administrator get Sales with its own sections:
+// sales by flight, the sales report and sale corrections.
+const SALES_HUB_ROLES = ['management', 'admin'];
+
+/** The pages a user may open, with the labels they see. */
+function allowedNav(user) {
+  return NAV
+    .filter((item) => canSee(item, user.permissions, user.role))
+    .map((item) => (
+      item.fullPermission && !user.permissions?.includes(item.fullPermission)
+        ? { ...item, label: item.altLabel }
+        // 7.19: the sales report and sale corrections moved to Sales.
+        : item.key === 'logs' && SALES_HUB_ROLES.includes(user.role) ? { ...item, label: 'Performance Logs' }
+          : item
+    ));
+}
 
 // Sidebar palette (dark navy, as in the reference design).
 const SIDEBAR = {
@@ -384,7 +401,7 @@ function AppContent() {
   }
 
   // Keep the browser tab title in step with the page.
-  const pageMeta = NAV.find((n) => n.key === page) || EXTRA_PAGES[page];
+  const pageMeta = (user && allowedNav(user).find((n) => n.key === page)) || NAV.find((n) => n.key === page) || EXTRA_PAGES[page];
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       document.title = user && pageMeta ? `${pageMeta.label} · Himalaya Airlines OBS` : 'Himalaya Airlines OBS';
@@ -440,13 +457,7 @@ function AppContent() {
     );
   }
 
-  const allowed = NAV
-    .filter((item) => canSee(item, user.permissions, user.role))
-    .map((item) => (
-      item.fullPermission && !user.permissions?.includes(item.fullPermission)
-        ? { ...item, label: item.altLabel }
-        : item
-    ));
+  const allowed = allowedNav(user);
   // Phones and tablets: the existing top tab row (My Account is in the profile menu).
   const visible = allowed.filter((item) => !item.menuOnly);
   const goToReports = (flightId) => {
@@ -490,13 +501,15 @@ function AppContent() {
       {page === 'overview' && <OverviewScreen {...screenProps} />}
       {page === 'crew' && (CREW_ROLES.includes(user.role)
         ? <CrewScreen {...screenProps} />
-        : <FlightSalesScreen {...screenProps} focusFlightId={salesFocus} onFocused={() => setSalesFocus(null)} />)}
+        : SALES_HUB_ROLES.includes(user.role)
+          ? <SalesHub {...screenProps} focusFlightId={salesFocus} onFocused={() => setSalesFocus(null)} />
+          : <FlightSalesScreen {...screenProps} focusFlightId={salesFocus} onFocused={() => setSalesFocus(null)} />)}
       {page === 'inventory' && <InventoryScreen {...screenProps} />}
       {page === 'warehouse' && <WarehouseScreen {...screenProps} />}
       {page === 'dashboard' && <DashboardScreen {...screenProps} />}
       {page === 'compare' && <CompareScreen {...screenProps} />}
       {page === 'sync' && <SyncScreen {...screenProps} />}
-      {page === 'logs' && <LogsScreen {...screenProps} focusCrew={logsFocus} onFocused={() => setLogsFocus(null)} />}
+      {page === 'logs' && <LogsScreen {...screenProps} salesMoved={SALES_HUB_ROLES.includes(user.role)} focusCrew={logsFocus} onFocused={() => setLogsFocus(null)} />}
       {page === 'rates' && <FinanceScreen {...screenProps} />}
       {page === 'reports' && (
         <ReportsScreen

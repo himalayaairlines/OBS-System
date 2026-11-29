@@ -17,7 +17,7 @@ import {
 
 const YEARS = Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - i);
 
-export default function LogsScreen({ user, focusCrew, onFocused }) {
+export default function LogsScreen({ user, focusCrew, onFocused, only = null, salesMoved = false }) {
   // Management oversee everything here. The inventory user reaches this
   // screen for the sales ledger alone, which they reconcile against what the
   // crew returned, and may correct a mis-keyed line with remarks.
@@ -27,7 +27,9 @@ export default function LogsScreen({ user, focusCrew, onFocused }) {
   const canEdit = perms.includes('sales_edit');
   // 7.18: Finance sees the sales report only.
   const canReport = canOversee || perms.includes('sales_report');
-  const [tab, setTab] = useState(canOversee ? 'ranking' : (canReport && !canSeeSales) ? 'report' : 'sales');
+  // 7.19: `only` shows one section inside Sales (Management, administrator);
+  // `salesMoved` drops those two sections from this page for them.
+  const [tab, setTab] = useState(only || (canOversee ? 'ranking' : (canReport && !canSeeSales) ? 'report' : 'sales'));
   const [filter, setFilter] = useState({ year: new Date().getFullYear(), month: '', day: '', destination: '' });
   const [picker, setPicker] = useState(null);
   const [message, setMessage] = useState(null);
@@ -175,15 +177,16 @@ export default function LogsScreen({ user, focusCrew, onFocused }) {
   const sectorLabel = (sale) => `${sale.flight_number} \u00b7 ${sale.origin}\u2192${sale.destination} \u00b7 ${sale.flight_date}`
     + (sale.trip_type === 'ROUND_TRIP' ? ` \u00b7 ${sale.segment === 2 ? 'second' : 'first'} segment (${String(sale.direction || '').toLowerCase()})` : '');
 
-  const tabs = [
-    ...(canReport ? [{ key: 'report', label: 'Sales report' }] : []),
+  const allTabs = [
+    ...(canReport && !salesMoved ? [{ key: 'report', label: 'Sales report' }] : []),
     ...(canOversee ? [
       { key: 'ranking', label: 'Crew ranking' },
       { key: 'products', label: 'Top products' },
       { key: 'logs', label: 'Audit log' },
     ] : []),
-    ...(canSeeSales ? [{ key: 'sales', label: canEdit ? 'Edit sales' : 'Sales' }] : []),
+    ...(canSeeSales && !salesMoved ? [{ key: 'sales', label: canEdit ? 'Edit sales' : 'Sales' }] : []),
   ];
+  const tabs = only ? [] : allTabs;
 
   if (historyFor) {
     return (
@@ -198,13 +201,25 @@ export default function LogsScreen({ user, focusCrew, onFocused }) {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
+      {only === 'report' && (
+        <PageHeader title="Sales report" description="The standard onboard sales report for any year, month, day or destination, ready to download as Excel." />
+      )}
+      {only === 'sales' && (
+        <PageHeader
+          title={canEdit ? 'Edit sales' : 'Sales lines'}
+          description="Every sale line recorded on board. Correct a mis-keyed product, quantity or seat with remarks; each correction is kept in the history."
+        />
+      )}
+      {!only && (
       <PageHeader
-        title={canReport ? 'Performance & Sales Logs' : 'Onboard Sales'}
+        title={salesMoved ? 'Performance Logs' : canReport ? 'Performance & Sales Logs' : 'Onboard Sales'}
         description={canOversee
-          ? 'Commission ranking, best sellers and the full activity trail.'
+          ? (salesMoved ? 'Commission ranking, best sellers and the full activity trail. The sales report and sale corrections are under Sales.'
+            : 'Commission ranking, best sellers and the full activity trail.')
           : 'Every sale recorded on board. Correct a mis-keyed line with remarks.'}
       />
-      <View style={[styles.wrap, { marginBottom: 14 }]}>
+      )}
+      <View style={[styles.wrap, { marginBottom: tabs.length ? 14 : 0 }]}>
         {tabs.map((item) => (
           <Chip key={item.key} label={item.label} active={tab === item.key} onPress={() => setTab(item.key)} />
         ))}
@@ -820,8 +835,8 @@ function SalesReportView({ report, error }) {
             <View key={x.id}>
               <Row widths={[2.4]} cells={[`${x.flight_date} ${x.flight_number} ${x.route}${x.trip_type === 'ROUND_TRIP' ? ` (${x.direction.toLowerCase()})` : ''}`, String(x.passengers || 0), String(x.transactions), String(x.units), compact(x.revenue), compact(x.rpp), `${x.vs_target >= 0 ? '+' : ''}${compact(x.vs_target)}`]} />
               <Text style={[styles.mono, { marginTop: -2, marginBottom: 4 }]}>
-                {x.aircraft_type || 'aircraft n/a'} \u00b7 {x.duty_group_label || 'crew not entered'}{x.crew_count ? ` (${x.crew_count})` : ''} \u00b7 logins {x.devices || '\u2014'}
-                {x.complementary ? ` \u00b7 ${x.complementary} complementary` : ''}{x.cancellations ? ` \u00b7 ${x.cancellations} cancelled` : ''} \u00b7 stock return {x.stock_return || 'not submitted'}
+                {x.aircraft_type || 'aircraft n/a'} · {x.duty_group_label || 'crew not entered'}{x.crew_count ? ` (${x.crew_count})` : ''} · logins {x.devices || '\u2014'}
+                {x.complementary ? ` \u00b7 ${x.complementary} complementary` : ''}{x.cancellations ? ` \u00b7 ${x.cancellations} cancelled` : ''} · stock return {x.stock_return || 'not submitted'}
               </Text>
             </View>
           ))}

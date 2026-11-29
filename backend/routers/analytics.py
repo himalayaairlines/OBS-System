@@ -939,11 +939,35 @@ def period_stats(connection, start, end, station=None):
         d["revenue"] += f["revenue"]
         d["passengers"] += f["passengers"]
         d["flights"] += 1
+    # 7.19: every calendar day of the period (days without flights as 0), so
+    # day 1 of A lines up with day 1 of B; plus month and weekday totals.
+    first, last = _date.fromisoformat(start), _date.fromisoformat(end)
+    span = (last - first).days + 1
     series = []
-    for d in sorted(by_day.values(), key=lambda x: x["date"]):
-        d["revenue"] = round(d["revenue"], 2)
-        d["rpp"] = round(d["revenue"] / d["passengers"], 2) if d["passengers"] else 0.0
-        series.append(d)
+    if span <= 400:
+        for i in range(span):
+            key = (first + _timedelta(days=i)).isoformat()
+            d = by_day.get(key, {"date": key, "revenue": 0.0, "passengers": 0, "flights": 0})
+            series.append({**d, "revenue": round(d["revenue"], 2),
+                           "rpp": round(d["revenue"] / d["passengers"], 2) if d["passengers"] else 0.0})
+    else:
+        for d in sorted(by_day.values(), key=lambda x: x["date"]):
+            series.append({**d, "revenue": round(d["revenue"], 2),
+                           "rpp": round(d["revenue"] / d["passengers"], 2) if d["passengers"] else 0.0})
+    by_month = {}
+    for f in flights:
+        m = by_month.setdefault(f["flight_date"][:7], {"month": f["flight_date"][:7], "revenue": 0.0, "passengers": 0, "flights": 0, "units": 0})
+        m["revenue"] += f["revenue"]; m["passengers"] += f["passengers"]; m["flights"] += 1; m["units"] += f["units"]
+    monthly = [{**m, "revenue": round(m["revenue"], 2), "rpp": round(m["revenue"] / m["passengers"], 2) if m["passengers"] else 0.0}
+               for m in sorted(by_month.values(), key=lambda x: x["month"])]
+    weekdays = [{"day": name, "revenue": 0.0, "passengers": 0, "flights": 0}
+                for name in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")]
+    for f in flights:
+        w = weekdays[_date.fromisoformat(f["flight_date"]).weekday()]
+        w["revenue"] += f["revenue"]; w["passengers"] += f["passengers"]; w["flights"] += 1
+    for w in weekdays:
+        w["revenue"] = round(w["revenue"], 2)
+        w["rpp"] = round(w["revenue"] / w["passengers"], 2) if w["passengers"] else 0.0
     products = [dict(r) for r in connection.execute(
         f"""SELECT COALESCE(p.product_name, 'Other') AS name, SUM(s.quantity) AS units, ROUND(SUM(s.npr_amount),2) AS revenue
             FROM sales s LEFT JOIN products p ON p.id=s.product_id
@@ -973,7 +997,8 @@ def period_stats(connection, start, end, station=None):
         "target_rpp": target["target_rpp"], "target_revenue": target["target_revenue"],
         "achievement": round(rpp / target["target_rpp"] * 100, 1) if target["target_rpp"] else 0.0,
         "revenue_achievement": round(revenue / target["target_revenue"] * 100, 1) if target["target_revenue"] else None,
-        "series": series, "products": products, "crew": crew, "currencies": currencies,
+        "series": series, "monthly": monthly, "weekdays": weekdays,
+        "products": products, "crew": crew, "currencies": currencies,
         "stations": stations_from(flights, hub_of(flights) if flights else "KTM"),
     }
 

@@ -514,3 +514,330 @@ function DualLineChartBase({ a = [], b = [], height = 230, width = 340, format =
   );
 }
 export const DualLineChart = growIn(autoWidth(DualLineChartBase));
+
+
+/* ------------------------------------------------------------------ */
+/* 7.19: comparison charts — grouped columns, change, share, lines     */
+/* ------------------------------------------------------------------ */
+
+/** A small legend: A (blue) and B (orange). */
+export function CompareLegend({ labels = ['A', 'B'], dashedB = false }) {
+  return (
+    <View style={[styles.row, { gap: 16, justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }]}>
+      {[[labels[0], COMPARE_COLORS.a, false], [labels[1], COMPARE_COLORS.b, dashedB]].map(([l, c, dashed]) => (
+        <View key={l} style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+          {dashed
+            ? <View style={{ width: 18, height: 0, borderTopWidth: 2.5, borderTopColor: c, borderStyle: 'dashed' }} />
+            : <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: c }} />}
+          <RNText style={{ fontSize: 12, color: COLORS.muted }} numberOfLines={1}>{l}</RNText>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Vertical columns, A beside B for each category: rows = [{ label, a, b }]. */
+function GroupedColumnChartBase({ rows = [], height = 260, width = 340, format = compact, fullFormat, labels = ['A', 'B'] }) {
+  const [picked, setPicked] = useState(null);
+  if (!rows.length || rows.every((r) => !Number(r.a) && !Number(r.b))) return <EmptyChart />;
+  const padLeft = 48; const padBottom = 42; const padTop = 26;
+  const plotWidth = width - padLeft - 8;
+  const plotHeight = height - padBottom - padTop;
+  const max = niceMax(Math.max(...rows.flatMap((r) => [Number(r.a) || 0, Number(r.b) || 0])));
+  const slot = plotWidth / rows.length;
+  const bar = Math.max(5, Math.min(30, slot * 0.34));
+  const gap = Math.min(4, bar * 0.2);
+  const chars = Math.max(3, Math.floor(slot / 6.6));
+  const fmt = fullFormat || format;
+  return (
+    <View style={{ width: '100%' }}>
+      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+        {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
+          const y = padTop + plotHeight * (1 - tick);
+          return (
+            <G key={tick}>
+              <Line x1={padLeft} y1={y} x2={width - 8} y2={y} stroke={COLORS.border} strokeWidth={1} strokeDasharray={tick ? '3 4' : undefined} />
+              <SvgText {...svgFont()} x={padLeft - 6} y={y + 4} fontSize="11" fill={COLORS.muted} textAnchor="end">{format(max * tick)}</SvgText>
+            </G>
+          );
+        })}
+        {rows.map((r, i) => {
+          const cx = padLeft + slot * i + slot / 2;
+          const active = picked === i;
+          return (
+            <G key={`${r.label}-${i}`} opacity={picked == null || active ? 1 : 0.45}>
+              {active && <Rect x={padLeft + slot * i + 2} y={padTop} width={slot - 4} height={plotHeight} rx={6} fill={COLORS.surfaceAlt} />}
+              {[[Number(r.a) || 0, COMPARE_COLORS.a, -1], [Number(r.b) || 0, COMPARE_COLORS.b, 1]].map(([v, c, side]) => {
+                const h = Math.max(v > 0 ? 2 : 0, (v / max) * plotHeight);
+                const x = side < 0 ? cx - gap / 2 - bar : cx + gap / 2;
+                return <Rect key={side} x={x} y={padTop + plotHeight - h} width={bar} height={h} rx={Math.min(4, bar / 3)} fill={c} />;
+              })}
+              <SvgText {...svgFont(active ? 600 : 400)} x={cx} y={height - padBottom + 16} fontSize="11" fill={active ? COLORS.text : COLORS.muted} textAnchor="middle">
+                {String(r.label).length > chars ? `${String(r.label).slice(0, chars - 1)}…` : String(r.label)}
+              </SvgText>
+            </G>
+          );
+        })}
+        {picked != null && rows[picked] && (() => {
+          const r = rows[picked];
+          const a = Number(r.a) || 0; const b = Number(r.b) || 0;
+          const change = b ? ((a - b) / Math.abs(b)) * 100 : (a ? 100 : 0);
+          const lines = [String(r.label), `${labels[0]}: ${fmt(a)}`, `${labels[1]}: ${fmt(b)}`, `Change: ${change >= 0 ? '+' : ''}${change.toFixed(1)}%`];
+          const w = Math.min(width - 8, Math.max(...lines.map((l) => l.length)) * 6.4 + 18);
+          const cx = padLeft + slot * picked + slot / 2;
+          const left = Math.max(4, Math.min(width - w - 4, cx + slot / 2 + 4 > width - w ? cx - w - slot / 2 : cx + slot / 2 - 2));
+          return (
+            <G>
+              <Rect x={left} y={padTop} width={w} height={10 + lines.length * 16} rx={8} fill={COLORS.text} opacity={0.94} />
+              {lines.map((l, k) => (
+                <SvgText key={k} {...svgFont(k === 0 ? 700 : 500)} x={left + 9} y={padTop + 17 + k * 16} fontSize="12"
+                  fill={k === 1 ? '#8CC4FF' : k === 2 ? '#FFB199' : COLORS.surface}>{l}</SvgText>
+              ))}
+            </G>
+          );
+        })()}
+      </Svg>
+      {rows.map((r, i) => (
+        <Pressable
+          key={`hit-${i}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${r.label}: ${labels[0]} ${fmt(Number(r.a) || 0)}, ${labels[1]} ${fmt(Number(r.b) || 0)}`}
+          onHoverIn={() => setPicked(i)}
+          onHoverOut={() => setPicked((p) => (p === i ? null : p))}
+          onPress={() => setPicked(picked === i ? null : i)}
+          style={{ position: 'absolute', left: padLeft + slot * i, top: padTop, width: slot, height: plotHeight + padBottom }}
+        />
+      ))}
+      <CompareLegend labels={labels} />
+    </View>
+  );
+}
+
+/** Change from B to A per category (A − B), gains green and drops red, largest first. */
+export function ChangeChart({ rows = [], format = compact, percent = false, limit = 12 }) {
+  const items = rows.map((r) => {
+    const a = Number(r.a) || 0; const b = Number(r.b) || 0;
+    const value = percent ? (b ? ((a - b) / Math.abs(b)) * 100 : (a ? 100 : 0)) : a - b;
+    return { label: r.label, value, fmt: r.format };
+  }).filter((r) => Math.abs(r.value) > 0.0001).sort((p, q) => Math.abs(q.value) - Math.abs(p.value)).slice(0, limit);
+  if (!items.length) return <EmptyChart label="No change between the two periods." />;
+  const max = Math.max(...items.map((r) => Math.abs(r.value)));
+  const show = (r) => (percent ? `${r.value >= 0 ? '+' : '−'}${Math.abs(r.value).toFixed(1)}%` : `${r.value >= 0 ? '+' : '−'}${(r.fmt || format)(Math.abs(r.value))}`);
+  return (
+    <View>
+      {items.map((r, i) => {
+        const up = r.value >= 0;
+        const ratio = Math.abs(r.value) / (max || 1);
+        return (
+          <View key={`${r.label}-${i}`} style={[styles.row, { alignItems: 'center', gap: 10, paddingVertical: 5 }]}>
+            <RNText style={{ width: '30%', fontSize: 12.5, color: COLORS.text, fontWeight: '600' }} numberOfLines={1}>{r.label}</RNText>
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                {!up && <GrowBarFixed ratio={ratio} color={COLORS.danger} align="right" />}
+              </View>
+              <View style={{ width: 1.5, height: 20, backgroundColor: COLORS.muted, opacity: 0.6 }} />
+              <View style={{ flex: 1 }}>
+                {up && <GrowBarFixed ratio={ratio} color={COLORS.success} />}
+              </View>
+            </View>
+            <RNText style={{ width: 96, textAlign: 'right', fontSize: 12.5, fontWeight: '700', color: up ? COLORS.success : COLORS.danger, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+              {up ? '▲' : '▼'} {show(r)}
+            </RNText>
+          </View>
+        );
+      })}
+      <View style={[styles.row, { justifyContent: 'center', gap: 18, marginTop: 6 }]}>
+        <RNText style={{ fontSize: 11.5, color: COLORS.danger }}>◀ lower in A</RNText>
+        <RNText style={{ fontSize: 11.5, color: COLORS.success }}>higher in A ▶</RNText>
+      </View>
+    </View>
+  );
+}
+
+function GrowBarFixed({ ratio, color, align = 'left' }) {
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(value, { toValue: Math.max(0.02, Math.min(1, ratio)), duration: 650, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [value, ratio]);
+  return (
+    <Animated.View style={{
+      height: 14, backgroundColor: color, opacity: 0.9,
+      borderTopRightRadius: align === 'left' ? 4 : 0, borderBottomRightRadius: align === 'left' ? 4 : 0,
+      borderTopLeftRadius: align === 'right' ? 4 : 0, borderBottomLeftRadius: align === 'right' ? 4 : 0,
+      width: value.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+    }}
+    />
+  );
+}
+
+/** The mix in A beside the mix in B (two donuts, one colour per category). */
+export function ShareCompare({ rows = [], labels = ['A', 'B'], format = compact, limit = 7 }) {
+  const top = [...rows].sort((p, q) => (Number(q.a) || 0) + (Number(q.b) || 0) - (Number(p.a) || 0) - (Number(p.b) || 0));
+  const head = top.slice(0, limit);
+  const rest = top.slice(limit);
+  if (rest.length) head.push({ label: 'Others', a: rest.reduce((s, r) => s + (Number(r.a) || 0), 0), b: rest.reduce((s, r) => s + (Number(r.b) || 0), 0) });
+  const colour = Object.fromEntries(head.map((r, i) => [r.label, CHART_COLORS[i % CHART_COLORS.length]]));
+  const ring = (side) => {
+    const total = head.reduce((s, r) => s + (Number(r[side]) || 0), 0);
+    const size = 150; const radius = size / 2 - 4; const inner = radius * 0.6;
+    let angle = 0;
+    return (
+      <View style={{ alignItems: 'center', flex: 1, minWidth: 160 }}>
+        <RNText style={{ fontSize: 12.5, fontWeight: '700', color: side === 'a' ? COMPARE_COLORS.a : COMPARE_COLORS.b, marginBottom: 6 }} numberOfLines={1}>{labels[side === 'a' ? 0 : 1]}</RNText>
+        {total > 0 ? (
+          <Svg width={size} height={size}>
+            {head.filter((r) => Number(r[side]) > 0).map((r) => {
+              const sweep = (Number(r[side]) / total) * 360;
+              const d = arcPath(size / 2, size / 2, radius, inner, angle, angle + Math.min(359.6, sweep) - (sweep < 359.6 ? 0.6 : 0));
+              angle += sweep;
+              return <Path key={r.label} d={d} fill={colour[r.label]} />;
+            })}
+            <SvgText {...svgFont(700)} x={size / 2} y={size / 2 + 5} fontSize="13" fill={COLORS.text} textAnchor="middle">{format(total)}</SvgText>
+          </Svg>
+        ) : <EmptyChart />}
+      </View>
+    );
+  };
+  if (!head.length) return <EmptyChart />;
+  const totA = head.reduce((s, r) => s + (Number(r.a) || 0), 0) || 1;
+  const totB = head.reduce((s, r) => s + (Number(r.b) || 0), 0) || 1;
+  return (
+    <View>
+      <View style={[styles.row, { gap: 12, flexWrap: 'wrap', justifyContent: 'space-around' }]}>
+        {ring('a')}
+        {ring('b')}
+      </View>
+      <View style={{ marginTop: 10 }}>
+        <View style={[styles.row, { paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: COLORS.border }]}>
+          <RNText style={{ flex: 1, fontSize: 11.5, color: COLORS.muted, fontWeight: '700' }}>SHARE</RNText>
+          <RNText style={{ width: 64, textAlign: 'right', fontSize: 11.5, color: COMPARE_COLORS.a, fontWeight: '700' }}>A</RNText>
+          <RNText style={{ width: 64, textAlign: 'right', fontSize: 11.5, color: COMPARE_COLORS.b, fontWeight: '700' }}>B</RNText>
+          <RNText style={{ width: 70, textAlign: 'right', fontSize: 11.5, color: COLORS.muted, fontWeight: '700' }}>POINTS</RNText>
+        </View>
+        {head.map((r) => {
+          const sa = ((Number(r.a) || 0) / totA) * 100; const sb = ((Number(r.b) || 0) / totB) * 100;
+          const d = sa - sb;
+          return (
+            <View key={r.label} style={[styles.row, { alignItems: 'center', paddingVertical: 4 }]}>
+              <View style={[styles.row, { flex: 1, gap: 6, alignItems: 'center' }]}>
+                <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: colour[r.label] }} />
+                <RNText style={{ fontSize: 12.5, color: COLORS.text, flex: 1 }} numberOfLines={1}>{r.label}</RNText>
+              </View>
+              <RNText style={{ width: 64, textAlign: 'right', fontSize: 12.5, color: COLORS.text, fontVariant: ['tabular-nums'] }}>{sa.toFixed(1)}%</RNText>
+              <RNText style={{ width: 64, textAlign: 'right', fontSize: 12.5, color: COLORS.text, fontVariant: ['tabular-nums'] }}>{sb.toFixed(1)}%</RNText>
+              <RNText style={{ width: 70, textAlign: 'right', fontSize: 12.5, fontWeight: '700', color: Math.abs(d) < 0.05 ? COLORS.muted : d > 0 ? COLORS.success : COLORS.danger, fontVariant: ['tabular-nums'] }}>
+                {d > 0 ? '+' : d < 0 ? '−' : ''}{Math.abs(d).toFixed(1)}
+              </RNText>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/** A and B over time with a soft area under A, dots and a hover read-out. */
+function TrendCompareBase({ a = [], b = [], height = 260, width = 340, format = compact, fullFormat, labels = ['A', 'B'], xLabels = null }) {
+  const [picked, setPicked] = useState(null);
+  const n = Math.max(a.length, b.length);
+  if (n < 2) return <EmptyChart label="At least two points are needed for a trend line." />;
+  const padLeft = 48; const padBottom = 30; const padTop = 16;
+  const plotWidth = width - padLeft - 12; const plotHeight = height - padBottom - padTop;
+  const va = a.map((d) => Number(d) || 0); const vb = b.map((d) => Number(d) || 0);
+  const max = niceMax(Math.max(1, ...va, ...vb));
+  const stepX = plotWidth / (n - 1);
+  const xy = (v, i) => [padLeft + stepX * i, padTop + plotHeight - (v / max) * plotHeight];
+  const line = (vals) => vals.map((v, i) => xy(v, i).join(',')).join(' ');
+  const area = va.length > 1
+    ? `M ${padLeft} ${padTop + plotHeight} ${va.map((v, i) => `L ${xy(v, i).join(' ')}`).join(' ')} L ${xy(0, va.length - 1)[0]} ${padTop + plotHeight} Z`
+    : null;
+  const fmt = fullFormat || format;
+  const every = Math.max(1, Math.ceil(n / Math.max(4, Math.floor(plotWidth / 56))));
+  const dots = n <= 45;
+  return (
+    <View style={{ width: '100%' }}>
+      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+        {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
+          const y = padTop + plotHeight * (1 - tick);
+          return (
+            <G key={tick}>
+              <Line x1={padLeft} y1={y} x2={width - 12} y2={y} stroke={COLORS.border} strokeWidth={1} strokeDasharray={tick ? '3 4' : undefined} />
+              <SvgText {...svgFont()} x={padLeft - 6} y={y + 4} fontSize="11" fill={COLORS.muted} textAnchor="end">{format(max * tick)}</SvgText>
+            </G>
+          );
+        })}
+        {area && <Path d={area} fill={COMPARE_COLORS.a} opacity={0.1} />}
+        {vb.length > 1 && <Polyline points={line(vb)} fill="none" stroke={COMPARE_COLORS.b} strokeWidth={2.2} strokeDasharray="6 4" strokeLinejoin="round" />}
+        {va.length > 1 && <Polyline points={line(va)} fill="none" stroke={COMPARE_COLORS.a} strokeWidth={2.8} strokeLinejoin="round" />}
+        {dots && vb.map((v, i) => { const [x, y] = xy(v, i); return <Circle key={`b${i}`} cx={x} cy={y} r={2.6} fill={COLORS.surface} stroke={COMPARE_COLORS.b} strokeWidth={1.6} />; })}
+        {dots && va.map((v, i) => { const [x, y] = xy(v, i); return <Circle key={`a${i}`} cx={x} cy={y} r={3} fill={COMPARE_COLORS.a} />; })}
+        {Array.from({ length: n }).map((_, i) => (i % every !== 0 && i !== n - 1 ? null : (
+          <SvgText {...svgFont()} key={i} x={padLeft + stepX * i} y={height - padBottom + 17} fontSize="11" fill={COLORS.muted} textAnchor="middle">
+            {xLabels ? xLabels[i] : i + 1}
+          </SvgText>
+        )))}
+        {picked != null && (() => {
+          const x = padLeft + stepX * picked;
+          const lines = [xLabels ? `${xLabels[picked]}` : `Day ${picked + 1}`];
+          if (picked < va.length) lines.push(`${labels[0]}: ${fmt(va[picked])}`);
+          if (picked < vb.length) lines.push(`${labels[1]}: ${fmt(vb[picked])}`);
+          const w = Math.min(width - 8, Math.max(...lines.map((l) => l.length)) * 6.4 + 18);
+          const left = x + 10 + w > width ? x - w - 10 : x + 10;
+          return (
+            <G>
+              <Line x1={x} y1={padTop} x2={x} y2={padTop + plotHeight} stroke={COLORS.muted} strokeWidth={1} strokeDasharray="3 3" />
+              {picked < va.length && <Circle cx={x} cy={xy(va[picked], picked)[1]} r={5} fill={COMPARE_COLORS.a} stroke={COLORS.surface} strokeWidth={2} />}
+              {picked < vb.length && <Circle cx={x} cy={xy(vb[picked], picked)[1]} r={5} fill={COMPARE_COLORS.b} stroke={COLORS.surface} strokeWidth={2} />}
+              <Rect x={left} y={padTop} width={w} height={10 + lines.length * 16} rx={8} fill={COLORS.text} opacity={0.94} />
+              {lines.map((l, k) => (
+                <SvgText key={k} {...svgFont(k === 0 ? 700 : 500)} x={left + 9} y={padTop + 17 + k * 16} fontSize="12"
+                  fill={k === 1 ? '#8CC4FF' : k === 2 ? '#FFB199' : COLORS.surface}>{l}</SvgText>
+              ))}
+            </G>
+          );
+        })()}
+      </Svg>
+      {Array.from({ length: n }).map((_, i) => (
+        <Pressable
+          key={`hit-${i}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${xLabels ? xLabels[i] : `Day ${i + 1}`}: ${labels[0]} ${fmt(va[i] || 0)}, ${labels[1]} ${fmt(vb[i] || 0)}`}
+          onHoverIn={() => setPicked(i)}
+          onHoverOut={() => setPicked((p) => (p === i ? null : p))}
+          onPress={() => setPicked(picked === i ? null : i)}
+          style={{ position: 'absolute', left: padLeft + stepX * i - stepX / 2, top: padTop, width: Math.max(stepX, 4), height: plotHeight }}
+        />
+      ))}
+      <CompareLegend labels={labels} dashedB />
+    </View>
+  );
+}
+
+export const GroupedColumnChart = growIn(autoWidth(GroupedColumnChartBase));
+export const TrendCompare = growIn(autoWidth(TrendCompareBase));
+
+/** A small segmented switch for chart views: options = [[key, label]]. */
+export function ChartSwitch({ options = [], value, onChange }) {
+  return (
+    <View style={{ flexDirection: 'row', backgroundColor: COLORS.surfaceAlt, borderRadius: 10, padding: 3, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+      {options.map(([k, l]) => {
+        const on = value === k;
+        return (
+          <Pressable
+            key={k}
+            onPress={() => onChange(k)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            style={({ hovered }) => ({
+              paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
+              backgroundColor: on ? COLORS.surface : hovered ? 'rgba(127,127,127,0.08)' : 'transparent',
+              ...(on ? { shadowColor: '#0B2545', shadowOpacity: 0.12, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 } : {}),
+            })}
+          >
+            <RNText style={{ fontSize: 12.5, fontWeight: on ? '700' : '500', color: on ? COLORS.primary : COLORS.muted }}>{l}</RNText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}

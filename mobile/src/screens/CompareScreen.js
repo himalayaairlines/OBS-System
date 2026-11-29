@@ -3,7 +3,9 @@ import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text } from '../text';
 
 import { api } from '../api';
-import { COMPARE_COLORS, CompareBars, DualLineChart, ProgressBar, Reveal } from '../charts';
+import {
+  COMPARE_COLORS, ChangeChart, ChartSwitch, CompareBars, GroupedColumnChart, ProgressBar, Reveal, ShareCompare, TrendCompare,
+} from '../charts';
 import { confirm } from '../dialog';
 import { COLORS, MONTHS, compact, npr, styles, todayString } from '../theme';
 import {
@@ -19,7 +21,7 @@ import {
 
 const MODES = [['day', 'Day vs day'], ['month', 'Month vs month'], ['year', 'Year vs year'], ['custom', 'Custom dates']];
 const TOPICS = [
-  ['overview', 'Overview'], ['trend', 'Daily trend'], ['target', 'Against target'], ['routes', 'Routes'],
+  ['overview', 'Overview'], ['trend', 'Trend'], ['target', 'Against target'], ['routes', 'Routes'],
   ['products', 'Products'], ['crew', 'Crew performance'], ['currency', 'Currencies'],
 ];
 
@@ -155,36 +157,46 @@ export default function CompareScreen({ user, online }) {
           <HeadlineDuel a={a} b={b} labels={labels} wide={wide} />
 
           {topic === 'overview' && (
-            <Reveal index={1}>
-              <Card>
-                <SectionTitle title="Every figure, A against B" description="Each row is scaled on its own; the arrow is the change from B to A." />
-                <CompareBars perRow labels={['A', 'B']} rows={[
-                  { label: 'Revenue', a: a.revenue, b: b.revenue, format: money },
-                  { label: 'Revenue per passenger (RPP)', a: a.rpp, b: b.rpp, format: money },
-                  { label: 'Passengers', a: a.passengers, b: b.passengers, format: compact },
-                  { label: 'Flights', a: a.flights, b: b.flights, format: (v) => String(v) },
-                  { label: 'Units sold', a: a.units, b: b.units, format: compact },
-                  { label: 'Transactions', a: a.transactions, b: b.transactions, format: compact },
-                  { label: 'Average basket', a: a.basket, b: b.basket, format: money },
-                  { label: 'Revenue per flight', a: a.revenue_per_flight, b: b.revenue_per_flight, format: money },
-                  { label: 'Gross margin', a: a.margin, b: b.margin, format: money },
-                  { label: 'Crew commission', a: a.commission, b: b.commission, format: money },
-                ]}
+            <>
+              <Reveal index={1}><Findings a={a} b={b} /></Reveal>
+              <Reveal index={2}>
+                <ChartCard
+                  title="A against B, every figure"
+                  description="Switch between the change in each figure, a scorecard, and the two side by side."
+                  views={[['change', '% change'], ['score', 'Scorecard'], ['side', 'Side by side']]}
+                  render={(view) => {
+                    const rows = kpiRows(a, b);
+                    if (view === 'score') return <Scorecard rows={rows} />;
+                    if (view === 'side') return <CompareBars perRow labels={['A', 'B']} rows={rows} />;
+                    return <ChangeChart rows={rows} percent limit={20} />;
+                  }}
                 />
-              </Card>
-            </Reveal>
+              </Reveal>
+              <Reveal index={3}>
+                <Card>
+                  <SectionTitle title="Revenue building up over the period" description="Running total: where the lines part is where A pulled ahead or fell behind." />
+                  <TrendFor a={a} b={b} mode={mode} labels={labels} metric="revenue" shape="cumulative" view="line" />
+                </Card>
+              </Reveal>
+            </>
           )}
 
           {topic === 'trend' && (
             <Reveal index={1}>
-              <Card>
-                <SectionTitle title="Revenue day by day" description="Day 1 of A is drawn against day 1 of B, so periods of different dates line up." />
-                <DualLineChart labels={labels} a={a.series.map((d) => ({ value: d.revenue }))} b={b.series.map((d) => ({ value: d.revenue }))} format={compact} />
-              </Card>
-              <Card>
-                <SectionTitle title="RPP day by day" />
-                <DualLineChart labels={labels} a={a.series.map((d) => ({ value: d.rpp }))} b={b.series.map((d) => ({ value: d.rpp }))} format={compact} />
-              </Card>
+              <TrendCard a={a} b={b} mode={mode} labels={labels} />
+              <ChartCard
+                title="By day of the week"
+                description="Which weekdays sell best, A beside B."
+                views={[['revenue', 'Revenue'], ['rpp', 'RPP'], ['flights', 'Flights']]}
+                render={(view) => (
+                  <GroupedColumnChart
+                    labels={labels}
+                    rows={(a.weekdays || []).map((d, i) => ({ label: d.day, a: d[view], b: (b.weekdays || [])[i]?.[view] || 0 }))}
+                    format={view === 'flights' ? (v) => String(Math.round(v)) : compact}
+                    fullFormat={view === 'flights' ? (v) => String(v) : money}
+                  />
+                )}
+              />
             </Reveal>
           )}
 
@@ -212,65 +224,82 @@ export default function CompareScreen({ user, online }) {
                   ))}
                 </View>
               </Card>
+              <Card>
+                <SectionTitle title="RPP and target, A beside B" />
+                <GroupedColumnChart
+                  labels={labels}
+                  rows={[
+                    { label: 'RPP achieved', a: a.rpp, b: b.rpp },
+                    { label: 'RPP target', a: a.target_rpp, b: b.target_rpp },
+                  ]}
+                  format={compact}
+                  fullFormat={money}
+                  height={220}
+                />
+              </Card>
               <TargetsCard isAdmin={isAdmin} onChanged={load} />
             </Reveal>
           )}
 
           {topic === 'routes' && (
             <Reveal index={1}>
-              <Card>
-                <SectionTitle title="Revenue by route" description="Both directions together (KTM-DOH-KTM shows as DOH)." />
-                <CompareBars labels={['A', 'B']} rows={union(a.stations, b.stations, (s) => s.station, (s) => s.revenue).map((r) => ({ ...r, format: money }))} />
-              </Card>
-              <Card>
-                <SectionTitle title="RPP by route" />
-                <CompareBars perRow labels={['A', 'B']} rows={union(a.stations, b.stations, (s) => s.station, (s) => s.rpp).map((r) => ({ ...r, format: money }))} />
-              </Card>
+              <CategoryCard
+                title="Routes"
+                description="Both directions together (KTM-DOH-KTM shows as DOH)."
+                labels={labels}
+                metrics={[['revenue', 'Revenue', money], ['rpp', 'RPP', money], ['passengers', 'Passengers', compact], ['flights', 'Flights', (v) => String(v)]]}
+                rowsFor={(m) => union(a.stations, b.stations, (x) => x.station, (x) => x[m])}
+                shareFor={['revenue', 'passengers', 'flights']}
+              />
             </Reveal>
           )}
 
           {topic === 'products' && (
             <Reveal index={1}>
-              <Card>
-                <SectionTitle title="Products by revenue" />
-                <CompareBars labels={['A', 'B']} rows={union(a.products, b.products, (p) => p.name, (p) => p.revenue).slice(0, 15).map((r) => ({ ...r, format: money }))} />
-              </Card>
-              <Card>
-                <SectionTitle title="Products by units" />
-                <CompareBars labels={['A', 'B']} rows={union(a.products, b.products, (p) => p.name, (p) => p.units).slice(0, 15)} />
-              </Card>
+              <CategoryCard
+                title="Products"
+                description="The best sellers of both periods (top 15)."
+                labels={labels}
+                metrics={[['revenue', 'Revenue', money], ['units', 'Units', compact]]}
+                rowsFor={(m) => union(a.products, b.products, (x) => x.name, (x) => x[m]).slice(0, 15)}
+                shareFor={['revenue', 'units']}
+              />
             </Reveal>
           )}
 
           {topic === 'crew' && (
             <Reveal index={1}>
+              <CategoryCard
+                title="Crew performance"
+                description="Sales each crew member recorded on their own login (top 15)."
+                labels={labels}
+                metrics={[['revenue', 'Revenue', money], ['units', 'Units', compact], ['transactions', 'Transactions', compact], ['flights', 'Flights', (v) => String(v)]]}
+                rowsFor={(m) => union(a.crew, b.crew, (c) => `${c.name} (${c.crew_code})`, (c) => c[m]).slice(0, 15)}
+                shareFor={['revenue', 'units']}
+              />
               <Card>
-                <SectionTitle title="Crew performance" description="Sales each crew member recorded on their own login. Tap a name to see them alone." />
+                <SectionTitle title="One crew member, A against B" description="Pick a name to see their own figures." />
                 {(() => {
                   const rows = union(a.crew, b.crew, (c) => `${c.name} (${c.crew_code})`, (c) => c.revenue);
-                  const shown = crewFocus ? rows.filter((r) => r.label === crewFocus) : rows.slice(0, 20);
                   return (
                     <>
-                      {!!crewFocus && <Button title="Show all crew" tone="ghost" small onPress={() => setCrewFocus(null)} style={{ alignSelf: 'flex-start' }} />}
                       <View style={[styles.wrap, { marginBottom: 8 }]}>
                         {rows.slice(0, 20).map((r) => <Chip key={r.label} label={r.label.split(' (')[0]} active={crewFocus === r.label} onPress={() => setCrewFocus(crewFocus === r.label ? null : r.label)} />)}
                       </View>
-                      <CompareBars labels={['A', 'B']} rows={shown.map((r) => ({ ...r, format: money }))} />
-                      {crewFocus && (() => {
+                      {crewFocus ? (() => {
                         const pick = (list) => list.find((c) => `${c.name} (${c.crew_code})` === crewFocus) || { revenue: 0, units: 0, transactions: 0, flights: 0 };
                         const ca = pick(a.crew); const cb = pick(b.crew);
                         return (
-                          <View style={{ marginTop: 10 }}>
-                            <CompareBars perRow labels={['A', 'B']} rows={[
-                              { label: 'Units sold', a: ca.units, b: cb.units },
-                              { label: 'Transactions', a: ca.transactions, b: cb.transactions },
-                              { label: 'Flights sold on', a: ca.flights, b: cb.flights, format: (v) => String(v) },
-                              { label: 'Revenue per flight', a: ca.flights ? ca.revenue / ca.flights : 0, b: cb.flights ? cb.revenue / cb.flights : 0, format: money },
-                            ]}
-                            />
-                          </View>
+                          <CompareBars perRow labels={['A', 'B']} rows={[
+                            { label: 'Revenue', a: ca.revenue, b: cb.revenue, format: money },
+                            { label: 'Units sold', a: ca.units, b: cb.units },
+                            { label: 'Transactions', a: ca.transactions, b: cb.transactions },
+                            { label: 'Flights sold on', a: ca.flights, b: cb.flights, format: (v) => String(v) },
+                            { label: 'Revenue per flight', a: ca.flights ? ca.revenue / ca.flights : 0, b: cb.flights ? cb.revenue / cb.flights : 0, format: money },
+                          ]}
+                          />
                         );
-                      })()}
+                      })() : <Text style={styles.empty}>Choose a crew member above.</Text>}
                     </>
                   );
                 })()}
@@ -280,10 +309,14 @@ export default function CompareScreen({ user, online }) {
 
           {topic === 'currency' && (
             <Reveal index={1}>
-              <Card>
-                <SectionTitle title="Revenue by payment currency (NPR value)" />
-                <CompareBars labels={['A', 'B']} rows={union(a.currencies, b.currencies, (c) => c.currency, (c) => c.revenue).map((r) => ({ ...r, format: money }))} />
-              </Card>
+              <CategoryCard
+                title="Payment currencies"
+                description="What passengers paid in, as NPR value."
+                labels={labels}
+                metrics={[['revenue', 'NPR value', money], ['transactions', 'Transactions', compact]]}
+                rowsFor={(m) => union(a.currencies, b.currencies, (c) => c.currency, (c) => c[m])}
+                shareFor={['revenue', 'transactions']}
+              />
             </Reveal>
           )}
         </>
@@ -328,6 +361,193 @@ export default function CompareScreen({ user, online }) {
         onClose={() => setPicker(null)}
       />
     </ScrollView>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 7.19: chart cards                                                   */
+/* ------------------------------------------------------------------ */
+function kpiRows(a, b) {
+  return [
+    { label: 'Revenue', a: a.revenue, b: b.revenue, format: money },
+    { label: 'Revenue per passenger (RPP)', a: a.rpp, b: b.rpp, format: money },
+    { label: 'Passengers', a: a.passengers, b: b.passengers, format: compact },
+    { label: 'Flights', a: a.flights, b: b.flights, format: (v) => String(Math.round(v)) },
+    { label: 'Units sold', a: a.units, b: b.units, format: compact },
+    { label: 'Transactions', a: a.transactions, b: b.transactions, format: compact },
+    { label: 'Average basket', a: a.basket, b: b.basket, format: money },
+    { label: 'Revenue per flight', a: a.revenue_per_flight, b: b.revenue_per_flight, format: money },
+    { label: 'Gross margin', a: a.margin, b: b.margin, format: money },
+    { label: 'Crew commission', a: a.commission, b: b.commission, format: money },
+  ];
+}
+
+/** A card with a title and a switch between views of the same figures. */
+function ChartCard({ title, description, views, render, right }) {
+  const [view, setView] = useState(views[0][0]);
+  return (
+    <Card>
+      <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 10, marginBottom: 8 }]}>
+        <View style={{ flex: 1, minWidth: 200 }}>
+          <SectionTitle title={title} description={description} />
+        </View>
+        <View style={{ gap: 6, alignItems: 'flex-end' }}>
+          {right}
+          {views.length > 1 && <ChartSwitch options={views} value={view} onChange={setView} />}
+        </View>
+      </View>
+      {render(view)}
+    </Card>
+  );
+}
+
+/** Routes, products, crew, currencies: one metric at a time, four ways to look. */
+function CategoryCard({ title, description, labels, metrics, rowsFor, shareFor = [] }) {
+  const [metric, setMetric] = useState(metrics[0][0]);
+  const [view, setView] = useState('columns');
+  const [, metricLabel, fmt] = metrics.find((m) => m[0] === metric) || metrics[0];
+  const rows = rowsFor(metric);
+  const views = [['columns', 'Columns'], ['bars', 'Bars'], ['change', 'Change'], ...(shareFor.includes(metric) ? [['share', 'Share']] : [])];
+  const current = views.some((v) => v[0] === view) ? view : 'columns';
+  return (
+    <Card>
+      <SectionTitle title={`${title} · ${metricLabel}`} description={description} />
+      <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8, marginBottom: 12 }]}>
+        {metrics.length > 1
+          ? <ChartSwitch options={metrics.map(([k, l]) => [k, l])} value={metric} onChange={setMetric} />
+          : <View />}
+        <ChartSwitch options={views} value={current} onChange={setView} />
+      </View>
+      {current === 'columns' && <GroupedColumnChart labels={labels} rows={rows} format={compact} fullFormat={fmt} />}
+      {current === 'bars' && <CompareBars labels={['A', 'B']} rows={rows.map((r) => ({ ...r, format: fmt }))} />}
+      {current === 'change' && <ChangeChart rows={rows.map((r) => ({ ...r, format: fmt }))} format={fmt} />}
+      {current === 'share' && <ShareCompare rows={rows} labels={labels} format={compact} />}
+    </Card>
+  );
+}
+
+/** Day by day (or month by month for a year) series for one metric. */
+function trendSeries(p, mode, metric) {
+  if (mode === 'year') {
+    const byMonth = Object.fromEntries((p.monthly || []).map((m) => [Number(m.month.slice(5)), m]));
+    const year = p.from.slice(0, 4);
+    return Array.from({ length: 12 }, (_, i) => {
+      const m = byMonth[i + 1];
+      return { label: MONTHS[i], value: m ? Number(m[metric]) || 0 : 0, key: `${year}-${pad(i + 1)}` };
+    });
+  }
+  return (p.series || []).map((d) => ({ label: d.date.slice(5), value: Number(d[metric]) || 0 }));
+}
+
+function TrendFor({ a, b, mode, labels, metric, shape, view }) {
+  const sa = trendSeries(a, mode, metric);
+  const sb = trendSeries(b, mode, metric);
+  const cum = (list) => { let t = 0; return list.map((d) => { t += d.value; return t; }); };
+  const va = shape === 'cumulative' ? cum(sa) : sa.map((d) => d.value);
+  const vb = shape === 'cumulative' ? cum(sb) : sb.map((d) => d.value);
+  const xLabels = mode === 'year' ? sa.map((d) => d.label) : (mode === 'custom' && sa.length !== sb.length ? null : sa.map((d, i) => (mode === 'month' ? String(i + 1) : d.label)));
+  const fmt = metric === 'passengers' ? (v) => Math.round(v).toLocaleString('en-US') : money;
+  if (view === 'columns') {
+    const n = Math.max(va.length, vb.length);
+    const rows = Array.from({ length: n }, (_, i) => ({ label: xLabels ? xLabels[i] : String(i + 1), a: va[i] || 0, b: vb[i] || 0 }));
+    return <GroupedColumnChart labels={labels} rows={rows} format={compact} fullFormat={fmt} />;
+  }
+  return <TrendCompare labels={labels} a={va} b={vb} xLabels={xLabels} format={compact} fullFormat={fmt} />;
+}
+
+function TrendCard({ a, b, mode, labels }) {
+  const [metric, setMetric] = useState('revenue');
+  const [shape, setShape] = useState('daily');
+  const [view, setView] = useState('line');
+  const unit = mode === 'year' ? 'month' : 'day';
+  return (
+    <Card>
+      <SectionTitle
+        title={`${metric === 'rpp' ? 'RPP' : metric === 'passengers' ? 'Passengers' : 'Revenue'} ${unit} by ${unit}`}
+        description={mode === 'year' ? 'January against January, and so on.' : `${unit === 'day' ? 'Day 1' : 'Month 1'} of A is drawn against day 1 of B, so periods of different dates line up. Hover or tap for the figures.`}
+      />
+      <View style={[styles.row, { gap: 8, flexWrap: 'wrap', marginBottom: 12 }]}>
+        <ChartSwitch options={[['revenue', 'Revenue'], ['rpp', 'RPP'], ['passengers', 'Passengers']]} value={metric} onChange={setMetric} />
+        {metric !== 'rpp' && <ChartSwitch options={[['daily', mode === 'year' ? 'Monthly' : 'Daily'], ['cumulative', 'Running total']]} value={shape} onChange={setShape} />}
+        <ChartSwitch options={[['line', 'Line'], ['columns', 'Columns']]} value={view} onChange={setView} />
+      </View>
+      <TrendFor a={a} b={b} mode={mode} labels={labels} metric={metric} shape={metric === 'rpp' ? 'daily' : shape} view={view} />
+    </Card>
+  );
+}
+
+/** A table of every figure: A, B, the difference and the change. */
+function Scorecard({ rows }) {
+  return (
+    <View>
+      <View style={[styles.row, { paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: COLORS.border }]}>
+        <Text style={[score.head, { flex: 1.6, textAlign: 'left' }]}>Figure</Text>
+        <Text style={[score.head, { color: COMPARE_COLORS.a }]}>A</Text>
+        <Text style={[score.head, { color: COMPARE_COLORS.b }]}>B</Text>
+        <Text style={score.head}>Difference</Text>
+        <Text style={[score.head, { flex: 0.8 }]}>Change</Text>
+      </View>
+      {rows.map((r, i) => {
+        const av = Number(r.a) || 0; const bv = Number(r.b) || 0;
+        const ch = pct(av, bv);
+        const tone = ch > 0.05 ? COLORS.success : ch < -0.05 ? COLORS.danger : COLORS.muted;
+        const f = r.format || compact;
+        return (
+          <View key={r.label} style={[styles.row, { paddingVertical: 9, alignItems: 'center', backgroundColor: i % 2 ? COLORS.surfaceAlt : 'transparent', borderRadius: 6, paddingHorizontal: 4 }]}>
+            <Text style={[score.cell, { flex: 1.6, textAlign: 'left', fontWeight: '600' }]} numberOfLines={1}>{r.label}</Text>
+            <Text style={[score.cell, { fontWeight: '700' }]} numberOfLines={1}>{f(av)}</Text>
+            <Text style={score.cell} numberOfLines={1}>{f(bv)}</Text>
+            <Text style={[score.cell, { color: tone }]} numberOfLines={1}>{av - bv >= 0 ? '+' : '−'}{f(Math.abs(av - bv))}</Text>
+            <View style={{ flex: 0.8, alignItems: 'flex-end' }}>
+              <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: ch > 0.05 ? 'rgba(18,128,92,0.12)' : ch < -0.05 ? 'rgba(194,37,37,0.12)' : COLORS.surfaceAlt }}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: tone }}>{ch > 0.05 ? '▲' : ch < -0.05 ? '▼' : '●'} {Math.abs(ch).toFixed(1)}%</Text>
+              </View>
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+const score = {
+  head: { flex: 1, fontSize: 11.5, fontWeight: '700', color: COLORS.muted, textAlign: 'right', letterSpacing: 0.3 },
+  cell: { flex: 1, fontSize: 13, color: COLORS.text, textAlign: 'right', fontVariant: ['tabular-nums'] },
+};
+
+/** Plain-language highlights of the comparison. */
+function Findings({ a, b }) {
+  const notes = [];
+  const say = (label, va, vb, fmt) => {
+    const ch = pct(va, vb);
+    if (Math.abs(ch) < 0.05) return `${label} is the same in both periods (${fmt(va)}).`;
+    return `${label} is ${ch > 0 ? 'up' : 'down'} ${Math.abs(ch).toFixed(1)}%: ${fmt(va)} against ${fmt(vb)}.`;
+  };
+  notes.push({ up: a.revenue >= b.revenue, text: say('Revenue', a.revenue, b.revenue, money) });
+  notes.push({ up: a.rpp >= b.rpp, text: say('Revenue per passenger', a.rpp, b.rpp, money) });
+  const movers = (listA, listB, key, label) => {
+    const rows = union(listA, listB, key, (x) => x.revenue).map((r) => ({ ...r, d: r.a - r.b })).filter((r) => Math.abs(r.d) > 0.5);
+    if (!rows.length) return;
+    const best = rows.reduce((p, q) => (q.d > p.d ? q : p));
+    const worst = rows.reduce((p, q) => (q.d < p.d ? q : p));
+    if (best.d > 0) notes.push({ up: true, text: `Biggest gain in ${label}: ${best.label}, +${money(best.d)}.` });
+    if (worst.d < 0) notes.push({ up: false, text: `Biggest drop in ${label}: ${worst.label}, −${money(Math.abs(worst.d))}.` });
+  };
+  movers(a.stations, b.stations, (x) => x.station, 'routes');
+  movers(a.products, b.products, (x) => x.name, 'products');
+  if (a.target_rpp) notes.push({ up: a.rpp >= a.target_rpp, text: `A is at ${a.achievement}% of its RPP target (${money(a.target_rpp)}).` });
+  return (
+    <Card>
+      <SectionTitle title="Key findings" description="What changed from B to A, in short." />
+      {notes.map((n, i) => (
+        <View key={i} style={[styles.row, { gap: 10, alignItems: 'flex-start', paddingVertical: 5 }]}>
+          <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: n.up ? 'rgba(18,128,92,0.12)' : 'rgba(194,37,37,0.12)', marginTop: 1 }}>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: n.up ? COLORS.success : COLORS.danger }}>{n.up ? '▲' : '▼'}</Text>
+          </View>
+          <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: COLORS.text }}>{n.text}</Text>
+        </View>
+      ))}
+    </Card>
   );
 }
 
