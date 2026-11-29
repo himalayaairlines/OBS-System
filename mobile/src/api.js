@@ -505,6 +505,14 @@ export async function uploadFile(endpoint, file, fields = {}) {
   return payload;
 }
 
+/** 7.18: the demo video link as the device opens it. An uploaded video is
+ * stored as a server path (/public/app-video/…), so it gets the API address. */
+export function demoVideoUrl(url) {
+  const u = String(url || '');
+  if (u.startsWith('/public/app-video/')) return `${API_BASE}${u}`;
+  return /^https:\/\/[^\s<>"']+$/.test(u) ? u : '';
+}
+
 export function orderRef() {
   const random = Math.random().toString(36).slice(2, 10).toUpperCase();
   return `ORD-${Date.now().toString(36).toUpperCase()}-${random}`;

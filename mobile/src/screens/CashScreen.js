@@ -592,8 +592,15 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
       currency: x.currency, deno: x.deno ? String(x.deno) : '', qty: x.qty ? String(x.qty) : '',
       amount: String(x.amount ?? ''), rate: String(x.rate ?? ''),
     }));
+    if (block.saved?.collection) return lines;
+    // Not counted yet: start from the foreign currency the sales were paid in
+    // (e.g. AUD 4 at 106), so the money is counted in the currency it was
+    // taken in and not as NPR. The crew corrects a line if the count differs.
+    const sold = (suggestion.fcy || []).map((x) => ({
+      currency: x.currency, deno: '', qty: '', amount: String(x.amount ?? ''), rate: String(x.rate ?? ''),
+    }));
     // Room to write in, as on the paper form.
-    return block.saved?.collection ? lines : [...lines, { ...BLANK_LINE }];
+    return [...sold, { ...BLANK_LINE }];
   };
   const [notes, setNotes] = useState(block.npr_collect || {});
   const [fcy, setFcy] = useState(initialFcy);

@@ -605,6 +605,67 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/app-video", CREW[1])[1]["url"], "https://youtu.be/demo123")
         self.assertEqual(call("PUT", "/app-video", "ADMIN001", {"url": ""})[1]["url"], "")
 
+    def test_app_demo_video_upload(self):
+        # 7.18: the administrator can upload the video file itself.
+        def upload(who, body, filename="demo.mp4", title="How to sell"):
+            boundary = "----obsvideo"
+            parts = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n{title}\r\n"
+                     f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n"
+                     f"Content-Type: application/octet-stream\r\n\r\n").encode() + body + f"\r\n--{boundary}--\r\n".encode()
+            request = urllib.request.Request(f"{BASE}/app-video/upload", data=parts, method="POST", headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}", "Authorization": f"Bearer {login(who)}"})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.read()
+        mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 4000
+        self.assertEqual(upload(CREW[0], mp4)[0], 403)
+        self.assertEqual(upload("ADMIN001", b"<script>alert(1)</script>", "x.mp4")[0], 400)
+        status, video = upload("ADMIN001", mp4)
+        self.assertEqual(status, 200, video)
+        self.assertTrue(video["uploaded"] and video["url"].startswith("/public/app-video/"), video)
+        self.assertEqual(video["title"], "How to sell")
+        # Anyone can play it (a video player sends no sign-in), with seeking.
+        with urllib.request.urlopen(f"{BASE}{video['url']}", timeout=10) as response:
+            self.assertEqual(response.headers["Content-Type"], "video/mp4")
+            self.assertEqual(response.read(), mp4)
+        ranged = urllib.request.Request(f"{BASE}{video['url']}", headers={"Range": "bytes=0-7"})
+        with urllib.request.urlopen(ranged, timeout=10) as response:
+            self.assertEqual((response.status, response.read()), (206, mp4[:8]))
+        self.assertEqual(raw("GET", "/public/app-video/..%2Fobs.db")[0], 404)
+        # Renaming keeps the file; a link replaces it and the old file goes.
+        status, renamed = call("PUT", "/app-video", "ADMIN001", {"url": "", "title": "Selling", "keep_file": True})
+        self.assertEqual((status, renamed["url"], renamed["title"]), (200, video["url"], "Selling"))
+        call("PUT", "/app-video", "ADMIN001", {"url": "https://youtu.be/demo123"})
+        self.assertEqual(raw("GET", video["url"])[0], 404)
+        self.assertEqual(call("PUT", "/app-video", "ADMIN001", {"url": ""})[1]["url"], "")
+
+    def test_sale_in_aud_is_cash_in_aud(self):
+        # A Coke sold in AUD is recorded, and goes to the cash sheet, in AUD.
+        (leg,), product, price = self.trip("ONE_WAY", loaded=5, crew=CREW[:2])
+        self.open_leg(leg)
+        connection = get_connection()
+        connection.execute("INSERT INTO exchange_rates(currency_code,unit,rate_to_npr,effective_from,updated_by,active) "
+                           "SELECT 'AUD',1,106,'2000-01-01','test',1 WHERE NOT EXISTS "
+                           "(SELECT 1 FROM exchange_rates WHERE currency_code='AUD' AND active=1)")
+        connection.commit()
+        rate = connection.execute("SELECT rate_to_npr/unit FROM exchange_rates WHERE currency_code='AUD' AND active=1 "
+                                  "ORDER BY effective_from DESC, id DESC LIMIT 1").fetchone()[0]
+        connection.close()
+        charge = math.ceil(price / rate - 1e-9)
+        status, out = call("POST", "/sales", CREW[0], {
+            "order_ref": f"AUD-SALE-{leg['id']:04d}", "flight_id": leg["id"], "seat_number": "3C",
+            "lines": [{"product_id": product, "quantity": 1}], "payment_currency": "AUD", "payment_amount": charge,
+            "transaction_time": f"{date.today().isoformat()}T10:00:00"})
+        self.assertEqual((status, out.get("currency"), out.get("total_currency")), (200, "AUD", charge), out)
+        sheet = call("GET", f"/cash/flights/{leg['id']}", "INV001")[1]
+        mine = [p for p in sheet["pending_crew"] if p["crew_account"] == CREW[0]][0]
+        self.assertEqual([(l["currency"], l["amount"]) for l in mine["auto"]["lines"]], [("AUD", charge)])
+        summary = call("GET", f"/sales/flights/{leg['id']}/summary", "MGT001")
+        if summary[0] == 200:
+            self.assertEqual([c["currency"] for c in summary[1]["by_currency"]], ["AUD"])
+
     def test_stock_return_counts_every_phone_once_synced(self):
         # 10 loaded; phone A sells 2, phone B sells 1: every phone sees 3 sold, 7 left.
         (leg,), product, price = self.trip("ONE_WAY", loaded=10, crew=CREW[:2])

@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar, View, useWindowDimensions } from 'react-native';
+import { Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar, TextInput, View, useWindowDimensions } from 'react-native';
 import { Text } from './src/text';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
 
 import {
-  API_BASE, KEYS, api, cached, checkBackendVersion, flushAll, readQueue,
+  API_BASE, KEYS, api, cached, checkBackendVersion, demoVideoUrl, flushAll, readQueue,
   readReconQueue, setSessionEndedHandler, setToken,
 } from './src/api';
 import { flushTripActions, outboxCount } from './src/tripLocal';
@@ -46,34 +46,34 @@ import WarehouseScreen from './src/screens/WarehouseScreen';
 /** Navigation is derived from the server's permission matrix, not hardcoded. */
 const NAV = [
   // Administrators land on the user-analytics dashboard.
-  { key: 'overview', label: 'Dashboard', icon: 'analytics', permission: 'security_view' },
+  { key: 'overview', label: 'Dashboard', icon: 'activity', short: 'Home', permission: 'security_view' },
   // The crew iPad sells here; Management, Inventory and the administrator get
   // the sector-wise sales overview instead (7.13).
-  { key: 'crew', label: 'Sales', icon: 'sales', anyPermission: ['crew', 'sales_view'] },
-  { key: 'inventory', label: 'Inventory', icon: 'inventory', permission: 'inventory' },
-  { key: 'warehouse', label: 'Warehouse', icon: 'warehouse', permission: 'warehouse' },
-  { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', permission: 'dashboard' },
+  { key: 'crew', label: 'Sales', icon: 'sales', short: 'Sales', anyPermission: ['crew', 'sales_view'] },
+  { key: 'inventory', label: 'Inventory', icon: 'inventory', short: 'Inventory', permission: 'inventory' },
+  { key: 'warehouse', label: 'Warehouse', icon: 'warehouse', short: 'Store', permission: 'warehouse' },
+  { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', short: 'Insights', permission: 'dashboard' },
   // 7.18: any two periods side by side (Management and the administrator).
-  { key: 'compare', label: 'Sales comparison', icon: 'analytics', permission: 'compare' },
+  { key: 'compare', label: 'Sales comparison', icon: 'compare', short: 'Compare', permission: 'compare' },
   // 7.18: the crew's upload queue, live commission and the stock return; and
   // Inventory's stock-return review. Not for Management or the administrator.
-  { key: 'sync', label: 'Sync & Return Stock', icon: 'sync', permission: 'sync', hideRoles: ['management', 'admin'] },
+  { key: 'sync', label: 'Sync & Return Stock', icon: 'sync', short: 'Sync', permission: 'sync', hideRoles: ['management', 'admin'] },
   // Management see the whole screen; the inventory supervisor reaches it for
   // the sales ledger alone, so the tab is labelled for what they actually get.
-  { key: 'logs', label: 'Performance & Sales Logs', icon: 'ledger', anyPermission: ['sales_view', 'sales_report'], fullPermission: 'logs', altLabel: 'Sales Logs' },
-  { key: 'rates', label: 'Rates', icon: 'rates', permission: 'rates' },
+  { key: 'logs', label: 'Performance & Sales Logs', icon: 'ledger', short: 'Logs', anyPermission: ['sales_view', 'sales_report'], fullPermission: 'logs', altLabel: 'Sales Logs' },
+  { key: 'rates', label: 'Rates', icon: 'rates', short: 'Rates', permission: 'rates' },
   // Crew file the post-flight cabin reports here; management read and correct them.
-  { key: 'reports', label: 'Reports', icon: 'reports', anyPermission: ['flight_reports', 'reports_view'] },
+  { key: 'reports', label: 'Reports', icon: 'reports', short: 'Reports', anyPermission: ['flight_reports', 'reports_view'] },
   // 7.18: the floating cash and cash sales collection of every sector.
-  { key: 'cash', label: 'Cash', icon: 'cash', anyPermission: ['cash', 'cash_view'] },
-  { key: 'comms', label: 'Communication Manager', icon: 'comms', anyPermission: ['comms_view', 'comms_admin'] },
-  { key: 'smtp', label: 'SMTP Settings', icon: 'smtp', permission: 'smtp_view' },
-  { key: 'admin', label: 'Users & Access', icon: 'users', permission: 'users' },
-  { key: 'audit', label: 'Audit Log', icon: 'audit', permission: 'security_view' },
+  { key: 'cash', label: 'Cash', icon: 'cash', short: 'Cash', anyPermission: ['cash', 'cash_view'] },
+  { key: 'comms', label: 'Communication Manager', icon: 'comms', short: 'Comms', anyPermission: ['comms_view', 'comms_admin'] },
+  { key: 'smtp', label: 'SMTP Settings', icon: 'smtp', short: 'Email', permission: 'smtp_view' },
+  { key: 'admin', label: 'Users & Access', icon: 'users', short: 'Users', permission: 'users' },
+  { key: 'audit', label: 'Audit Log', icon: 'audit', short: 'Audit', permission: 'security_view' },
   // Passenger menu opened by QR code; administrators only.
-  { key: 'qrmenu', label: 'QR Menu', icon: 'qr', permission: 'qr_menu' },
+  { key: 'qrmenu', label: 'QR Menu', icon: 'qr', short: 'QR Menu', permission: 'qr_menu' },
   // Everyone; reached from the account menu (and the sidebar on laptops).
-  { key: 'account', label: 'My Account', icon: 'account', always: true, menuOnly: true },
+  { key: 'account', label: 'My Account', icon: 'account', short: 'Account', always: true, menuOnly: true },
 ];
 
 /** Sidebar sections on laptops and larger screens. */
@@ -96,7 +96,8 @@ export const CREW_ROLES = ['crew', 'crew_supervisor'];
 // Sidebar palette (dark navy, as in the reference design).
 const SIDEBAR = {
   bg: '#0B1F3A', border: '#1B3253', text: '#C9D6E8', muted: '#7F93B0',
-  active: 'rgba(255,255,255,0.10)', hover: 'rgba(255,255,255,0.05)', accent: '#4E9BE6',
+  active: 'rgba(255,255,255,0.10)', hover: 'rgba(255,255,255,0.06)', accent: '#4E9BE6',
+  activeStrong: 'rgba(78,155,230,0.22)', icon: '#9FB3CF',
 };
 
 /** The web reset link: /reset-password?token=… (also used for invitations). */
@@ -124,6 +125,8 @@ function AppContent() {
   const desktop = useSidebarLayout(user?.role);
   const [resetToken, setResetToken] = useState(readResetToken);
   const [menuOpen, setMenuOpen] = useState(false);
+  // 7.18: the Demo video button in the top bar (uploaded file or admin link).
+  const demoVideo = useDemoVideo(!!user);
   // Laptop sidebar: collapsed to an icon rail, and which sections are folded.
   // Remembered per browser; storage may be unavailable, so failures are ignored.
   const [sidebarState, setSidebarState] = useState(() => {
@@ -134,6 +137,12 @@ function AppContent() {
       return { collapsed: false, folded: {} };
     }
   });
+  // 7.19: below 1200 px the sidebar is a slim rail with short labels, and
+  // the full menu opens over the page (closing again once a page is picked).
+  const { width: winWidth } = useWindowDimensions();
+  const roomy = winWidth >= 1200;
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => { if (roomy) setDrawer(false); }, [roomy]);
   const updateSidebar = (patch) => setSidebarState((current) => {
     const next = { ...current, ...patch };
     try { if (Platform.OS === 'web') window.localStorage.setItem('obs.sidebar', JSON.stringify(next)); } catch { /* ignore */ }
@@ -529,10 +538,32 @@ function AppContent() {
           items={allowed}
           page={page}
           onSelect={setPage}
-          collapsed={sidebarState.collapsed}
+          collapsed={roomy ? !!sidebarState.collapsed : true}
           folded={sidebarState.folded || {}}
           onFold={(title) => updateSidebar({ folded: { ...(sidebarState.folded || {}), [title]: !(sidebarState.folded || {})[title] } })}
+          onToggle={() => (roomy ? updateSidebar({ collapsed: !sidebarState.collapsed }) : setDrawer(true))}
+          user={user}
         />
+        {drawer && !roomy && (
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, flexDirection: 'row' }}>
+            <Sidebar
+              items={allowed}
+              page={page}
+              onSelect={(key) => { setDrawer(false); setPage(key); }}
+              collapsed={false}
+              floating
+              folded={sidebarState.folded || {}}
+              onFold={(title) => updateSidebar({ folded: { ...(sidebarState.folded || {}), [title]: !(sidebarState.folded || {})[title] } })}
+              onToggle={() => setDrawer(false)}
+              user={user}
+            />
+            <Pressable
+              onPress={() => setDrawer(false)}
+              accessibilityLabel="Close the menu"
+              style={{ flex: 1, backgroundColor: 'rgba(8,20,38,0.45)' }}
+            />
+          </View>
+        )}
         <View style={{ flex: 1, minWidth: 0 }}>
           <TopBar
             meta={pageMeta}
@@ -543,8 +574,9 @@ function AppContent() {
             onBell={() => setPage('notifications')}
             onSearch={CREW_ROLES.includes(user.role) ? null : () => setSearchOpen(true)}
             onMenu={() => setMenuOpen(true)}
-            sidebarCollapsed={sidebarState.collapsed}
-            onToggleSidebar={() => updateSidebar({ collapsed: !sidebarState.collapsed })}
+            sidebarCollapsed={roomy ? !!sidebarState.collapsed : !drawer}
+            onToggleSidebar={() => (roomy ? updateSidebar({ collapsed: !sidebarState.collapsed }) : setDrawer(!drawer))}
+            demoVideo={demoVideo}
           />
           {banners}
           {content}
@@ -554,6 +586,7 @@ function AppContent() {
           user={user}
           onClose={() => setMenuOpen(false)}
           onAccount={() => { setMenuOpen(false); setPage('account'); }}
+          onVideo={() => { setMenuOpen(false); openDemoVideo(demoVideo); }}
           onLogout={logout}
         />
         <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} onPick={openSearchResult} />
@@ -591,6 +624,7 @@ function AppContent() {
           </View>
           <View style={[styles.row, styles.gap8]}>
             <SaveStatus online={online} queueCount={queueCount} onDark compact />
+            <DemoVideoButton video={demoVideo} onDark />
             {!CREW_ROLES.includes(user.role) && <SearchButton onOpen={() => setSearchOpen(true)} color="#FFFFFF" />}
             <Pressable
               onPress={() => setPage('notifications')}
@@ -687,28 +721,79 @@ function AppContent() {
   );
 }
 
+/* ---------------------------- demo video ----------------------------- */
+// 7.18: the how-to video the administrator uploads or links. The button is
+// always in the top bar; with nothing set it says so instead of hiding.
+function openDemoVideo(video) {
+  const url = demoVideoUrl(video?.url);
+  if (!url) {
+    notify({
+      title: 'Demo video',
+      message: 'No demo video has been added yet. An administrator can upload one or set a link in Admin → App demo video.',
+    });
+    return;
+  }
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  Linking.openURL(url).catch(() => notify({
+    title: 'Demo video', message: 'Could not open the video. Check the internet connection and try again.',
+  }));
+}
+
+function useDemoVideo(active = true) {
+  const [video, setVideo] = useState(null);
+  useEffect(() => {
+    if (!active) return undefined;
+    let live = true;
+    const load = () => cached('appVideo', '/app-video', null)
+      .then((r) => { if (live) setVideo(r.data || null); }).catch(() => {});
+    load();
+    const timer = setInterval(load, 5 * 60 * 1000);
+    return () => { live = false; clearInterval(timer); };
+  }, [active]);
+  return video;
+}
+
+function DemoVideoButton({ video, onDark = false, compact: forced }) {
+  const { width } = useWindowDimensions();
+  // A narrow phone header has room for the ▶ only; the label is read out.
+  const compact = forced ?? width < 480;
+  const has = !!video?.url;
+  const fg = onDark ? '#FFFFFF' : COLORS.primary;
+  return (
+    <Pressable
+      onPress={() => openDemoVideo(video)}
+      accessibilityRole="button"
+      accessibilityLabel={has ? `Demo video: ${video.title || 'App demo video'}` : 'Demo video'}
+      hitSlop={6}
+      style={({ pressed, hovered }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0,
+        height: 34, minWidth: 34, paddingHorizontal: compact ? 0 : 12, justifyContent: 'center',
+        borderRadius: 999, borderWidth: 1,
+        borderColor: onDark ? 'rgba(255,255,255,0.55)' : COLORS.primary,
+        backgroundColor: onDark
+          ? (pressed || hovered ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)')
+          : (pressed || hovered ? COLORS.surfaceAlt : 'transparent'),
+      })}
+    >
+      <Text style={{ fontSize: 11, color: fg }}>{'\u25B6'}</Text>
+      {!compact && (
+        <Text style={{ fontSize: 13, fontWeight: '700', color: fg }} numberOfLines={1}>Demo video</Text>
+      )}
+    </Pressable>
+  );
+}
+
 /* ------------------------------ profile ------------------------------ */
 function ProfileModal({ visible, user, onClose, onLogout, onAccount, pages = [] }) {
   const [form, setForm] = useState({ old_password: '', new_password: '', confirm_password: '' });
   const [message, setMessage] = useState(null);
   const { height } = useWindowDimensions();
-  // 7.18: the "App demo video" link the administrator sets (cached for offline).
-  const [video, setVideo] = useState(null);
-  useEffect(() => {
-    if (!visible) return;
-    cached('appVideo', '/app-video', null).then((r) => setVideo(r.data || null)).catch(() => {});
-  }, [visible]);
-
-  async function openVideo() {
-    const url = video?.url || '';
-    // Only https links are stored; checked again here before opening.
-    if (!/^https:\/\/[^\s<>"']+$/.test(url)) return;
-    try {
-      await Linking.openURL(url);
-    } catch (error) {
-      setMessage({ tone: 'danger', text: 'Could not open the video. Check the internet connection and try again.' });
-    }
-  }
+  // 7.18: the "App demo video" the administrator uploads or links (cached for offline).
+  const video = useDemoVideo(visible);
+  const openVideo = () => openDemoVideo(video);
 
   async function changePassword() {
     try {
@@ -735,31 +820,38 @@ function ProfileModal({ visible, user, onClose, onLogout, onAccount, pages = [] 
         >
           {/* Scrolls on a small phone; the whole card shows on a tablet or laptop. */}
           <ScrollView contentContainerStyle={{ padding: 20 }} keyboardShouldPersistTaps="handled">
-            {!!video?.url && (
+            {/* 7.18: name on the left, the Demo video button always at the top right. */}
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 12 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ fontSize: 16, fontWeight: '600', color: COLORS.text }} numberOfLines={1}>
+                  {user.name}
+                </Text>
+                <Text style={styles.mono} numberOfLines={1}>
+                  {user.employee_id} · {ROLE_LABELS[user.role] || user.role}
+                </Text>
+              </View>
               <Pressable
                 onPress={openVideo}
-                accessibilityRole="link"
-                accessibilityLabel={video.title || 'App demo video'}
+                accessibilityRole="button"
+                accessibilityLabel={video?.url ? `Demo video: ${video.title || 'App demo video'}` : 'Demo video'}
                 hitSlop={8}
                 style={({ pressed }) => ({
-                  alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
-                  paddingVertical: 6, paddingHorizontal: 10, marginBottom: 10, borderRadius: 999,
-                  borderWidth: 1, borderColor: COLORS.primary, backgroundColor: pressed ? COLORS.surfaceAlt : 'transparent',
-                  minHeight: 32,
+                  flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0,
+                  paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, minHeight: 34,
+                  backgroundColor: video?.url ? (pressed ? COLORS.primaryDark || COLORS.primary : COLORS.primary) : (pressed ? COLORS.surfaceAlt : 'transparent'),
+                  borderWidth: 1, borderColor: COLORS.primary,
+                  opacity: pressed ? 0.85 : 1,
                 })}
               >
-                <Text style={{ fontSize: 12, color: COLORS.primary }}>{'\u25B6'}</Text>
-                <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }} numberOfLines={1}>
-                  {video.title || 'App demo video'}
+                <Text style={{ fontSize: 11, color: video?.url ? '#FFFFFF' : COLORS.primary }}>{'\u25B6'}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: video?.url ? '#FFFFFF' : COLORS.primary }} numberOfLines={1}>
+                  Demo video
                 </Text>
               </Pressable>
+            </View>
+            {!!video?.url && !!video.title && video.title !== 'App demo video' && (
+              <Text style={[styles.mono, { marginTop: -6, marginBottom: 10 }]} numberOfLines={2}>{'\u25B6'} {video.title}</Text>
             )}
-            <Text style={{ fontSize: 16, fontWeight: '600', color: COLORS.text }} numberOfLines={1}>
-              {user.name}
-            </Text>
-            <Text style={[styles.mono, { marginBottom: 12 }]} numberOfLines={1}>
-              {user.employee_id} · {ROLE_LABELS[user.role] || user.role}
-            </Text>
 
             <Card style={{ marginBottom: 12 }}>
               <Text style={[styles.sectionTitle, { marginBottom: 10 }]}>Change password</Text>
@@ -802,35 +894,161 @@ function ProfileModal({ visible, user, onClose, onLogout, onAccount, pages = [] 
 }
 
 /* ------------------------- laptop shell (≥ 1024 px) ------------------------- */
-function Sidebar({ items, page, onSelect, collapsed, folded, onFold }) {
+// 7.19: a slim, quiet scrollbar for the dark sidebar (web), instead of the
+// browser's grey bar with arrows.
+let sidebarCssDone = false;
+function useSidebarCss() {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || sidebarCssDone || typeof document === 'undefined') return;
+    sidebarCssDone = true;
+    const tag = document.createElement('style');
+    tag.textContent = `
+      [data-navscroll] { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+      [data-navscroll]:hover { scrollbar-color: rgba(255,255,255,0.22) transparent; }
+      [data-navscroll]::-webkit-scrollbar { width: 6px; }
+      [data-navscroll]::-webkit-scrollbar-button { display: none; height: 0; }
+      [data-navscroll]::-webkit-scrollbar-track { background: transparent; }
+      [data-navscroll]::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+      [data-navscroll]:hover::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); }
+      input[aria-label="Find a page"]:focus-visible, input[aria-label="Find a page"]:focus { outline: none !important; }
+    `;
+    document.head.appendChild(tag);
+  }, []);
+}
+
+function Sidebar({ items, page, onSelect, collapsed, folded, onFold, onToggle, user, floating = false }) {
+  useSidebarCss();
+  const [find, setFind] = useState('');
+  const [findFocus, setFindFocus] = useState(false);
   const byKey = Object.fromEntries(items.map((i) => [i.key, i]));
   // Two "Dashboard" entries only if someone has both; name them apart then.
   const both = byKey.overview && byKey.dashboard;
+  const labelOf = (item) => (both && item.key === 'dashboard' ? 'Sales dashboard' : item.label);
+  const q = find.trim().toLowerCase();
+  const matches = (item) => !q || labelOf(item).toLowerCase().includes(q) || (item.short || '').toLowerCase().includes(q);
+  const firstMatch = q ? items.find((i) => GROUPS.some((g) => g.keys.includes(i.key)) && matches(i)) : null;
+  const width = collapsed ? 76 : 256;
+
+  const navItem = (item) => {
+    const active = page === item.key;
+    const label = labelOf(item);
+    if (collapsed) {
+      // Rail: icon over a short label, so every page is still named.
+      return (
+        <Pressable
+          key={item.key}
+          onPress={() => onSelect(item.key)}
+          accessibilityRole="menuitem"
+          accessibilityLabel={label}
+          accessibilityState={{ selected: active }}
+          style={({ hovered }) => ({
+            alignItems: 'center', justifyContent: 'center', gap: 3, marginHorizontal: 8, marginVertical: 1,
+            paddingVertical: 7, borderRadius: 12,
+            backgroundColor: active ? SIDEBAR.activeStrong : hovered ? SIDEBAR.hover : 'transparent',
+            ...(Platform.OS === 'web' ? { transitionProperty: 'background-color', transitionDuration: '150ms' } : {}),
+          })}
+        >
+          <Icon name={item.icon} size={20} color={active ? '#FFFFFF' : SIDEBAR.text} />
+          <Text style={{ fontSize: 10.5, lineHeight: 13, fontWeight: active ? '700' : '500', color: active ? '#FFFFFF' : SIDEBAR.muted, textAlign: 'center' }} numberOfLines={1}>
+            {item.short || label}
+          </Text>
+        </Pressable>
+      );
+    }
+    return (
+      <Pressable
+        key={item.key}
+        onPress={() => { setFind(''); onSelect(item.key); }}
+        accessibilityRole="menuitem"
+        accessibilityLabel={label}
+        accessibilityState={{ selected: active }}
+        style={({ hovered }) => ({
+          flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 10, marginVertical: 1,
+          paddingHorizontal: 12, minHeight: 38, paddingVertical: 8, borderRadius: 10,
+          backgroundColor: active ? SIDEBAR.activeStrong : hovered ? SIDEBAR.hover : 'transparent',
+          ...(Platform.OS === 'web' ? { transitionProperty: 'background-color', transitionDuration: '150ms' } : {}),
+        })}
+      >
+        {active && (
+          <View style={{ position: 'absolute', left: 0, top: 9, bottom: 9, width: 3, borderRadius: 2, backgroundColor: SIDEBAR.accent }} />
+        )}
+        <Icon name={item.icon} size={18} color={active ? '#FFFFFF' : SIDEBAR.icon} />
+        <Text
+          style={{ color: active ? '#FFFFFF' : SIDEBAR.text, fontSize: 13.5, lineHeight: 18, fontWeight: active ? '600' : '500', flex: 1 }}
+          numberOfLines={2}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    );
+  };
+
   return (
-    <View style={{ width: collapsed ? 68 : 248, backgroundColor: SIDEBAR.bg, borderRightWidth: 1, borderRightColor: SIDEBAR.border }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: collapsed ? 17 : 18, height: 64, borderBottomWidth: 1, borderBottomColor: SIDEBAR.border }}>
+    <View style={{
+      width, backgroundColor: SIDEBAR.bg, borderRightWidth: 1, borderRightColor: SIDEBAR.border,
+      ...(floating ? { shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 6, height: 0 }, elevation: 16 } : {}),
+    }}>
+      {/* Brand */}
+      <View style={{
+        flexDirection: 'row', alignItems: 'center', gap: 10, height: 64,
+        paddingHorizontal: collapsed ? 0 : 16, justifyContent: collapsed ? 'center' : 'flex-start',
+        borderBottomWidth: 1, borderBottomColor: SIDEBAR.border,
+      }}>
         <Image
           source={require('./assets/app-icon.png')}
-          style={{ width: 34, height: 34, borderRadius: 8 }}
+          style={{ width: 36, height: 36, borderRadius: 10 }}
           resizeMode="contain"
           accessibilityLabel="Himalaya Airlines OBS"
         />
         {!collapsed && (
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }} numberOfLines={1}>Himalaya Airlines</Text>
-            <Text style={{ color: SIDEBAR.muted, fontSize: 12 }} numberOfLines={1}>Onboard Sales (OBS)</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }} numberOfLines={1}>Himalaya Airlines</Text>
+            <Text style={{ color: SIDEBAR.muted, fontSize: 11.5 }} numberOfLines={1}>Onboard Sales · OBS</Text>
           </View>
         )}
       </View>
-      <ScrollView contentContainerStyle={{ paddingVertical: 12 }} accessibilityRole="menu">
-        {GROUPS.map((group) => {
-          const entries = group.keys.map((k) => byKey[k]).filter(Boolean);
+
+      {/* Find a page */}
+      {!collapsed && (
+        <View style={{
+          flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 12, marginTop: 12, marginBottom: 4,
+          paddingHorizontal: 10, height: 36, borderRadius: 10,
+          backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: findFocus ? SIDEBAR.accent : SIDEBAR.border,
+        }}>
+          <Icon name="search" size={15} color={SIDEBAR.muted} />
+          <TextInput
+            value={find}
+            onChangeText={setFind}
+            placeholder="Find a page"
+            placeholderTextColor={SIDEBAR.muted}
+            accessibilityLabel="Find a page"
+            onFocus={() => setFindFocus(true)}
+            onBlur={() => setFindFocus(false)}
+            onSubmitEditing={() => { if (firstMatch) { setFind(''); onSelect(firstMatch.key); } }}
+            style={{ flex: 1, color: '#FFFFFF', fontSize: 13, paddingVertical: 0, minWidth: 0, ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) }}
+          />
+          {!!find && (
+            <Pressable onPress={() => setFind('')} accessibilityLabel="Clear" hitSlop={8}>
+              <Text style={{ color: SIDEBAR.muted, fontSize: 14 }}>×</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: collapsed ? 10 : 6, paddingBottom: 12 }}
+        accessibilityRole="menu"
+        dataSet={{ navscroll: '1' }}
+      >
+        {GROUPS.map((group, gi) => {
+          const entries = group.keys.map((k) => byKey[k]).filter(Boolean).filter(matches);
           if (!entries.length) return null;
-          const isFolded = !collapsed && !!folded[group.title];
+          const isFolded = !collapsed && !q && !!folded[group.title];
           return (
-            <View key={group.title} style={{ marginBottom: collapsed ? 6 : 10 }}>
+            <View key={group.title} style={{ marginBottom: collapsed ? 4 : 6 }}>
               {collapsed ? (
-                <View style={{ height: 1, backgroundColor: SIDEBAR.border, marginHorizontal: 14, marginVertical: 6 }} />
+                gi > 0 && <View style={{ height: 1, backgroundColor: SIDEBAR.border, marginHorizontal: 18, marginVertical: 6 }} />
               ) : (
                 <Pressable
                   onPress={() => onFold(group.title)}
@@ -839,62 +1057,73 @@ function Sidebar({ items, page, onSelect, collapsed, folded, onFold }) {
                   accessibilityLabel={`${group.title} section, ${isFolded ? 'show' : 'hide'}`}
                   style={({ hovered }) => ({
                     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-                    paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, opacity: hovered ? 1 : 0.9,
+                    marginHorizontal: 10, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 6, borderRadius: 8,
+                    opacity: hovered ? 1 : 0.85,
                   })}
                 >
-                  <Text style={{ color: SIDEBAR.muted, fontSize: 11, fontWeight: '600', letterSpacing: 0.8 }}>
+                  <Text style={{ color: SIDEBAR.muted, fontSize: 10.5, fontWeight: '700', letterSpacing: 1 }}>
                     {group.title.toUpperCase()}
                   </Text>
-                  <Icon name={isFolded ? 'chevronRight' : 'chevronDown'} size={14} color={SIDEBAR.muted} />
+                  <Icon name={isFolded ? 'chevronRight' : 'chevronDown'} size={13} color={SIDEBAR.muted} />
                 </Pressable>
               )}
-              {!isFolded && entries.map((item) => {
-                const active = page === item.key;
-                const label = both && item.key === 'dashboard' ? 'Sales dashboard' : item.label;
-                return (
-                  <Pressable
-                    key={item.key}
-                    onPress={() => onSelect(item.key)}
-                    accessibilityRole="menuitem"
-                    accessibilityLabel={label}
-                    accessibilityState={{ selected: active }}
-                    style={({ hovered }) => ({
-                      flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 10,
-                      paddingHorizontal: collapsed ? 13 : 12, height: 40, borderRadius: 12,
-                      backgroundColor: active ? SIDEBAR.active : hovered ? SIDEBAR.hover : 'transparent',
-                      // 7.18: the open page glows softly; a hovered one slides a touch.
-                      ...(active ? { shadowColor: SIDEBAR.accent, shadowOpacity: 0.25, shadowRadius: 10, shadowOffset: { width: 0, height: 2 } } : {}),
-                      transform: [{ translateX: hovered && !active ? 2 : 0 }],
-                      ...(Platform.OS === 'web' ? { transitionProperty: 'transform, background-color', transitionDuration: '150ms' } : {}),
-                    })}
-                  >
-                    {active && (
-                      <View style={{ position: 'absolute', left: -10, top: 8, bottom: 8, width: 3, borderRadius: 2, backgroundColor: SIDEBAR.accent }} />
-                    )}
-                    <Icon name={item.icon} size={18} color={active ? '#FFFFFF' : SIDEBAR.text} />
-                    {!collapsed && <Text
-                      style={{ color: active ? '#FFFFFF' : SIDEBAR.text, fontSize: 14, fontWeight: active ? '600' : '500', flex: 1 }}
-                      numberOfLines={1}
-                    >
-                      {label}
-                    </Text>}
-                  </Pressable>
-                );
-              })}
+              {!isFolded && entries.map(navItem)}
             </View>
           );
         })}
+        {!!q && !firstMatch && (
+          <Text style={{ color: SIDEBAR.muted, fontSize: 12.5, paddingHorizontal: 22, paddingVertical: 10 }}>No page called "{find.trim()}".</Text>
+        )}
       </ScrollView>
-      {!collapsed && (
-        <Text style={{ color: SIDEBAR.muted, fontSize: 11, paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: 1, borderTopColor: SIDEBAR.border }}>
-          Onboard Sales Revenue System
-        </Text>
-      )}
+
+      {/* Footer: who is signed in, and the collapse / expand control. */}
+      <View style={{
+        borderTopWidth: 1, borderTopColor: SIDEBAR.border, padding: collapsed ? 8 : 10,
+        flexDirection: collapsed ? 'column' : 'row', alignItems: 'center', gap: 8,
+      }}>
+        {!!user && (
+          <Pressable
+            onPress={() => onSelect('account')}
+            accessibilityRole="button"
+            accessibilityLabel={`My account: ${user.name}`}
+            style={({ hovered }) => ({
+              flexDirection: 'row', alignItems: 'center', gap: 10, flex: collapsed ? 0 : 1, minWidth: 0,
+              padding: 6, borderRadius: 10, backgroundColor: hovered ? SIDEBAR.hover : 'transparent',
+            })}
+          >
+            <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: SIDEBAR.accent, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>{initials(user.name)}</Text>
+            </View>
+            {!collapsed && (
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }} numberOfLines={1}>{user.name}</Text>
+                <Text style={{ color: SIDEBAR.muted, fontSize: 11.5 }} numberOfLines={1}>{ROLE_LABELS[user.role] || user.role}</Text>
+              </View>
+            )}
+          </Pressable>
+        )}
+        {!!onToggle && (
+          <Pressable
+            onPress={onToggle}
+            accessibilityRole="button"
+            accessibilityLabel={collapsed ? 'Show the full menu' : floating ? 'Close the menu' : 'Make the menu smaller'}
+            hitSlop={6}
+            style={({ hovered }) => ({
+              width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: hovered ? SIDEBAR.hover : 'transparent', borderWidth: 1, borderColor: SIDEBAR.border,
+            })}
+          >
+            <Text style={{ color: SIDEBAR.text, fontSize: 15, fontWeight: '700', marginTop: -2 }}>
+              {collapsed ? '»' : '«'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
 
-function TopBar({ meta, user, online, queueCount, unread, onBell, onSearch, onMenu, sidebarCollapsed, onToggleSidebar }) {
+function TopBar({ meta, user, online, queueCount, unread, onBell, onSearch, onMenu, sidebarCollapsed, onToggleSidebar, demoVideo }) {
   return (
     <View style={{
       height: 64, backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
@@ -918,6 +1147,7 @@ function TopBar({ meta, user, online, queueCount, unread, onBell, onSearch, onMe
         {meta?.label || ''}
       </Text>
       <SaveStatus online={online} queueCount={queueCount} />
+      <DemoVideoButton video={demoVideo} compact={false} />
       {!!onSearch && <SearchButton onOpen={onSearch} />}
       <Pressable
         onPress={onBell}
@@ -963,7 +1193,7 @@ function TopBar({ meta, user, online, queueCount, unread, onBell, onSearch, onMe
   );
 }
 
-function UserMenu({ visible, user, onClose, onAccount, onLogout }) {
+function UserMenu({ visible, user, onClose, onAccount, onVideo, onLogout }) {
   const item = (icon, label, onPress, color = COLORS.text) => (
     <Pressable
       onPress={onPress}
@@ -995,6 +1225,7 @@ function UserMenu({ visible, user, onClose, onAccount, onLogout }) {
             <Text style={{ fontSize: 12, color: COLORS.muted }} numberOfLines={1}>{user.email || user.employee_id}</Text>
           </View>
           {item('account', 'My account', onAccount)}
+          {!!onVideo && item('play', 'Demo video', onVideo)}
           {item('logout', 'Sign out', onLogout, COLORS.danger)}
         </Pressable>
       </Pressable>

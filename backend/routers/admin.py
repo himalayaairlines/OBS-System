@@ -7,15 +7,19 @@ still be created with a password set directly.
 """
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import re
+import secrets
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import account_mail
 from auth_schema import UNUSABLE_PASSWORD
 from crew_seed import CREW_POSITIONS
-from database import ROLES, get_connection
+from database import DB_PATH, ROLES, get_connection
 from comms_core import EMAIL_RE
 from paging import MAX_PAGE_SIZE
 from security import (
@@ -559,11 +563,47 @@ def _crew_members(include_inactive: bool):
 # "App demo video" button that opens it. Only https links are accepted, so a
 # link can never run script in the app.
 DEMO_VIDEO_KEYS = ("demo_video_url", "demo_video_title")
+# 7.18: the administrator can also upload the video file itself. It is kept
+# next to the database (so it survives rebuilds) under a random name, and the
+# app opens it from /public/app-video/<name>.
+VIDEO_DIR = Path(DB_PATH).resolve().parent / "app_video"
+VIDEO_PREFIX = "/public/app-video/"
+MAX_VIDEO_BYTES = 300 * 1024 * 1024
+VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
+_VIDEO_NAME = re.compile(r"^[0-9a-f]{24}\.(mp4|m4v|mov|webm)$")
+
+
+def _video_kind(head: bytes):
+    """The real container format from the first bytes, whatever the file is called."""
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return ".mov" if head[8:10] == b"qt" else ".mp4"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm"
+    return None
+
+
+def _drop_uploaded_video(url: str):
+    name = (url or "")[len(VIDEO_PREFIX):] if (url or "").startswith(VIDEO_PREFIX) else ""
+    if _VIDEO_NAME.match(name):
+        try:
+            (VIDEO_DIR / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _store_demo_video(connection, url, title, user):
+    for key, value in (("demo_video_url", url), ("demo_video_title", title)):
+        connection.execute(
+            """INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES (?,?,?,?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by,
+                                              updated_at=excluded.updated_at""",
+            (key, value, user["employee_id"], now_iso()))
 
 
 class DemoVideoIn(BaseModel):
     url: str = Field(default="", max_length=500)
     title: str = Field(default="", max_length=80)
+    keep_file: bool = False
 
 
 def _demo_video(connection):
@@ -576,6 +616,7 @@ def _demo_video(connection):
         "title": (title["value"] if title else "") or "App demo video",
         "updated_by": url["updated_by"] if url else None,
         "updated_at": url["updated_at"] if url else None,
+        "uploaded": ((url["value"] if url else "") or "").startswith(VIDEO_PREFIX),
     }
 
 
@@ -599,18 +640,71 @@ def set_demo_video(data: DemoVideoIn, user: dict = Depends(requires("users"))):
     title = data.title.strip() or "App demo video"
     connection = get_connection()
     try:
-        for key, value in (("demo_video_url", url), ("demo_video_title", title)):
-            connection.execute(
-                """INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES (?,?,?,?)
-                   ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by,
-                                                  updated_at=excluded.updated_at""",
-                (key, value, user["employee_id"], now_iso()))
+        previous = _demo_video(connection)["url"]
+        if data.keep_file and previous.startswith(VIDEO_PREFIX) and not url:
+            url = previous            # only the title changed on an uploaded video
+        _store_demo_video(connection, url, title, user)
         connection.commit()
         result = _demo_video(connection)
     finally:
         connection.close()
+    if previous != url:
+        _drop_uploaded_video(previous)
     log_action(user, "ADMIN", "DEMO_VIDEO", f"App demo video {'set to ' + url if url else 'removed'}.", "app_settings", None)
     return result
+
+
+@router.post("/app-video/upload")
+async def upload_demo_video(file: UploadFile = File(...), title: str = Form(default=""),
+                            user: dict = Depends(requires("users"))):
+    """Upload the demo video itself (MP4, MOV or WebM, up to 300 MB)."""
+    head = await file.read(16)
+    kind = _video_kind(head)
+    if not kind:
+        raise HTTPException(status_code=400, detail="Upload an MP4, MOV or WebM video file.")
+    if kind == ".mp4" and (file.filename or "").lower().endswith(".m4v"):
+        kind = ".m4v"
+    VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"{secrets.token_hex(12)}{kind}"
+    path = VIDEO_DIR / name
+    size = len(head)
+    try:
+        with open(path, "wb") as out:
+            out.write(head)
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_VIDEO_BYTES:
+                    raise HTTPException(status_code=400, detail="The video is larger than 300 MB. Use a shorter or smaller one.")
+                out.write(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    title = title.strip()[:80] or "App demo video"
+    connection = get_connection()
+    try:
+        previous = _demo_video(connection)["url"]
+        _store_demo_video(connection, VIDEO_PREFIX + name, title, user)
+        connection.commit()
+        result = _demo_video(connection)
+    finally:
+        connection.close()
+    _drop_uploaded_video(previous)
+    log_action(user, "ADMIN", "DEMO_VIDEO", f"App demo video uploaded ({round(size / 1048576, 1)} MB).", "app_settings", None)
+    return result
+
+
+@router.get("/public/app-video/{name}")
+def public_demo_video(name: str):
+    """The uploaded demo video. Public like the QR menu (it is a how-to video,
+    and a phone's video player cannot send the sign-in token); the random name
+    keeps it from being guessed."""
+    if not _VIDEO_NAME.match(name) or not (VIDEO_DIR / name).is_file():
+        raise HTTPException(status_code=404, detail="Video not found.")
+    return FileResponse(VIDEO_DIR / name, media_type=VIDEO_TYPES[Path(name).suffix],
+                        headers={"Cache-Control": "private, max-age=3600"})
 
 
 # --------------------------------------------------------------------------- #
