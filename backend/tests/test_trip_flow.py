@@ -733,6 +733,53 @@ class SalesHistoryTests(TripFlowTests.__bases__[0]):
         self.assertFalse(call("GET", "/sales-history/summary?year=2025", "MGT001")[1]["available"])
 
 
+    def test_manual_records_are_part_of_the_dashboard_and_comparison(self):
+        """7.19: one set of figures: manual records before the OBS start date, OBS after."""
+        status, out = self._upload("ADMIN001")
+        self.assertEqual(status, 200, out)
+        try:
+            setup = call("GET", "/sales-history/setup", "MGT001")[1]
+            self.assertEqual(setup["cutover"]["date"], "2025-03-01")      # the day after the last manual period
+            self.assertTrue(setup["cutover"]["auto"])
+            dash = call("GET", "/dashboard?year=2025", "MGT001")[1]
+            self.assertAlmostEqual(dash["revenue"], 124500)
+            self.assertEqual(dash["trend_unit"], "month")
+            self.assertEqual([m["month"] for m in dash["months"]], ["2025-01", "2025-02"])
+            self.assertEqual(dash["months"][0]["source"], "manual")
+            self.assertEqual(dash["rpp_basis"], "partial")                 # no passengers yet
+            self.assertIsNone(dash["months"][0]["rpp"])
+            gorkha = [p for p in dash["products"] if p["product_name"].lower().startswith("gorkha")][0]
+            self.assertAlmostEqual(gorkha["manual_revenue"], 117000)
+            # Passengers for January give it an RPP and bring it into the target.
+            self.assertEqual(call("PUT", "/sales-history/pax", "MGT001", {"period_start": "2025-01-01", "period_end": "2025-01-31", "passengers": 500})[0], 403)
+            self.assertEqual(call("PUT", "/sales-history/pax", "ADMIN001", {"period_start": "2025-01-01", "period_end": "2025-01-31", "passengers": 500, "flights": 10})[0], 200)
+            self.assertEqual(call("PUT", "/sales-history/pax", "ADMIN001", {"period_start": "2024-01-01", "period_end": "2024-01-31", "passengers": 5})[0], 404)
+            dash = call("GET", "/dashboard?year=2025&month=1", "MGT001")[1]
+            self.assertEqual((dash["passengers"], dash["rpp"], dash["rpp_basis"]), (500, 195.0, "complete"))
+            self.assertEqual(dash["sources"]["manual"]["flights"], 10)
+            # Half of January is half its sales, marked as an estimate.
+            cmp = call("GET", "/compare?a_from=2025-01-01&a_to=2025-01-31&b_from=2025-02-01&b_to=2025-02-28", "MGT001")[1]
+            self.assertAlmostEqual(cmp["a"]["revenue"], 97500)
+            self.assertAlmostEqual(cmp["b"]["revenue"], 27000)
+            self.assertEqual(cmp["a"]["rpp"], 195.0)
+            self.assertAlmostEqual(sum(d["revenue"] for d in cmp["a"]["series"]), 97500, places=0)
+            part = call("GET", "/compare?a_from=2025-01-01&a_to=2025-01-15&b_from=2025-02-01&b_to=2025-02-28", "MGT001")[1]["a"]
+            self.assertAlmostEqual(part["revenue"], 97500 * 15 / 31, places=1)
+            self.assertTrue(part["sources"]["estimated"])
+            # A destination filter shows OBS only (the manual records have none).
+            self.assertEqual(call("GET", "/dashboard?year=2025&destination=DOH", "MGT001")[1]["revenue"], 0)
+            # Moving the OBS start date earlier leaves the later manual days out.
+            self.assertEqual(call("PUT", "/sales-history/cutover", "MGT001", {"date": "2025-02-01"})[0], 403)
+            self.assertEqual(call("PUT", "/sales-history/cutover", "ADMIN001", {"date": "2025-02-01"})[0], 200)
+            self.assertAlmostEqual(call("GET", "/dashboard?year=2025", "MGT001")[1]["revenue"], 97500)
+            self.assertEqual(call("PUT", "/sales-history/cutover", "ADMIN001", {"date": None})[1]["date"], "2025-03-01")
+        finally:
+            uploads = call("GET", "/sales-history/uploads", "MGT001")[1]
+            for u in uploads:
+                call("DELETE", f"/sales-history/uploads/{u['id']}", "ADMIN001")
+        self.assertEqual(call("GET", "/dashboard?year=2025", "MGT001")[1]["sources"]["cutover"]["date"], None)
+
+
 class SalesReportTests(TripFlowTests.__bases__[0]):
     """7.17: the standard onboard sales report, on screen and as a workbook."""
 

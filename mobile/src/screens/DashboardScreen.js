@@ -5,7 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import { api, downloadReport, uploadFile } from '../api';
-import { BarChart, DonutChart, LineChartView, ProgressBar, Reveal } from '../charts';
+import { BarChart, DonutChart, GroupedColumnChart, LineChartView, ProgressBar, Reveal } from '../charts';
 import { TargetsCard } from './CompareScreen';
 import Icon from '../icons';
 import { COLORS, MONTHS, compact, npr, styles, todayString } from '../theme';
@@ -26,15 +26,11 @@ export default function DashboardScreen({ user }) {
   const [message, setMessage] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [productView, setProductView] = useState('chart');
-  // Uploaded sales history for years before OBS (7.16).
+  // 7.19: the manual records (before OBS) are part of the same figures.
   const [history, setHistory] = useState(null);
   const [uploads, setUploads] = useState([]);
   const [uploading, setUploading] = useState(false);
-  const [historyView, setHistoryView] = useState('months');
-  // Which figures the dashboard shows: live OBS sales, or the uploaded
-  // consumption report for the same period (7.17).
-  const [source, setSource] = useState('live');
-  const [autoPicked, setAutoPicked] = useState('');
+  const [setupVersion, setSetupVersion] = useState(0);
   const fileInput = React.useRef(null);
   const isAdmin = user.permissions?.includes('users');
 
@@ -47,22 +43,13 @@ export default function DashboardScreen({ user }) {
     } catch { setHistory(null); }
   }, [filter.year, filter.month, isAdmin]);
   useEffect(() => { loadHistory(); }, [loadHistory]);
-  // A period with no OBS flights but an uploaded report opens on the report.
-  useEffect(() => {
-    if (!data || !history) return;
-    const key = `${filter.year}-${filter.month}`;
-    if (autoPicked === key) return;
-    setAutoPicked(key);
-    setSource(history.available && data.flight_count === 0 ? 'report' : 'live');
-  }, [data, history, filter.year, filter.month, autoPicked]);
-
   async function uploadHistory(file) {
     if (!file) return;
     setUploading(true);
     try {
       const result = await uploadFile('/sales-history/upload', file);
-      setMessage({ tone: 'success', text: `Uploaded ${file.name}: ${result.months.length} month(s) (${result.months[0]} to ${result.months[result.months.length - 1]}), ${result.rows} product line(s), ${npr(result.revenue)}. Choose the year to see it.` });
-      loadHistory();
+      setMessage({ tone: 'success', text: `Uploaded ${file.name}: ${result.months.length} month(s) (${result.months[0]} to ${result.months[result.months.length - 1]}), ${result.rows} product line(s), ${npr(result.revenue)}. These sales are now part of the dashboard and the comparison.` });
+      loadHistory(); load(); setSetupVersion((v) => v + 1);
     } catch (error) {
       setMessage({ tone: 'danger', text: `Upload failed: ${error.message}` });
     }
@@ -73,7 +60,7 @@ export default function DashboardScreen({ user }) {
     try {
       await api(`/sales-history/uploads/${u.id}`, { method: 'DELETE' });
       setMessage({ tone: 'info', text: `${u.filename} removed from the dashboard.` });
-      loadHistory();
+      loadHistory(); load(); setSetupVersion((v) => v + 1);
     } catch (error) {
       setMessage({ tone: 'danger', text: error.message });
     }
@@ -137,6 +124,9 @@ export default function DashboardScreen({ user }) {
 
   const YEARS = [...new Set([...BASE_YEARS, ...((history && history.years) || [])])].sort((a, b) => b - a);
   const achievement = Number(data.achievement || 0);
+  // 7.19: manual records (before OBS) included in this period?
+  const hasManual = Number(data.sources?.manual?.revenue || 0) > 0;
+  const obsOnly = hasManual ? ' (OBS)' : '';
   const flown = data.flights.filter((f) => f.passengers > 0);
   const atTarget = flown.filter((f) => f.rpp >= data.target_rpp).length;
   const belowTarget = flown.filter((f) => f.rpp > 0 && f.rpp < data.target_rpp).length;
@@ -201,83 +191,10 @@ export default function DashboardScreen({ user }) {
           <Select label="Day" valueLabel={filter.day || 'All'} onPress={() => setPicker('day')} style={{ flex: 1, minWidth: 80, marginBottom: 0 }} />
           <Select label="Destination" valueLabel={filter.destination || 'All'} onPress={() => setPicker('destination')} style={{ flex: 1, minWidth: 110, marginBottom: 0 }} />
         </View>
-        {(history?.available || history?.years?.length > 0) && (
-          <View style={[styles.rowBetween, { marginTop: 10, flexWrap: 'wrap', gap: 8 }]}>
-            <View style={[styles.row, styles.gap8]}>
-              <Chip label="OBS sales (live)" active={source === 'live'} onPress={() => setSource('live')} />
-              <Chip label="Uploaded report" active={source === 'report'} onPress={() => setSource('report')} disabled={!history?.available} />
-            </View>
-            <Text style={styles.mono}>
-              {source === 'report' && history?.available
-                ? `Report period: ${history.periods[0].period_start} to ${history.periods[history.periods.length - 1].period_end} (from the uploaded Excel)`
-                : history?.available ? 'An uploaded report covers this period too.' : 'No uploaded report for this period.'}
-            </Text>
-          </View>
-        )}
       </Card>
 
-      {source === 'report' && history?.available && (
-        <>
-          <Card>
-            <SectionTitle title="Headline numbers" description="From the uploaded consumption report. Passengers and revenue per passenger are not in the report, so the target figures are shown under OBS sales only." right={<Pill label="UPLOADED REPORT" tone="info" />} />
-            <View style={styles.wrap}>
-              <Metric label="Revenue" value={npr(history.revenue)} tone="primary" />
-              <Metric label="Cost of goods" value={npr(history.cost)} />
-              <Metric label="Gross margin" value={npr(history.margin)} tone="success" sub={`${history.margin_pct}% of revenue`} />
-              <Metric label="Units sold" value={compact(history.units)} />
-              <Metric label="Products" value={String(history.products.length)} />
-              <Metric label="Report periods" value={String(history.periods.length)} sub={`${history.periods[0].period_start} → ${history.periods[history.periods.length - 1].period_end}`} />
-            </View>
-          </Card>
+      <SourcesStrip data={data} isAdmin={isAdmin} />
 
-          <Card>
-            <SectionTitle title={filter.month ? 'Revenue by period' : 'Monthly revenue trend'} description="As reported, in NPR." />
-            <BarChart
-              data={filter.month
-                ? history.periods.map((pd) => ({ label: `${pd.period_start.slice(8)}–${pd.period_end.slice(8)}`, value: pd.revenue }))
-                : history.months.map((m) => ({ label: MONTHS[m.month - 1].slice(0, 3), value: m.revenue }))}
-              format={compact}
-            />
-            {history.months.map((m) => (
-              <View key={m.month} style={[styles.rowBetween, { paddingVertical: 5 }]}>
-                <Text style={{ fontSize: 13, flex: 1 }}>{MONTHS[m.month - 1]} <Text style={styles.mono}>({m.first_day} to {m.last_day})</Text></Text>
-                <Text style={[styles.mono, { width: 70, textAlign: 'right' }]}>{compact(m.units)} u</Text>
-                <Text style={[styles.mono, { width: 90, textAlign: 'right' }]}>cost {compact(m.cost)}</Text>
-                <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary, width: 110, textAlign: 'right' }}>{npr(m.revenue)}</Text>
-              </View>
-            ))}
-          </Card>
-
-          <Card>
-            <SectionTitle
-              title="Revenue by product"
-              right={(
-                <View style={[styles.row, styles.gap8]}>
-                  <Chip label="Chart" active={historyView !== 'products'} onPress={() => setHistoryView('months')} />
-                  <Chip label="Full list" active={historyView === 'products'} onPress={() => setHistoryView('products')} />
-                </View>
-              )}
-            />
-            {historyView !== 'products' ? (
-              <DonutChart
-                data={history.products.filter((p) => p.revenue > 0).slice(0, 8).map((p) => ({ label: p.product_name, value: p.revenue }))}
-                format={compact}
-              />
-            ) : history.products.map((p, index) => (
-              <View key={p.product_name} style={styles.listRow}>
-                <View style={styles.rowBetween}>
-                  <Text style={{ fontSize: 14, fontWeight: '600', flex: 1 }} numberOfLines={1}>{index + 1}. {p.product_name}</Text>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }}>{npr(p.revenue)}</Text>
-                </View>
-                <Text style={styles.mono}>{p.units} units · cost {npr(p.cost)} · margin {npr(p.margin)} · sells at {npr(p.sales_price)}</Text>
-              </View>
-            ))}
-          </Card>
-        </>
-      )}
-
-      {source === 'live' && (
-      <>
       <HeroPanel data={data} achievement={achievement} />
 
       <Reveal index={1}>
@@ -286,10 +203,11 @@ export default function DashboardScreen({ user }) {
           <View style={styles.wrap}>
             <KpiTile icon="cash" label="Revenue" value={npr(data.revenue)} tone="primary" />
             <KpiTile icon="users" label="Passengers carried" value={compact(data.passengers)} />
-            <KpiTile icon="plane" label="Flights" value={String(data.flight_count)} />
+            <KpiTile icon="plane" label="Flights" value={String(data.flight_count + Number(data.sources?.manual?.flights || 0))} />
             <KpiTile icon="inventory" label="Units sold" value={compact(data.units)} />
-            <KpiTile icon="ledger" label="Transactions" value={compact(data.transactions)} />
-            <KpiTile icon="sales" label="Average basket" value={npr(data.basket)} />
+            <KpiTile icon="ledger" label={`Transactions${obsOnly}`} value={compact(data.transactions)} />
+            <KpiTile icon="sales" label={`Average basket${obsOnly}`} value={npr(data.basket)} />
+            {hasManual && <KpiTile icon="cash" label="Gross margin" value={npr((data.products || []).reduce((t, p) => t + Number(p.margin || 0), 0))} />}
           </View>
         </Card>
       </Reveal>
@@ -298,20 +216,28 @@ export default function DashboardScreen({ user }) {
         <Card>
           <SectionTitle
             title="Against target"
-            description={`Revenue per passenger is the measure the business is run on. Target for this period: ${npr(data.target_rpp)}${data.target_revenue ? ` and ${npr(data.target_revenue)} revenue` : ''}.`}
+            description={`Revenue per passenger is the measure the business is run on. Target for this period: ${npr(data.target_rpp)}${data.target_revenue ? ` and ${npr(data.target_revenue)} revenue` : ''}.${data.rpp_basis === 'partial' ? ' RPP uses the sales whose passenger numbers are known (see the note above).' : ''}`}
           />
           <View style={styles.wrap}>
             <Metric label="Actual RPP" value={npr(data.rpp)} tone={achievement >= 100 ? 'success' : 'primary'} />
             <Metric label="Target RPP" value={npr(data.target_rpp)} />
             <Metric label="Difference per passenger" value={`${data.gap >= 0 ? '+' : ''}${npr(data.gap)}`} tone={data.gap >= 0 ? 'success' : 'danger'} />
             <Metric label="Achievement" value={`${achievement.toFixed(1)}%`} tone={achievement >= 100 ? 'success' : achievement >= 70 ? 'warning' : 'danger'} />
-            <Metric label="Revenue at target" value={npr(data.passengers * data.target_rpp)} sub="What the period should have produced" />
+            <Metric label="Revenue at target" value={npr(data.passengers * data.target_rpp)} sub={`${compact(data.passengers)} passengers × target RPP`} />
             <Metric
               label="Shortfall / surplus"
-              value={`${data.revenue - data.passengers * data.target_rpp >= 0 ? '+' : ''}${npr(data.revenue - data.passengers * data.target_rpp)}`}
-              tone={data.revenue - data.passengers * data.target_rpp >= 0 ? 'success' : 'danger'}
+              value={`${(data.rpp_revenue ?? data.revenue) - data.passengers * data.target_rpp >= 0 ? '+' : ''}${npr((data.rpp_revenue ?? data.revenue) - data.passengers * data.target_rpp)}`}
+              tone={(data.rpp_revenue ?? data.revenue) - data.passengers * data.target_rpp >= 0 ? 'success' : 'danger'}
               sub="Total, not per passenger"
             />
+            {data.target_revenue ? (
+              <Metric
+                label="Revenue target"
+                value={`${((data.revenue / data.target_revenue) * 100).toFixed(1)}%`}
+                tone={data.revenue >= data.target_revenue ? 'success' : 'warning'}
+                sub={`${npr(data.revenue)} of ${npr(data.target_revenue)}`}
+              />
+            ) : null}
           </View>
         </Card>
       </Reveal>
@@ -319,30 +245,42 @@ export default function DashboardScreen({ user }) {
 
       <Reveal index={3}>
         <Card>
-          <SectionTitle title="Flights against target" description="How many legs cleared the RPP target in this period." />
+          <SectionTitle title="Flights against target" description={hasManual ? 'OBS flights only: the manual records have no flight-by-flight figures.' : 'How many legs cleared the RPP target in this period.'} />
           <View style={styles.wrap}>
             <Metric label="At or above target" value={String(atTarget)} tone="success" sub={data.flight_count ? `${((atTarget / data.flight_count) * 100).toFixed(0)}% of flights` : undefined} />
             <Metric label="Below target" value={String(belowTarget)} tone="warning" />
             <Metric label="No sales recorded" value={String(noSales)} tone={noSales ? 'danger' : 'default'} />
             <Metric label="Best leg" value={best ? npr(best.rpp) : '\u2014'} sub={best?.flight_number} />
             <Metric label="Weakest leg" value={worst ? npr(worst.rpp) : '\u2014'} sub={worst?.flight_number} />
-            <Metric label="Commission" value={npr(data.commission_npr ?? 0)} tone="success" sub={`${((data.commission_rate ?? 0.1) * 100).toFixed(0)}% of qualifying sales`} />
+            <Metric label="Commission" value={npr(data.commission_npr ?? 0)} tone="success" sub={`${((data.commission_rate ?? 0.1) * 100).toFixed(0)}% of qualifying OBS sales`} />
           </View>
         </Card>
       </Reveal>
 
-      <Reveal index={4}>
-        <Card>
-          <SectionTitle title="Daily revenue trend" description={data.prev_label ? `Tap a day for its figures. The dashed line is ${data.prev_label}, day by day.` : 'Tap a day for its figures.'} />
-          <LineChartView
-            data={data.trend.map((point) => ({ label: point.day, value: point.revenue }))}
-            compare={(data.trend_prev || []).length > 1 ? data.trend_prev.map((p) => ({ label: p.day, value: p.revenue })) : null}
-            labels={data.prev_label ? ['This period', data.prev_label] : null}
-            format={compact}
-            fullFormat={npr}
-          />
-        </Card>
-      </Reveal>
+      {data.trend_unit === 'month' && (
+        <Reveal index={4}>
+          <MonthlyCard data={data} year={filter.year} />
+        </Reveal>
+      )}
+      {data.trend_unit === 'month' && <InsightsCard data={data} year={filter.year} />}
+
+      {data.trend_unit !== 'month' && (
+        <Reveal index={4}>
+          <Card>
+            <SectionTitle
+              title="Daily revenue trend"
+              description={`${data.prev_label ? `Tap a day for its figures. The dashed line is ${data.prev_label}, day by day.` : 'Tap a day for its figures.'}${data.trend.some((p) => p.manual > 0) ? ' Days from the manual records show the period\'s average per day (the records are kept per month or half-month).' : ''}`}
+            />
+            <LineChartView
+              data={data.trend.map((point) => ({ label: point.day, value: point.revenue }))}
+              compare={(data.trend_prev || []).length > 1 ? data.trend_prev.map((p) => ({ label: p.day, value: p.revenue })) : null}
+              labels={data.prev_label ? ['This period', data.prev_label] : null}
+              format={compact}
+              fullFormat={npr}
+            />
+          </Card>
+        </Reveal>
+      )}
 
       <Reveal index={5}>
         <Card>
@@ -360,12 +298,15 @@ export default function DashboardScreen({ user }) {
           ) : (
             <>
               {data.products.filter((p) => p.revenue > 0).slice(0, 15).map((product, index) => (
-                <View key={product.product_id} style={styles.listRow}>
+                <View key={`${product.product_id}-${product.product_name}`} style={styles.listRow}>
                   <View style={styles.rowBetween}>
                     <Text style={{ fontSize: 14, fontWeight: '600', flex: 1 }} numberOfLines={1}>{index + 1}. {product.product_name}</Text>
                     <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }}>{npr(product.revenue)}</Text>
                   </View>
-                  <Text style={styles.mono}>{product.units} units · margin {npr(product.margin)} · {product.category}</Text>
+                  <Text style={styles.mono}>
+                    {compact(product.units)} units · margin {npr(product.margin)} · {product.category}
+                    {product.manual_revenue > 0 ? ` · ${npr(product.manual_revenue)} from manual records` : ''}
+                  </Text>
                 </View>
               ))}
               {!data.products.some((p) => p.revenue > 0) && <Text style={styles.empty}>No product sales in this period.</Text>}
@@ -375,7 +316,7 @@ export default function DashboardScreen({ user }) {
       </Reveal>
 
       <Reveal index={6}>
-        <RoutesCard data={data} />
+        <RoutesCard data={data} hasManual={hasManual} />
       </Reveal>
 
       {!!data.currencies.length && (
@@ -392,26 +333,14 @@ export default function DashboardScreen({ user }) {
       <Reveal index={8}>
         <FlightPerformanceCard data={data} />
       </Reveal>
-      </>
-      )}
 
       {isAdmin && (
-        <Card>
-          <SectionTitle
-            title="Uploaded consumption reports"
-            description={'Workbooks uploaded with the Upload Excel button above: one sheet per month, blocks headed \u201cSales Report \u2013 Mon dd-dd, yyyy\u201d. A month uploaded again replaces the earlier figures. Switch the dashboard to \u201cUploaded report\u201d to see them.'}
-          />
-          {uploads.map((u) => (
-            <View key={u.id} style={[styles.rowBetween, { paddingVertical: 6 }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13, fontWeight: '600' }}>{u.filename}</Text>
-                <Text style={styles.mono}>{u.first_period} to {u.last_period} · {u.rows} lines · {npr(u.revenue)} · by {u.uploaded_by} {String(u.uploaded_at).replace('T', ' ').slice(0, 16)}</Text>
-              </View>
-              <Button title="Remove" tone="ghost" small onPress={() => removeUpload(u)} />
-            </View>
-          ))}
-          {!uploads.length && <Text style={styles.empty}>Nothing uploaded yet.</Text>}
-        </Card>
+        <ManualRecordsCard
+          key={setupVersion}
+          uploads={uploads}
+          onRemove={removeUpload}
+          onChanged={() => { load(); loadHistory(); }}
+        />
       )}
 
       <OptionModal
@@ -479,7 +408,7 @@ function HeroPanel({ data, achievement }) {
             <Text style={{ fontSize: 12, color: '#B9CCE3', fontWeight: '700', letterSpacing: 0.6 }}>REVENUE</Text>
             <Text style={{ fontSize: width < 500 ? 28 : 36, color: '#FFFFFF', fontWeight: '800', marginTop: 2 }}>{npr(data.revenue)}</Text>
             <Text style={{ fontSize: 13, color: '#D7E3F1', marginTop: 4 }}>
-              {data.flight_count} flight(s) · {compact(data.passengers)} passengers · {compact(data.units)} units
+              {data.flight_count + Number(data.sources?.manual?.flights || 0)} flight(s) · {compact(data.passengers)} passengers · {compact(data.units)} units
             </Text>
           </View>
           <View style={{ flex: 1, minWidth: 220, alignSelf: 'stretch' }}>
@@ -525,7 +454,7 @@ function KpiTile({ icon, label, value, tone = 'default' }) {
 }
 
 /** Revenue by route: KTM-DOH and DOH-KTM together under "DOH"; open one to see both sides. */
-function RoutesCard({ data }) {
+function RoutesCard({ data, hasManual }) {
   const [open, setOpen] = useState(null);
   const { width } = useWindowDimensions();
   const stations = data.stations || [];
@@ -533,7 +462,7 @@ function RoutesCard({ data }) {
   return (
     <Card>
       <SectionTitle title="Revenue by route" />
-      <Text style={[styles.mono, { marginTop: -6, marginBottom: 8, fontSize: 11 }]}>from {hub} to – and back (both directions together)</Text>
+      <Text style={[styles.mono, { marginTop: -6, marginBottom: 8, fontSize: 11 }]}>from {hub} to – and back (both directions together){hasManual ? ' · OBS flights only: the manual records have no route detail' : ''}</Text>
       <BarChart data={stations.slice(0, 8).map((s) => ({ label: s.station, value: s.revenue }))} format={compact} fullFormat={npr}
         onBarPress={(item) => setOpen(item.label)} />
       <Text style={[styles.mono, { fontSize: 11, textAlign: 'center' }]}>Tap a bar for its figure; tap it again to open the route.</Text>
@@ -666,7 +595,7 @@ function DataCoverage({ coverage, isAdmin, onRemoved }) {
             {` · ${coverage.sales || 0} sale line(s) · flights ${range(coverage.first, coverage.last)} (${coverage.flights || 0})`}
           </Text>
           <Text style={{ fontSize: 13, color: COLORS.text }}>
-            Uploaded reports: <Text style={{ fontWeight: '700' }}>{range(coverage.report_first, coverage.report_last)}</Text>
+            Manual records (before OBS): <Text style={{ fontWeight: '700' }}>{range(coverage.report_first, coverage.report_last)}</Text>
             {coverage.report_uploads ? ` · ${coverage.report_uploads} upload(s)` : ''}
           </Text>
         </View>
@@ -744,6 +673,329 @@ function TestDataCard({ onRemoved }) {
         value={(calendar && form[calendar]) || todayString()}
         onSelect={(value) => { setForm({ ...form, [calendar]: value }); setPreview(null); setCalendar(null); }}
         onClose={() => setCalendar(null)}
+      />
+    </Card>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 7.19: manual records (before OBS) and OBS, as one set of figures    */
+/* ------------------------------------------------------------------ */
+const MANUAL_COLOR = '#B26A00';
+const fmtDate = (iso) => {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`;
+};
+const dayBefore = (iso) => {
+  const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
+const monthName = (ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+
+/** Where this period's figures come from, and what is still missing. */
+function SourcesStrip({ data, isAdmin }) {
+  const src = data.sources;
+  if (!src || !src.cutover?.date) return null;
+  const manual = Number(src.manual?.revenue || 0);
+  const obs = Number(src.obs?.revenue || 0);
+  const total = manual + obs;
+  const missing = src.manual?.pax_missing || [];
+  return (
+    <Reveal>
+      <Card>
+        <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8, marginBottom: 8 }]}>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>Where these figures come from</Text>
+          <Text style={styles.mono}>
+            Manual records {fmtDate(src.cutover.first_manual)} – {fmtDate(dayBefore(src.cutover.date))} · OBS from {fmtDate(src.cutover.date)}
+          </Text>
+        </View>
+        {total > 0 && (
+          <View style={{ height: 12, borderRadius: 8, overflow: 'hidden', flexDirection: 'row', backgroundColor: COLORS.surfaceAlt }}>
+            {manual > 0 && <View style={{ flex: manual, backgroundColor: MANUAL_COLOR }} />}
+            {obs > 0 && <View style={{ flex: obs, backgroundColor: COLORS.primary }} />}
+          </View>
+        )}
+        <View style={[styles.row, { gap: 16, flexWrap: 'wrap', marginTop: 8 }]}>
+          <View style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+            <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: MANUAL_COLOR }} />
+            <Text style={{ fontSize: 13, color: COLORS.text }}>
+              Manual records <Text style={{ fontWeight: '700' }}>{npr(manual)}</Text>
+              {manual > 0 && src.manual.first ? <Text style={styles.mono}>{`  ${fmtDate(src.manual.first)} – ${fmtDate(src.manual.last)}`}</Text> : null}
+            </Text>
+          </View>
+          <View style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+            <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: COLORS.primary }} />
+            <Text style={{ fontSize: 13, color: COLORS.text }}>OBS system <Text style={{ fontWeight: '700' }}>{npr(obs)}</Text></Text>
+          </View>
+        </View>
+        {src.manual?.excluded === 'destination' && (
+          <Text style={[styles.mono, { marginTop: 6 }]}>The manual records have no destination, so a destination filter shows OBS sales only.</Text>
+        )}
+        {src.manual?.estimated && (
+          <Text style={[styles.mono, { marginTop: 6 }]}>Part of a manual period falls in this selection; its share is counted by days (an estimate).</Text>
+        )}
+        {missing.length > 0 && (
+          <View style={{ marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#FFF6E5', borderWidth: 1, borderColor: '#F3D9A4' }}>
+            <Text style={{ fontSize: 13, color: '#7A4D00' }}>
+              Passenger numbers are missing for {missing.length} manual period{missing.length > 1 ? 's' : ''}, so RPP and the RPP target use only the sales whose passengers are known.
+              {isAdmin ? ' Add them under “Manual records” at the bottom of this page.' : ' The administrator can add them.'}
+            </Text>
+          </View>
+        )}
+      </Card>
+    </Reveal>
+  );
+}
+
+/** Month by month: revenue (manual and OBS), passengers, RPP against target. */
+function MonthlyCard({ data, year }) {
+  const [view, setView] = useState('chart');
+  const rows = data.months || [];
+  const prev = Object.fromEntries((data.trend_prev || []).map((p) => [Number(p.day.slice(5)), p.revenue]));
+  const hasPrev = Object.values(prev).some((v) => v > 0);
+  if (!rows.length) return null;
+  const best = rows.reduce((a, b) => (b.revenue > a.revenue ? b : a));
+  return (
+    <Card>
+      <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
+        <View style={{ flex: 1, minWidth: 220 }}>
+          <SectionTitle title={`Month by month, ${year}`} description="Manual records and OBS together. Tap a column for its figures." />
+        </View>
+        <View style={[styles.row, styles.gap8]}>
+          <Chip label="Chart" active={view === 'chart'} onPress={() => setView('chart')} />
+          <Chip label="Table" active={view === 'table'} onPress={() => setView('table')} />
+        </View>
+      </View>
+      {view === 'chart' && (hasPrev ? (
+        <GroupedColumnChart
+          labels={[String(year), data.prev_label || String(year - 1)]}
+          rows={rows.map((m) => ({ label: MONTHS[Number(m.month.slice(5)) - 1].slice(0, 3), a: m.revenue, b: prev[Number(m.month.slice(5))] || 0 }))}
+          format={compact}
+          fullFormat={npr}
+        />
+      ) : (
+        <>
+          <BarChart
+            data={rows.map((m) => ({
+              label: MONTHS[Number(m.month.slice(5)) - 1].slice(0, 3),
+              value: m.revenue,
+              color: m.source === 'manual' ? MANUAL_COLOR : m.source === 'both' ? '#5B7FA6' : COLORS.primary,
+            }))}
+            format={compact}
+            fullFormat={npr}
+          />
+          <View style={[styles.row, { gap: 14, justifyContent: 'center', flexWrap: 'wrap', marginTop: 4 }]}>
+            {[['Manual records', MANUAL_COLOR], ['Manual + OBS', '#5B7FA6'], ['OBS', COLORS.primary]].map(([l, c]) => (
+              <View key={l} style={[styles.row, { gap: 6, alignItems: 'center' }]}>
+                <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: c }} />
+                <Text style={{ fontSize: 12, color: COLORS.muted }}>{l}</Text>
+              </View>
+            ))}
+          </View>
+        </>
+      ))}
+      {view === 'table' && (
+        <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+          <View style={{ minWidth: 760, flex: 1 }}>
+            <View style={[styles.row, { paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: COLORS.border }]}>
+              {['Month', 'Source', 'Revenue', 'Change', 'Units', 'PAX', 'RPP', 'Target', 'Achieved'].map((h, i) => (
+                <Text key={h} style={[mt.head, i === 0 ? { width: 120, textAlign: 'left' } : i === 1 ? { width: 110, textAlign: 'left' } : null]}>{h}</Text>
+              ))}
+            </View>
+            {rows.map((m, i) => {
+              const before = i ? rows[i - 1].revenue : null;
+              const running = m.month >= todayString().slice(0, 7);
+              const ch = before && !running ? ((m.revenue - before) / before) * 100 : null;
+              return (
+                <View key={m.month} style={[styles.row, { paddingVertical: 8, alignItems: 'center', backgroundColor: m.month === best.month ? 'rgba(18,128,92,0.08)' : i % 2 ? COLORS.surfaceAlt : 'transparent', borderRadius: 6 }]}>
+                  <Text style={[mt.cell, { width: 120, textAlign: 'left', fontWeight: '700' }]}>{monthName(m.month)}</Text>
+                  <View style={{ width: 110 }}><Pill label={m.source === 'manual' ? 'Manual' : m.source === 'both' ? 'Manual + OBS' : 'OBS'} tone={m.source === 'obs' ? 'info' : 'warning'} /></View>
+                  <Text style={[mt.cell, { fontWeight: '700' }]}>{compact(m.revenue)}</Text>
+                  <Text style={[mt.cell, { color: ch == null ? COLORS.muted : ch >= 0 ? COLORS.success : COLORS.danger }]}>{running ? 'so far' : ch == null ? '—' : `${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%`}</Text>
+                  <Text style={mt.cell}>{compact(m.units)}</Text>
+                  <Text style={mt.cell}>{m.passengers ? compact(m.passengers) : '—'}{m.passengers && !m.pax_complete ? '*' : ''}</Text>
+                  <Text style={mt.cell}>{m.rpp != null ? npr(m.rpp) : '—'}</Text>
+                  <Text style={mt.cell}>{npr(m.target_rpp)}</Text>
+                  <Text style={[mt.cell, { color: m.achievement == null ? COLORS.muted : m.achievement >= 100 ? COLORS.success : m.achievement >= 70 ? COLORS.warning : COLORS.danger, fontWeight: '700' }]}>
+                    {m.achievement == null ? 'needs PAX' : `${m.achievement}%`}
+                  </Text>
+                </View>
+              );
+            })}
+            <Text style={[styles.mono, { marginTop: 6 }]}>Change is against the month before; a month still running shows “so far”. * Passengers known for only part of the month. “needs PAX”: add the month's passengers to see its RPP.</Text>
+          </View>
+        </ScrollView>
+      )}
+    </Card>
+  );
+}
+const mt = {
+  head: { flex: 1, fontSize: 11.5, fontWeight: '700', color: COLORS.muted, textAlign: 'right', paddingHorizontal: 4 },
+  cell: { flex: 1, fontSize: 13, color: COLORS.text, textAlign: 'right', paddingHorizontal: 4, fontVariant: ['tabular-nums'] },
+};
+
+/** A business reading of the year in a few lines. */
+function InsightsCard({ data, year }) {
+  const rows = (data.months || []).filter((m) => m.revenue > 0);
+  if (rows.length < 2) return null;
+  const notes = [];
+  // Whole months only (a month still running would look weak).
+  const today = todayString().slice(0, 7);
+  const full = rows.filter((m) => m.month < today);
+  const pool = full.length >= 2 ? full : rows;
+  const best = pool.reduce((a, b) => (b.revenue > a.revenue ? b : a));
+  const low = pool.reduce((a, b) => (b.revenue < a.revenue ? b : a));
+  notes.push({ up: true, text: `Best month: ${monthName(best.month)} with ${npr(best.revenue)}.` });
+  notes.push({ up: false, text: `Lowest month: ${monthName(low.month)} with ${npr(low.revenue)}${low.revenue < best.revenue / 2 ? ', less than half of the best month' : ''}.` });
+  const running = rows.filter((m) => !full.includes(m));
+  if (running.length && full.length >= 2) {
+    const r = running[running.length - 1];
+    notes.push({ up: true, text: `${monthName(r.month)} is not complete yet: ${npr(r.revenue)} so far.` });
+  }
+  if (full.length >= 2) {
+    const last = full[full.length - 1]; const before = full[full.length - 2];
+    const ch = ((last.revenue - before.revenue) / before.revenue) * 100;
+    notes.push({ up: ch >= 0, text: `${monthName(last.month)} was ${ch >= 0 ? 'up' : 'down'} ${Math.abs(ch).toFixed(1)}% on ${monthName(before.month)}.` });
+    const avg = full.reduce((t, m) => t + m.revenue, 0) / full.length;
+    notes.push({ up: true, text: `Average month: ${npr(avg)} (${full.length} full months). At that pace a whole year is about ${npr(avg * 12)}.` });
+  }
+  const products = (data.products || []).filter((p) => p.revenue > 0);
+  const total = products.reduce((t, p) => t + p.revenue, 0);
+  if (total > 0) {
+    const top3 = products.slice(0, 3);
+    const share = (top3.reduce((t, p) => t + p.revenue, 0) / total) * 100;
+    notes.push({ up: true, text: `${top3.map((p) => p.product_name).join(', ')} bring ${share.toFixed(0)}% of revenue; ${top3[0].product_name} alone ${((top3[0].revenue / total) * 100).toFixed(0)}%.` });
+    const margin = products.reduce((t, p) => t + Number(p.margin || 0), 0);
+    notes.push({ up: true, text: `Gross margin ${npr(margin)}, ${((margin / total) * 100).toFixed(1)}% of revenue.` });
+  }
+  const known = rows.filter((m) => m.achievement != null);
+  if (known.length) {
+    const hit = known.filter((m) => m.achievement >= 100).length;
+    notes.push({ up: hit > 0, text: `RPP target met in ${hit} of ${known.length} month(s) with passenger numbers.` });
+  }
+  return (
+    <Reveal index={5}>
+      <Card>
+        <SectionTitle title={`Key findings, ${year}`} description="Worked out from the figures above, manual records and OBS together." />
+        {notes.map((n, i) => (
+          <View key={i} style={[styles.row, { gap: 10, alignItems: 'flex-start', paddingVertical: 5 }]}>
+            <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: n.up ? 'rgba(18,128,92,0.12)' : 'rgba(194,37,37,0.12)', marginTop: 1 }}>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: n.up ? COLORS.success : COLORS.danger }}>{n.up ? '▲' : '▼'}</Text>
+            </View>
+            <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: COLORS.text }}>{n.text}</Text>
+          </View>
+        ))}
+      </Card>
+    </Reveal>
+  );
+}
+
+/** Administrator: the uploaded workbooks, the OBS start date and each manual period's passengers. */
+function ManualRecordsCard({ uploads, onRemove, onChanged }) {
+  const [setup, setSetup] = useState(null);
+  const [edits, setEdits] = useState({});
+  const [message, setMessage] = useState(null);
+  const [calendar, setCalendar] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api('/sales-history/setup').then(setSetup).catch((e) => setMessage({ tone: 'danger', text: e.message })), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function savePax(p) {
+    const e = edits[p.period_start] || {};
+    const num = (v, old) => (v === undefined ? old : v === '' ? null : Number(v));
+    setBusy(true);
+    try {
+      await api('/sales-history/pax', { method: 'PUT', body: { period_start: p.period_start, period_end: p.period_end, passengers: num(e.passengers, p.passengers), flights: num(e.flights, p.flights) } });
+      setEdits((x) => ({ ...x, [p.period_start]: undefined }));
+      setMessage({ tone: 'success', text: `Saved ${fmtDate(p.period_start)} – ${fmtDate(p.period_end)}.` });
+      await load(); onChanged?.();
+    } catch (err) { setMessage({ tone: 'danger', text: err.message }); }
+    setBusy(false);
+  }
+  async function setCutover(value) {
+    setBusy(true);
+    try {
+      await api('/sales-history/cutover', { method: 'PUT', body: { date: value } });
+      setMessage({ tone: 'success', text: value ? `OBS start date set to ${fmtDate(value)}.` : 'OBS start date is automatic again.' });
+      await load(); onChanged?.();
+    } catch (err) { setMessage({ tone: 'danger', text: err.message }); }
+    setBusy(false);
+  }
+
+  const c = setup?.cutover;
+  return (
+    <Card>
+      <SectionTitle
+        title="Manual records (before OBS)"
+        description="Sales kept by hand in the monthly consumption report before OBS was used. Upload the workbook with “Upload Excel” at the top; its sales then count on the dashboard and in the comparison like any other sales. A period uploaded again replaces the earlier figures."
+      />
+      {message && <Notice message={message} />}
+      {c?.date && (
+        <View style={{ padding: 12, borderRadius: 12, backgroundColor: COLORS.surfaceAlt, marginBottom: 12 }}>
+          <Text style={{ fontWeight: '700', color: COLORS.text }}>OBS start date: {fmtDate(c.date)}{c.auto ? ' (automatic)' : ''}</Text>
+          <Text style={[styles.mono, { marginTop: 2 }]}>
+            Days before it come from the manual records, days from it on from OBS, so no sale is counted twice. Automatic = the day after the last manual period ({fmtDate(c.auto_date)}). OBS flights before this date are left out of the figures.
+          </Text>
+          <View style={[styles.row, { gap: 8, marginTop: 8, flexWrap: 'wrap' }]}>
+            <Button small tone="secondary" title="Change date" onPress={() => setCalendar(true)} disabled={busy} />
+            {!c.auto && <Button small tone="ghost" title="Back to automatic" onPress={() => setCutover(null)} disabled={busy} />}
+          </View>
+        </View>
+      )}
+      {!!setup?.periods?.length && (
+        <>
+          <Text style={{ fontWeight: '700', color: COLORS.text, marginBottom: 4 }}>Passengers per period (for RPP and the target)</Text>
+          <Text style={[styles.mono, { marginBottom: 8 }]}>The consumption report has no passenger numbers. Enter the passengers (and flights, if known) carried in each period.</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator>
+            <View style={{ minWidth: 720 }}>
+              {setup.periods.map((p) => {
+                const e = edits[p.period_start] || {};
+                const changed = e.passengers !== undefined || e.flights !== undefined;
+                return (
+                  <View key={p.period_start + p.period_end} style={[styles.row, { alignItems: 'center', gap: 8, paddingVertical: 6, borderTopWidth: 1, borderTopColor: COLORS.border }]}>
+                    <View style={{ width: 190 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>{fmtDate(p.period_start)} – {fmtDate(p.period_end)}</Text>
+                      <Text style={styles.mono}>{npr(p.revenue)} · {compact(p.units)} units</Text>
+                    </View>
+                    <View style={{ width: 130 }}>
+                      <Field label="Passengers" value={e.passengers !== undefined ? e.passengers : (p.passengers ?? '') === '' ? '' : String(p.passengers ?? '')}
+                        onChangeText={(v) => setEdits((x) => ({ ...x, [p.period_start]: { ...e, passengers: v.replace(/[^0-9]/g, '') } }))} keyboardType="number-pad" placeholder="—" />
+                    </View>
+                    <View style={{ width: 110 }}>
+                      <Field label="Flights" value={e.flights !== undefined ? e.flights : String(p.flights ?? '')}
+                        onChangeText={(v) => setEdits((x) => ({ ...x, [p.period_start]: { ...e, flights: v.replace(/[^0-9]/g, '') } }))} keyboardType="number-pad" placeholder="—" />
+                    </View>
+                    <View style={{ width: 110 }}>
+                      <Text style={styles.mono}>RPP</Text>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>{p.rpp != null ? npr(p.rpp) : '—'}</Text>
+                    </View>
+                    <Button small title="Save" onPress={() => savePax(p)} disabled={busy || !changed} />
+                  </View>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </>
+      )}
+      <Text style={{ fontWeight: '700', color: COLORS.text, marginTop: 14, marginBottom: 4 }}>Uploaded workbooks</Text>
+      {uploads.map((u) => (
+        <View key={u.id} style={[styles.rowBetween, { paddingVertical: 6 }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 13, fontWeight: '600' }}>{u.filename}</Text>
+            <Text style={styles.mono}>{u.first_period} to {u.last_period} · {u.rows} lines · {npr(u.revenue)} · by {u.uploaded_by} {String(u.uploaded_at).replace('T', ' ').slice(0, 16)}</Text>
+          </View>
+          <Button title="Remove" tone="ghost" small onPress={() => onRemove(u)} />
+        </View>
+      ))}
+      {!uploads.length && <Text style={styles.empty}>Nothing uploaded yet.</Text>}
+      <CalendarModal
+        visible={calendar}
+        title="OBS start date"
+        value={c?.date || todayString()}
+        onSelect={(value) => { setCalendar(false); setCutover(value); }}
+        onClose={() => setCalendar(false)}
       />
     </Card>
   );

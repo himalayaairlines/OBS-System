@@ -155,6 +155,7 @@ export default function CompareScreen({ user, online }) {
       {a && b && (
         <>
           <HeadlineDuel a={a} b={b} labels={labels} wide={wide} />
+          <SourcesNote a={a} b={b} labels={labels} />
 
           {topic === 'overview' && (
             <>
@@ -166,9 +167,12 @@ export default function CompareScreen({ user, online }) {
                   views={[['change', '% change'], ['score', 'Scorecard'], ['side', 'Side by side']]}
                   render={(view) => {
                     const rows = kpiRows(a, b);
+                    const both = rows.filter((r) => r.a != null && r.b != null);
+                    const skipped = rows.length - both.length;
+                    const note = skipped ? <Text style={[styles.mono, { marginTop: 8 }]}>{skipped} figure(s) are not known for one period (shown as — in the scorecard), so they are left out here.</Text> : null;
                     if (view === 'score') return <Scorecard rows={rows} />;
-                    if (view === 'side') return <CompareBars perRow labels={['A', 'B']} rows={rows} />;
-                    return <ChangeChart rows={rows} percent limit={20} />;
+                    if (view === 'side') return <>{<CompareBars perRow labels={['A', 'B']} rows={both} />}{note}</>;
+                    return <>{<ChangeChart rows={both} percent limit={20} />}{note}</>;
                   }}
                 />
               </Reveal>
@@ -186,7 +190,7 @@ export default function CompareScreen({ user, online }) {
               <TrendCard a={a} b={b} mode={mode} labels={labels} />
               <ChartCard
                 title="By day of the week"
-                description="Which weekdays sell best, A beside B."
+                description={hasManual(a, b) ? 'Which weekdays sell best, A beside B. OBS days only: the manual records are kept per month, not per day.' : 'Which weekdays sell best, A beside B.'}
                 views={[['revenue', 'Revenue'], ['rpp', 'RPP'], ['flights', 'Flights']]}
                 render={(view) => (
                   <GroupedColumnChart
@@ -208,9 +212,9 @@ export default function CompareScreen({ user, online }) {
                   {[['A', a, COMPARE_COLORS.a, labels[0]], ['B', b, COMPARE_COLORS.b, labels[1]]].map(([k, p, color, l]) => (
                     <View key={k} style={{ flex: 1, minWidth: 240, padding: 12, borderRadius: 12, backgroundColor: COLORS.surfaceAlt, borderTopWidth: 4, borderTopColor: color }}>
                       <Text style={{ fontSize: 13, fontWeight: '700', color }}>{l}</Text>
-                      <Text style={{ fontSize: 26, fontWeight: '800', color: COLORS.text, marginTop: 4 }}>{money(p.rpp)}</Text>
-                      <Text style={styles.mono}>RPP · target {money(p.target_rpp)} · {p.achievement}%</Text>
-                      <View style={{ marginVertical: 8 }}><ProgressBar value={p.rpp} max={p.target_rpp} /></View>
+                      <Text style={{ fontSize: 26, fontWeight: '800', color: COLORS.text, marginTop: 4 }}>{known(p, 'rpp') ? money(p.rpp) : 'Passengers not recorded'}</Text>
+                      <Text style={styles.mono}>RPP · target {money(p.target_rpp)}{known(p, 'rpp') ? ` · ${p.achievement}%` : ''}</Text>
+                      {known(p, 'rpp') && <View style={{ marginVertical: 8 }}><ProgressBar value={p.rpp} max={p.target_rpp} /></View>}
                       {p.target_revenue != null && (
                         <>
                           <Text style={styles.mono}>Revenue {money(p.revenue)} of target {money(p.target_revenue)} · {p.revenue_achievement}%</Text>
@@ -218,7 +222,7 @@ export default function CompareScreen({ user, online }) {
                         </>
                       )}
                       <Text style={[styles.mono, { marginTop: 6 }]}>
-                        {p.rpp >= p.target_rpp ? `Ahead by ${money(p.rpp - p.target_rpp)} per passenger` : `Short by ${money(p.target_rpp - p.rpp)} per passenger`}
+                        {!known(p, 'rpp') ? 'Add the passengers of the manual months to see RPP against target.' : p.rpp >= p.target_rpp ? `Ahead by ${money(p.rpp - p.target_rpp)} per passenger` : `Short by ${money(p.target_rpp - p.rpp)} per passenger`}
                       </Text>
                     </View>
                   ))}
@@ -229,7 +233,7 @@ export default function CompareScreen({ user, online }) {
                 <GroupedColumnChart
                   labels={labels}
                   rows={[
-                    { label: 'RPP achieved', a: a.rpp, b: b.rpp },
+                    { label: 'RPP achieved', a: kv(a, 'rpp') || 0, b: kv(b, 'rpp') || 0 },
                     { label: 'RPP target', a: a.target_rpp, b: b.target_rpp },
                   ]}
                   format={compact}
@@ -245,7 +249,7 @@ export default function CompareScreen({ user, online }) {
             <Reveal index={1}>
               <CategoryCard
                 title="Routes"
-                description="Both directions together (KTM-DOH-KTM shows as DOH)."
+                description={`Both directions together (KTM-DOH-KTM shows as DOH).${hasManual(a, b) ? ' OBS flights only: the manual records have no routes.' : ''}`}
                 labels={labels}
                 metrics={[['revenue', 'Revenue', money], ['rpp', 'RPP', money], ['passengers', 'Passengers', compact], ['flights', 'Flights', (v) => String(v)]]}
                 rowsFor={(m) => union(a.stations, b.stations, (x) => x.station, (x) => x[m])}
@@ -271,7 +275,7 @@ export default function CompareScreen({ user, online }) {
             <Reveal index={1}>
               <CategoryCard
                 title="Crew performance"
-                description="Sales each crew member recorded on their own login (top 15)."
+                description={`Sales each crew member recorded on their own login (top 15).${hasManual(a, b) ? ' OBS only: the manual records have no crew detail.' : ''}`}
                 labels={labels}
                 metrics={[['revenue', 'Revenue', money], ['units', 'Units', compact], ['transactions', 'Transactions', compact], ['flights', 'Flights', (v) => String(v)]]}
                 rowsFor={(m) => union(a.crew, b.crew, (c) => `${c.name} (${c.crew_code})`, (c) => c[m]).slice(0, 15)}
@@ -311,7 +315,7 @@ export default function CompareScreen({ user, online }) {
             <Reveal index={1}>
               <CategoryCard
                 title="Payment currencies"
-                description="What passengers paid in, as NPR value."
+                description={`What passengers paid in, as NPR value.${hasManual(a, b) ? ' OBS only: the manual records have no currency detail.' : ''}`}
                 labels={labels}
                 metrics={[['revenue', 'NPR value', money], ['transactions', 'Transactions', compact]]}
                 rowsFor={(m) => union(a.currencies, b.currencies, (c) => c.currency, (c) => c[m])}
@@ -369,17 +373,20 @@ export default function CompareScreen({ user, online }) {
 /* 7.19: chart cards                                                   */
 /* ------------------------------------------------------------------ */
 function kpiRows(a, b) {
+  const m = hasManual(a, b);
+  const obs = m ? ' (OBS only)' : '';
+  const row = (label, key, format) => ({ label, a: kv(a, key), b: kv(b, key), format });
   return [
-    { label: 'Revenue', a: a.revenue, b: b.revenue, format: money },
-    { label: 'Revenue per passenger (RPP)', a: a.rpp, b: b.rpp, format: money },
-    { label: 'Passengers', a: a.passengers, b: b.passengers, format: compact },
-    { label: 'Flights', a: a.flights, b: b.flights, format: (v) => String(Math.round(v)) },
-    { label: 'Units sold', a: a.units, b: b.units, format: compact },
-    { label: 'Transactions', a: a.transactions, b: b.transactions, format: compact },
-    { label: 'Average basket', a: a.basket, b: b.basket, format: money },
-    { label: 'Revenue per flight', a: a.revenue_per_flight, b: b.revenue_per_flight, format: money },
-    { label: 'Gross margin', a: a.margin, b: b.margin, format: money },
-    { label: 'Crew commission', a: a.commission, b: b.commission, format: money },
+    row('Revenue', 'revenue', money),
+    row('Revenue per passenger (RPP)', 'rpp', money),
+    row('Passengers', 'passengers', compact),
+    row(m ? 'Flights (where known)' : 'Flights', 'flights', (v) => String(Math.round(v))),
+    row('Units sold', 'units', compact),
+    row(`Transactions${obs}`, 'transactions', compact),
+    row(`Average basket${obs}`, 'basket', money),
+    row('Revenue per flight', 'revenue_per_flight', money),
+    row('Gross margin', 'margin', money),
+    row(`Crew commission${obs}`, 'commission', money),
   ];
 }
 
@@ -489,19 +496,21 @@ function Scorecard({ rows }) {
         <Text style={[score.head, { flex: 0.8 }]}>Change</Text>
       </View>
       {rows.map((r, i) => {
+        const unknown = r.a == null || r.b == null;
         const av = Number(r.a) || 0; const bv = Number(r.b) || 0;
-        const ch = pct(av, bv);
-        const tone = ch > 0.05 ? COLORS.success : ch < -0.05 ? COLORS.danger : COLORS.muted;
-        const f = r.format || compact;
+        const ch = unknown ? 0 : pct(av, bv);
+        const tone = unknown ? COLORS.muted : ch > 0.05 ? COLORS.success : ch < -0.05 ? COLORS.danger : COLORS.muted;
+        const f0 = r.format || compact;
+        const f = (v, side) => (side == null ? '—' : f0(v));
         return (
           <View key={r.label} style={[styles.row, { paddingVertical: 9, alignItems: 'center', backgroundColor: i % 2 ? COLORS.surfaceAlt : 'transparent', borderRadius: 6, paddingHorizontal: 4 }]}>
             <Text style={[score.cell, { flex: 1.6, textAlign: 'left', fontWeight: '600' }]} numberOfLines={1}>{r.label}</Text>
-            <Text style={[score.cell, { fontWeight: '700' }]} numberOfLines={1}>{f(av)}</Text>
-            <Text style={score.cell} numberOfLines={1}>{f(bv)}</Text>
-            <Text style={[score.cell, { color: tone }]} numberOfLines={1}>{av - bv >= 0 ? '+' : '−'}{f(Math.abs(av - bv))}</Text>
+            <Text style={[score.cell, { fontWeight: '700' }]} numberOfLines={1}>{f(av, r.a)}</Text>
+            <Text style={score.cell} numberOfLines={1}>{f(bv, r.b)}</Text>
+            <Text style={[score.cell, { color: tone }]} numberOfLines={1}>{unknown ? '—' : `${av - bv >= 0 ? '+' : '−'}${f0(Math.abs(av - bv))}`}</Text>
             <View style={{ flex: 0.8, alignItems: 'flex-end' }}>
               <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: ch > 0.05 ? 'rgba(18,128,92,0.12)' : ch < -0.05 ? 'rgba(194,37,37,0.12)' : COLORS.surfaceAlt }}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: tone }}>{ch > 0.05 ? '▲' : ch < -0.05 ? '▼' : '●'} {Math.abs(ch).toFixed(1)}%</Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: tone }}>{unknown ? 'n/a' : `${ch > 0.05 ? '▲' : ch < -0.05 ? '▼' : '●'} ${Math.abs(ch).toFixed(1)}%`}</Text>
               </View>
             </View>
           </View>
@@ -524,7 +533,8 @@ function Findings({ a, b }) {
     return `${label} is ${ch > 0 ? 'up' : 'down'} ${Math.abs(ch).toFixed(1)}%: ${fmt(va)} against ${fmt(vb)}.`;
   };
   notes.push({ up: a.revenue >= b.revenue, text: say('Revenue', a.revenue, b.revenue, money) });
-  notes.push({ up: a.rpp >= b.rpp, text: say('Revenue per passenger', a.rpp, b.rpp, money) });
+  if (known(a, 'rpp') && known(b, 'rpp')) notes.push({ up: a.rpp >= b.rpp, text: say('Revenue per passenger', a.rpp, b.rpp, money) });
+  else notes.push({ up: false, text: 'Revenue per passenger cannot be compared: passenger numbers are missing for a manual period. The administrator can add them on the Revenue Dashboard (Manual records).' });
   const movers = (listA, listB, key, label) => {
     const rows = union(listA, listB, key, (x) => x.revenue).map((r) => ({ ...r, d: r.a - r.b })).filter((r) => Math.abs(r.d) > 0.5);
     if (!rows.length) return;
@@ -535,7 +545,7 @@ function Findings({ a, b }) {
   };
   movers(a.stations, b.stations, (x) => x.station, 'routes');
   movers(a.products, b.products, (x) => x.name, 'products');
-  if (a.target_rpp) notes.push({ up: a.rpp >= a.target_rpp, text: `A is at ${a.achievement}% of its RPP target (${money(a.target_rpp)}).` });
+  if (a.target_rpp && known(a, 'rpp')) notes.push({ up: a.rpp >= a.target_rpp, text: `A is at ${a.achievement}% of its RPP target (${money(a.target_rpp)}).` });
   return (
     <Card>
       <SectionTitle title="Key findings" description="What changed from B to A, in short." />
@@ -547,6 +557,47 @@ function Findings({ a, b }) {
           <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: COLORS.text }}>{n.text}</Text>
         </View>
       ))}
+    </Card>
+  );
+}
+
+/* 7.19: a figure the period does not have (no passengers recorded for the
+   manual months, no transactions before OBS) is unknown, not zero, so it is
+   shown as "—" and left out of the changes. */
+const manualOnly = (p) => Number(p?.sources?.manual_revenue || 0) > 0 && !Number(p?.sources?.obs_revenue || 0);
+function known(p, key) {
+  if (!p) return false;
+  if (key === 'passengers' || key === 'rpp' || key === 'achievement') return Number(p.passengers || 0) > 0;
+  if (key === 'flights' || key === 'revenue_per_flight') return Number(p.flights || 0) > 0 || !Number(p?.sources?.manual_revenue || 0);
+  if (key === 'transactions' || key === 'basket' || key === 'commission') return !manualOnly(p);
+  return true;
+}
+const kv = (p, key) => (known(p, key) ? p[key] : null);
+const hasManual = (a, b) => Number(a?.sources?.manual_revenue || 0) > 0 || Number(b?.sources?.manual_revenue || 0) > 0;
+
+/** 7.19: which part of each period comes from the manual records (before OBS). */
+function SourcesNote({ a, b, labels }) {
+  if (!hasManual(a, b)) return null;
+  const line = (p, label, color) => {
+    const s = p.sources || {};
+    const manual = Number(s.manual_revenue || 0);
+    return (
+      <View style={[styles.row, { gap: 8, alignItems: 'flex-start', paddingVertical: 3 }]}>
+        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: color, marginTop: 4 }} />
+        <Text style={{ flex: 1, fontSize: 13, color: COLORS.text }}>
+          <Text style={{ fontWeight: '700' }}>{label}: </Text>
+          {manual > 0 ? `${money(manual)} from the manual records (${s.manual_from} to ${s.manual_to})${s.obs_revenue ? ` + ${money(s.obs_revenue)} from OBS` : ''}` : 'OBS only'}
+          {s.estimated ? ' · part of a manual period, counted by days' : ''}
+          {(s.pax_missing || []).length ? ` · passengers missing for ${s.pax_missing.length} manual period(s), so RPP uses only the sales with known passengers` : ''}
+        </Text>
+      </View>
+    );
+  };
+  return (
+    <Card>
+      <SectionTitle title="Where the figures come from" description={`Sales before ${a.sources?.cutover || b.sources?.cutover} come from the manual consumption report; from then on from OBS. Daily lines show a manual period's average per day.`} />
+      {line(a, labels[0], COMPARE_COLORS.a)}
+      {line(b, labels[1], COMPARE_COLORS.b)}
     </Card>
   );
 }
@@ -567,15 +618,18 @@ function union(listA = [], listB = [], key, value) {
 function HeadlineDuel({ a, b, labels, wide }) {
   const items = [
     ['Revenue', a.revenue, b.revenue, npr],
-    ['RPP', a.rpp, b.rpp, npr],
-    ['Passengers', a.passengers, b.passengers, compact],
-    ['Flights', a.flights, b.flights, (v) => String(v)],
+    ['RPP', kv(a, 'rpp'), kv(b, 'rpp'), npr],
+    ['Passengers', kv(a, 'passengers'), kv(b, 'passengers'), compact],
+    ['Flights', kv(a, 'flights'), kv(b, 'flights'), (v) => String(v)],
   ];
   return (
     <View style={[styles.row, { gap: 12, flexWrap: 'wrap', marginBottom: 12 }]}>
-      {items.map(([label, va, vb, fmt], i) => {
-        const change = pct(va, vb);
-        const up = change > 0.05; const down = change < -0.05;
+      {items.map(([label, va0, vb0, fmt0], i) => {
+        const unknown = va0 == null || vb0 == null;
+        const va = Number(va0) || 0; const vb = Number(vb0) || 0;
+        const fmt = (v, raw) => (raw == null ? 'not recorded' : fmt0(v));
+        const change = unknown ? 0 : pct(va, vb);
+        const up = !unknown && change > 0.05; const down = !unknown && change < -0.05;
         return (
           <Reveal key={label} index={i} style={{ flexGrow: 1, flexBasis: wide ? 200 : 120, minWidth: wide ? 160 : 120 }}>
             <View style={{
@@ -584,15 +638,15 @@ function HeadlineDuel({ a, b, labels, wide }) {
             }}
             >
               <Text style={{ fontSize: 12, color: '#B9CCE3', fontWeight: '600', letterSpacing: 0.4 }}>{label.toUpperCase()}</Text>
-              <Text style={{ fontSize: wide ? 22 : 17, color: '#FFFFFF', fontWeight: '800', marginTop: 4 }} numberOfLines={1} adjustsFontSizeToFit>{fmt(va)}</Text>
-              <Text style={{ fontSize: 12, color: '#D7E3F1', marginTop: 2 }} numberOfLines={1}>B: {fmt(vb)}</Text>
+              <Text style={{ fontSize: wide ? 22 : 17, color: '#FFFFFF', fontWeight: '800', marginTop: 4 }} numberOfLines={1} adjustsFontSizeToFit>{fmt(va, va0)}</Text>
+              <Text style={{ fontSize: 12, color: '#D7E3F1', marginTop: 2 }} numberOfLines={1}>B: {fmt(vb, vb0)}</Text>
               <View style={{
                 alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999,
                 backgroundColor: up ? 'rgba(52,199,123,0.22)' : down ? 'rgba(255,107,94,0.22)' : 'rgba(255,255,255,0.12)',
               }}
               >
                 <Text style={{ fontSize: 12, fontWeight: '800', color: up ? '#7BE3A8' : down ? '#FFB1A8' : '#E3ECF7' }}>
-                  {up ? '▲' : down ? '▼' : '●'} {Math.abs(change).toFixed(1)}%
+                  {unknown ? 'n/a' : `${up ? '▲' : down ? '▼' : '●'} ${Math.abs(change).toFixed(1)}%`}
                 </Text>
               </View>
             </View>

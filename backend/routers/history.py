@@ -284,3 +284,319 @@ def history_summary(year: int | None = None, month: int | None = None, user: dic
         }
     finally:
         connection.close()
+
+
+# --------------------------------------------------------------------------- #
+# 7.19: the manual records are part of the sales, not a second dashboard
+# --------------------------------------------------------------------------- #
+# Before OBS went live, sales were kept by hand in the monthly consumption
+# report. From 7.19 those figures are simply the sales of their days: the
+# Revenue Dashboard and the comparison add them to the OBS figures. One date,
+# the "OBS start date", divides the two so nothing is counted twice: days
+# before it come from the manual records, days from it on come from OBS. By
+# default it is the day after the last manual period; the administrator can
+# move it.
+#
+# The manual records carry no passenger numbers, so RPP for those periods
+# needs PAX: the administrator enters the passengers (and, if known, flights)
+# of each manual period. Until then the period's revenue counts, but RPP and
+# the RPP target use only the periods whose passengers are known.
+
+import calendar as _cal
+import difflib as _difflib
+from datetime import timedelta as _td
+
+from pydantic import BaseModel as _BM, Field as _F
+
+PAX_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sales_history_pax (
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    passengers INTEGER,
+    flights INTEGER,
+    updated_by TEXT,
+    updated_at TEXT,
+    PRIMARY KEY (period_start, period_end)
+);
+"""
+
+
+def initialize_history_pax(connection):
+    connection.executescript(PAX_SCHEMA)
+    connection.commit()
+
+
+def _has_history(connection) -> bool:
+    try:
+        return bool(connection.execute("SELECT 1 FROM sales_history LIMIT 1").fetchone())
+    except Exception:  # noqa: BLE001 - table not created yet
+        return False
+
+
+def cutover_info(connection) -> dict:
+    """{date, auto, last_manual, first_manual}; date is None without manual records."""
+    if not _has_history(connection):
+        return {"date": None, "auto": True, "first_manual": None, "last_manual": None}
+    row = connection.execute("SELECT MIN(period_start) a, MAX(period_end) b FROM sales_history").fetchone()
+    auto = (date.fromisoformat(row["b"]) + _td(days=1)).isoformat()
+    setting = connection.execute("SELECT value FROM app_settings WHERE key='history_cutover'").fetchone()
+    value = setting["value"] if setting and setting["value"] else None
+    return {"date": value or auto, "auto": not value, "auto_date": auto,
+            "first_manual": row["a"], "last_manual": row["b"]}
+
+
+def cutover(connection):
+    return cutover_info(connection)["date"]
+
+
+def live_condition(connection, column="f.flight_date"):
+    """SQL fragment keeping OBS sales on and after the start date (or none)."""
+    c = cutover(connection)
+    return (f"{column}>=?", [c]) if c else (None, [])
+
+
+def _norm(name):
+    # "(500 ml)" is a size and goes; "(Current)" names the product and stays.
+    s = re.sub(r"\(\s*([\d.]+\s*[a-z]*)\s*\)", " ", str(name or "").lower())
+    s = re.sub(r"\b\d+\s*(ml|gm|gms|g|ltr|l|cl|pcs?)\b", " ", s)
+    s = re.sub(r"[^a-z0-9& ]", " ", s)
+    s = re.sub(r"\b(can|salted|pack|bottle|pet)\b", " ", s)
+    return " ".join(s.split())
+
+
+def _display(name):
+    """'Layers (40 gms)' and 'Layers' are one product: drop the size and tidy."""
+    s = re.sub(r"\(\s*[\d.]+\s*[A-Za-z]*\s*\)", " ", str(name or ""))
+    return " ".join(s.split()) or str(name or "").strip()
+
+
+def product_matcher(connection):
+    """Manual product name -> the OBS product it is, where it clearly is one."""
+    products = [dict(r) for r in connection.execute("SELECT id, product_name, category FROM products")]
+    keyed = [(p, _norm(p["product_name"])) for p in products]
+
+    def match(name):
+        n = _norm(name)
+        if not n:
+            return None
+        for p, k in keyed:
+            if k == n:
+                return p
+        words = set(n.split())
+        for p, k in keyed:
+            kw = set(k.split())
+            if words and kw and (words <= kw or kw <= words) and len(words & kw) >= 1 and \
+                    (len(words) > 1 or len(kw) == 1 or len(n) >= 5):
+                return p
+        best, score = None, 0.0
+        for p, k in keyed:
+            r = _difflib.SequenceMatcher(None, n, k).ratio()
+            if r > score:
+                best, score = p, r
+        return best if score >= 0.86 else None
+    return match
+
+
+def history_slice(connection, start=None, end=None):
+    """Manual-record sales for the days [start, end] that are before the OBS
+    start date. A period only partly inside is counted by its share of days
+    (and marked as an estimate)."""
+    empty = {"available": False, "revenue": 0.0, "cost": 0.0, "units": 0, "passengers": 0, "flights": 0,
+             "pax_revenue": 0.0, "flights_revenue": 0.0, "estimated": False, "periods": [], "pax_missing": [], "products": {},
+             "daily": {}, "monthly": {}, "first": None, "last": None}
+    if not _has_history(connection):
+        return empty
+    c = cutover(connection)
+    lo = date.fromisoformat(start) if start else date(1900, 1, 1)
+    hi = date.fromisoformat(end) if end else date(2999, 12, 31)
+    if c:
+        hi = min(hi, date.fromisoformat(c) - _td(days=1))
+    if hi < lo:
+        return empty
+    periods = [dict(r) for r in connection.execute(
+        """SELECT h.period_start, h.period_end, MIN(h.sheet) sheet, SUM(h.revenue) revenue, SUM(h.total_cost) cost,
+                  SUM(h.quantity) units, p.passengers, p.flights
+           FROM sales_history h LEFT JOIN sales_history_pax p
+             ON p.period_start=h.period_start AND p.period_end=h.period_end
+           WHERE h.period_start<=? AND h.period_end>=?
+           GROUP BY h.period_start, h.period_end ORDER BY h.period_start""", (hi.isoformat(), lo.isoformat()))]
+    if not periods:
+        return empty
+    out = dict(empty, available=True, periods=[], products={}, daily={}, monthly={}, pax_missing=[])
+    match = product_matcher(connection)
+    for p in periods:
+        ps, pe = date.fromisoformat(p["period_start"]), date.fromisoformat(p["period_end"])
+        a, b = max(ps, lo), min(pe, hi)
+        used = (b - a).days + 1
+        total_days = (pe - ps).days + 1
+        f = used / total_days
+        rev, cost = float(p["revenue"] or 0) * f, float(p["cost"] or 0) * f
+        units = int(p["units"] or 0) * f
+        pax = p["passengers"]
+        entry = {"period_start": p["period_start"], "period_end": p["period_end"], "sheet": p["sheet"],
+                 "from": a.isoformat(), "to": b.isoformat(), "share": round(f, 4), "estimated": f < 0.9999,
+                 "revenue": round(rev, 2), "cost": round(cost, 2), "units": round(units),
+                 "passengers": round(pax * f) if pax is not None else None,
+                 "flights": round(p["flights"] * f) if p["flights"] is not None else None}
+        out["periods"].append(entry)
+        out["revenue"] += rev
+        out["cost"] += cost
+        out["units"] += units
+        out["estimated"] = out["estimated"] or entry["estimated"]
+        if pax is not None:
+            out["passengers"] += pax * f
+            out["pax_revenue"] += rev
+        else:
+            out["pax_missing"].append(f"{p['period_start']} to {p['period_end']}")
+        if p["flights"] is not None:
+            out["flights"] += p["flights"] * f
+            out["flights_revenue"] += rev
+        # Spread over its days: exact per month, an even average per day.
+        per_day = float(p["revenue"] or 0) / total_days
+        pax_day = (pax / total_days) if pax is not None else None
+        d = a
+        while d <= b:
+            key = d.isoformat()
+            out["daily"][key] = out["daily"].get(key, 0.0) + per_day
+            m = out["monthly"].setdefault(key[:7], {"revenue": 0.0, "cost": 0.0, "units": 0.0, "passengers": 0.0,
+                                                    "pax_revenue": 0.0, "flights": 0.0, "days": 0, "pax_known": True})
+            m["revenue"] += per_day
+            m["cost"] += float(p["cost"] or 0) / total_days
+            m["units"] += int(p["units"] or 0) / total_days
+            m["days"] += 1
+            if pax_day is not None:
+                m["passengers"] += pax_day
+                m["pax_revenue"] += per_day
+            else:
+                m["pax_known"] = False
+            if p["flights"] is not None:
+                m["flights"] += p["flights"] / total_days
+            d += _td(days=1)
+        for line in connection.execute(
+                "SELECT product_name, SUM(quantity) q, SUM(revenue) r, SUM(total_cost) c FROM sales_history "
+                "WHERE period_start=? AND period_end=? GROUP BY product_name", (p["period_start"], p["period_end"])):
+            hit = match(line["product_name"])
+            key = hit["product_name"] if hit else _display(line["product_name"])
+            prod = out["products"].setdefault(key, {"product_name": key, "product_id": hit["id"] if hit else None,
+                                                    "category": hit["category"] if hit else "Manual record",
+                                                    "units": 0.0, "revenue": 0.0, "cost": 0.0,
+                                                    "names": set()})
+            prod["units"] += (line["q"] or 0) * f
+            prod["revenue"] += float(line["r"] or 0) * f
+            prod["cost"] += float(line["c"] or 0) * f
+            prod["names"].add(line["product_name"].strip())
+    out["first"], out["last"] = out["periods"][0]["from"], out["periods"][-1]["to"]
+    for k in ("revenue", "cost", "pax_revenue", "flights_revenue"):
+        out[k] = round(out[k], 2)
+    out["units"] = round(out["units"])
+    out["passengers"] = round(out["passengers"])
+    out["flights"] = round(out["flights"])
+    for prod in out["products"].values():
+        prod["units"] = round(prod["units"])
+        prod["revenue"] = round(prod["revenue"], 2)
+        prod["cost"] = round(prod["cost"], 2)
+        prod["names"] = sorted(prod["names"])
+    return out
+
+
+def merge_products(live, hist_products):
+    """Add the manual-record product sales to the OBS product list."""
+    by_id = {p.get("product_id"): p for p in live if p.get("product_id") is not None}
+    by_name = {str(p.get("product_name")).lower(): p for p in live}
+    out = [dict(p, manual_revenue=0.0, manual_units=0) for p in live]
+    index = {id(p): i for i, p in enumerate(live)}
+    for h in hist_products.values():
+        target = by_id.get(h["product_id"]) if h["product_id"] is not None else by_name.get(h["product_name"].lower())
+        if target is not None:
+            row = out[index[id(target)]]
+            row["units"] = int(row.get("units") or 0) + h["units"]
+            row["revenue"] = round(float(row.get("revenue") or 0) + h["revenue"], 2)
+            row["margin"] = round(float(row.get("margin") or 0) + h["revenue"] - h["cost"], 2)
+            row["manual_revenue"] = round(row["manual_revenue"] + h["revenue"], 2)
+            row["manual_units"] += h["units"]
+        else:
+            out.append({"product_id": None, "product_name": h["product_name"], "category": h["category"],
+                        "units": h["units"], "revenue": h["revenue"], "margin": round(h["revenue"] - h["cost"], 2),
+                        "manual_revenue": h["revenue"], "manual_units": h["units"]})
+    return sorted(out, key=lambda p: -float(p.get("revenue") or 0))
+
+
+# ------------------------- administrator: settings ------------------------- #
+class CutoverIn(_BM):
+    date: str | None = _F(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+@router.get("/sales-history/setup")
+def history_setup(user: dict = Depends(requires("dashboard"))):
+    """The manual periods with their passengers, and the OBS start date."""
+    connection = get_connection()
+    try:
+        periods = [dict(r) for r in connection.execute(
+            """SELECT h.period_start, h.period_end, MIN(h.sheet) sheet, ROUND(SUM(h.revenue),2) revenue,
+                      ROUND(SUM(h.total_cost),2) cost, SUM(h.quantity) units, COUNT(*) lines,
+                      p.passengers, p.flights, p.updated_by, p.updated_at
+               FROM sales_history h LEFT JOIN sales_history_pax p
+                 ON p.period_start=h.period_start AND p.period_end=h.period_end
+               GROUP BY h.period_start, h.period_end ORDER BY h.period_start""")]
+        info = cutover_info(connection)
+    finally:
+        connection.close()
+    for p in periods:
+        p["rpp"] = round(p["revenue"] / p["passengers"], 2) if p["passengers"] else None
+    return {"cutover": info, "periods": periods}
+
+
+@router.put("/sales-history/cutover")
+def set_cutover(data: CutoverIn, user: dict = Depends(requires("users"))):
+    if data.date:
+        try:
+            date.fromisoformat(data.date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Enter a valid date.")
+    connection = get_connection()
+    try:
+        connection.execute(
+            """INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES ('history_cutover',?,?,?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+            (data.date or "", user["employee_id"], datetime.now().replace(microsecond=0).isoformat()))
+        connection.commit()
+        info = cutover_info(connection)
+    finally:
+        connection.close()
+    log_action(user, "DASHBOARD", "HISTORY_CUTOVER",
+               f"OBS start date set to {info['date']}" + (" (automatic)" if info["auto"] else "") + ".", "app_settings", None)
+    return info
+
+
+class PaxIn(_BM):
+    period_start: str = _F(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    period_end: str = _F(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    passengers: int | None = _F(default=None, ge=0, le=10_000_000)
+    flights: int | None = _F(default=None, ge=0, le=100_000)
+
+
+@router.put("/sales-history/pax")
+def set_history_pax(data: PaxIn, user: dict = Depends(requires("users"))):
+    connection = get_connection()
+    try:
+        if not connection.execute("SELECT 1 FROM sales_history WHERE period_start=? AND period_end=?",
+                                  (data.period_start, data.period_end)).fetchone():
+            raise HTTPException(status_code=404, detail="No manual records for that period.")
+        if data.passengers is None and data.flights is None:
+            connection.execute("DELETE FROM sales_history_pax WHERE period_start=? AND period_end=?",
+                               (data.period_start, data.period_end))
+        else:
+            connection.execute(
+                """INSERT INTO sales_history_pax(period_start,period_end,passengers,flights,updated_by,updated_at)
+                   VALUES (?,?,?,?,?,?) ON CONFLICT(period_start,period_end) DO UPDATE SET
+                   passengers=excluded.passengers, flights=excluded.flights, updated_by=excluded.updated_by,
+                   updated_at=excluded.updated_at""",
+                (data.period_start, data.period_end, data.passengers, data.flights, user["employee_id"],
+                 datetime.now().replace(microsecond=0).isoformat()))
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "DASHBOARD", "HISTORY_PAX",
+               f"Manual period {data.period_start} to {data.period_end}: passengers {data.passengers}, flights {data.flights}.",
+               "sales_history_pax", None)
+    return {"ok": True}

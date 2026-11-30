@@ -27,6 +27,12 @@ router = APIRouter(tags=["analytics"])
 TARGET_RPP = 270.0  # NPR of onboard revenue per passenger
 
 
+def _live_condition(connection):
+    """7.19: (sql, params) keeping OBS flights on and after the OBS start date."""
+    from routers.history import live_condition
+    return live_condition(connection)
+
+
 def _flight_conditions(year, month, day, destination=None, direction=None):
     conditions, params = date_filters(year, month, day, "f.flight_date")
     if destination:
@@ -45,10 +51,17 @@ def _flight_conditions(year, month, day, destination=None, direction=None):
 def dashboard(year: int | None = None, month: int | None = None, day: int | None = None,
               destination: str | None = None, user: dict = Depends(requires("dashboard"))):
     conditions, params = _flight_conditions(year, month, day, destination)
-    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
     connection = get_connection()
     try:
+        # 7.19: OBS sales count from the OBS start date; the days before it
+        # come from the manual records (routers/history.py).
+        from routers.history import cutover_info, history_slice
+        live_cond, live_params = _live_condition(connection)
+        if live_cond:
+            conditions = conditions + [live_cond]
+            params = params + live_params
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         flight_rows = connection.execute(
             f"""SELECT f.id, f.flight_number, f.flight_date, f.origin, f.destination,
                        f.direction, f.aircraft, f.passengers, d.label AS duty_group_label,
@@ -158,6 +171,8 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
             else:
                 py, pm, pdd = y - 1, None, None
             pc, pp = _flight_conditions(py, pm, pdd, destination)
+            if live_cond:
+                pc, pp = pc + [live_cond], pp + live_params
             pwhere = ("WHERE " + " AND ".join(pc)) if pc else ""
             trend_prev = [{"day": r["day"], "revenue": round(float(r["revenue"] or 0), 2)} for r in connection.execute(
                 f"""SELECT f.flight_date AS day,
@@ -196,6 +211,32 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
         except Exception:
             coverage["report_first"] = coverage["report_last"] = None
             coverage["report_uploads"] = 0
+
+        # 7.19: the manual records of the same days are part of the period.
+        start, end = _period_bounds(year, month, day)
+        info = cutover_info(connection)
+        hist = history_slice(connection, start, end) if not destination else history_slice(connection, "2999-01-01", "2999-01-01")
+        hist_prev = None
+        if year and prev_label and not destination:
+            ps, pe = _period_bounds(py, pm, pdd)
+            hist_prev = history_slice(connection, ps, pe)
+        # Month by month for a year (or all time): OBS and manual together.
+        month_live = {}
+        if not month:
+            for r in connection.execute(
+                    f"""SELECT substr(f.flight_date,1,7) AS ym, COUNT(*) AS flights, SUM(f.passengers) AS passengers,
+                               SUM(rev) AS revenue, SUM(units) AS units
+                        FROM (SELECT f.id, f.flight_date, f.passengers,
+                                     COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.npr_amount END),0) AS rev,
+                                     COALESCE(SUM(CASE WHEN s.sale_type='NORMAL' THEN s.quantity END),0) AS units
+                              FROM flights f LEFT JOIN sales s ON s.flight_id=f.id {where} GROUP BY f.id) f
+                        GROUP BY ym""", params):
+                month_live[r["ym"]] = dict(r)
+            month_targets = {}
+            keys = sorted(set(month_live) | set(hist["monthly"]))
+            for ym in keys:
+                y_, m_ = int(ym[:4]), int(ym[5:])
+                month_targets[ym] = targets_for(connection, *_period_bounds(y_, m_, None))
     finally:
         connection.close()
 
@@ -203,6 +244,73 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
     hub = hub_of(flights) if flights else "KTM"
     for f in flights:
         f["station"], f["leg"] = station_of(f, hub)
+
+    # ---- 7.19: OBS + manual records, as one set of figures ----
+    live_revenue, live_pax, live_units = revenue, passengers, units
+    revenue = live_revenue + hist["revenue"]
+    passengers = live_pax + hist["passengers"]
+    units = live_units + hist["units"]
+    rpp_revenue = live_revenue + hist["pax_revenue"]
+    rpp = rpp_revenue / passengers if passengers else 0.0
+    from routers.history import merge_products
+    if hist["products"]:
+        products = merge_products(products, hist["products"])
+    # Trend: by day within a month, by month over a year.
+    by_month_view = not month
+    def _series(live_points, h):
+        acc = {}
+        for pt in live_points:
+            key = pt["day"][:7] if by_month_view else pt["day"]
+            e = acc.setdefault(key, {"day": key, "revenue": 0.0, "manual": 0.0})
+            e["revenue"] += pt["revenue"]
+        if h and h["available"]:
+            src = h["monthly"] if by_month_view else h["daily"]
+            for key, v in src.items():
+                amount = v["revenue"] if by_month_view else v
+                e = acc.setdefault(key, {"day": key, "revenue": 0.0, "manual": 0.0})
+                e["revenue"] += amount
+                e["manual"] += amount
+        return [{"day": k, "revenue": round(v["revenue"], 2), "manual": round(v["manual"], 2)} for k, v in sorted(acc.items())]
+    if by_month_view:
+        trend = _series(trend, hist)
+        trend_prev = _series(trend_prev, hist_prev) if year else []
+    else:
+        trend = _series(trend, hist)
+        trend_prev = _series(trend_prev, hist_prev)
+    months_table = []
+    if by_month_view:
+        for ym in sorted(set(month_live) | set(hist["monthly"])):
+            lv = month_live.get(ym, {})
+            hv = hist["monthly"].get(ym)
+            m_rev = float(lv.get("revenue") or 0) + (hv["revenue"] if hv else 0)
+            m_pax = int(lv.get("passengers") or 0) + (round(hv["passengers"]) if hv else 0)
+            m_rpp_rev = float(lv.get("revenue") or 0) + (hv["pax_revenue"] if hv else 0)
+            t = month_targets[ym]
+            m_rpp = m_rpp_rev / m_pax if m_pax else None
+            source = "manual" if hv and not lv else "obs" if lv and not hv else "both"
+            months_table.append({
+                "month": ym, "source": source, "revenue": round(m_rev, 2),
+                "manual_revenue": round(hv["revenue"], 2) if hv else 0.0,
+                "obs_revenue": round(float(lv.get("revenue") or 0), 2),
+                "units": int(lv.get("units") or 0) + (round(hv["units"]) if hv else 0),
+                "cost": round(hv["cost"], 2) if hv else None,
+                "passengers": m_pax, "pax_complete": not (hv and not hv["pax_known"]),
+                "flights": int(lv.get("flights") or 0) + (round(hv["flights"]) if hv else 0),
+                "rpp": round(m_rpp, 2) if m_rpp is not None else None,
+                "target_rpp": t["target_rpp"], "target_revenue": t["target_revenue"],
+                "achievement": round(m_rpp / t["target_rpp"] * 100, 1) if m_rpp is not None and t["target_rpp"] else None,
+                "revenue_achievement": round(m_rev / t["target_revenue"] * 100, 1) if t["target_revenue"] else None,
+            })
+    sources = {
+        "cutover": info,
+        "manual": {"revenue": hist["revenue"], "units": hist["units"], "passengers": hist["passengers"],
+                   "flights": hist["flights"], "first": hist["first"], "last": hist["last"],
+                   "estimated": hist["estimated"], "pax_missing": hist["pax_missing"],
+                   "periods": len(hist["periods"]), "cost": hist["cost"],
+                   "excluded": "destination" if destination and info["date"] else None},
+        "obs": {"revenue": round(live_revenue, 2), "passengers": live_pax, "units": live_units,
+                "flights": len(flights), "from": info["date"]},
+    }
     return {
         "currency": "NPR",
         "target_rpp": target_rpp,
@@ -217,18 +325,24 @@ def dashboard(year: int | None = None, month: int | None = None, day: int | None
         "passengers": passengers,
         "units": units,
         "transactions": transactions,
-        "basket": round(revenue / transactions, 2) if transactions else 0.0,
+        # Transactions exist for OBS sales only, so the basket is OBS revenue / OBS transactions.
+        "basket": round(live_revenue / transactions, 2) if transactions else 0.0,
         # Commission is reported from the same rate the payroll figure uses, so
         # the dashboard cannot drift from the crew ranking.
         "commission_rate": COMMISSION_RATE,
         "commission_model": COMMISSION_MODEL,
-        "commission_npr": round(revenue * COMMISSION_RATE, 2),
+        # Commission is worked out by OBS for the crew; manual months were paid outside it.
+        "commission_npr": round(live_revenue * COMMISSION_RATE, 2),
         "flight_count": len(flights),
         "flights": flights,
         "products": products,
         "routes": routes,
         "trend": trend,
         "trend_prev": trend_prev, "prev_label": prev_label,
+        "trend_unit": "month" if not month else "day",
+        "months": months_table, "sources": sources,
+        "rpp_basis": "complete" if not hist["pax_missing"] else "partial",
+        "rpp_revenue": round(rpp_revenue, 2),
         "currencies": currencies,
         "destinations": destinations,
     }
@@ -915,6 +1029,11 @@ def period_stats(connection, start, end, station=None):
     if station:
         conditions.append("(f.origin=? OR f.destination=?)")
         params += [station, station]
+    # 7.19: OBS from its start date; the manual records cover the days before.
+    live_cond, live_params = _live_condition(connection)
+    if live_cond:
+        conditions.append(live_cond)
+        params += live_params
     where = "WHERE " + " AND ".join(conditions)
     rows = connection.execute(
         f"""SELECT f.id, f.flight_number, f.flight_date, f.origin, f.destination, f.passengers,
@@ -986,14 +1105,58 @@ def period_stats(connection, start, end, station=None):
             FROM sales s WHERE s.sale_type='NORMAL' AND s.flight_id IN ({scope})
             GROUP BY 1 ORDER BY revenue DESC""", params)]
     target = targets_for(connection, start, end)
-    rpp = revenue / pax if pax else 0.0
+    # ---- 7.19: add the manual records of the same days ----
+    from routers.history import cutover_info, history_slice
+    hist = history_slice(connection, start, end) if not station else history_slice(connection, "2999-01-01", "2999-01-01")
+    live_revenue, live_flights = revenue, len(flights)
+    revenue += hist["revenue"]
+    pax += hist["passengers"]
+    units += hist["units"]
+    cost = float(cost) + hist["cost"]
+    rpp_revenue = live_revenue + hist["pax_revenue"]
+    flights_total = live_flights + hist["flights"]
+    flights_revenue = live_revenue + hist["flights_revenue"]
+    if hist["available"]:
+        for d in series:
+            d["revenue"] = round(d["revenue"] + hist["daily"].get(d["date"], 0.0), 2)
+            d["manual"] = round(hist["daily"].get(d["date"], 0.0), 2)
+            d["rpp"] = round(d["revenue"] / d["passengers"], 2) if d["passengers"] and not d["manual"] else d["rpp"]
+        if span > 400:
+            have = {d["date"] for d in series}
+            for day, v in hist["daily"].items():
+                if day not in have:
+                    series.append({"date": day, "revenue": round(v, 2), "passengers": 0, "flights": 0, "rpp": 0.0, "manual": round(v, 2)})
+            series.sort(key=lambda d: d["date"])
+        months = {m["month"]: m for m in monthly}
+        for ym, hv in hist["monthly"].items():
+            m = months.setdefault(ym, {"month": ym, "revenue": 0.0, "passengers": 0, "flights": 0, "units": 0, "rpp": 0.0})
+            live_m_rev = m["revenue"]
+            m["revenue"] = round(m["revenue"] + hv["revenue"], 2)
+            m["manual"] = round(hv["revenue"], 2)
+            m["passengers"] = m["passengers"] + round(hv["passengers"])
+            m["units"] = m["units"] + round(hv["units"])
+            m["flights"] = m["flights"] + round(hv["flights"])
+            m["rpp"] = round((live_m_rev + hv["pax_revenue"]) / m["passengers"], 2) if m["passengers"] else 0.0
+        monthly = sorted(months.values(), key=lambda m: m["month"])
+        names = {p["name"]: p for p in products}
+        for h in hist["products"].values():
+            p = names.setdefault(h["product_name"], {"name": h["product_name"], "units": 0, "revenue": 0.0})
+            p["units"] = int(p["units"] or 0) + h["units"]
+            p["revenue"] = round(float(p["revenue"] or 0) + h["revenue"], 2)
+        products = sorted(names.values(), key=lambda p: -p["revenue"])[:25]
+    rpp = rpp_revenue / pax if pax else 0.0
+    sources = {"cutover": cutover_info(connection)["date"], "manual_revenue": hist["revenue"], "obs_revenue": round(live_revenue, 2),
+               "manual_from": hist["first"], "manual_to": hist["last"], "estimated": hist["estimated"],
+               "pax_missing": hist["pax_missing"], "manual_excluded": bool(station)}
     return {
         "from": start, "to": end, "days": (_date.fromisoformat(end) - _date.fromisoformat(start)).days + 1,
-        "revenue": round(revenue, 2), "passengers": pax, "rpp": round(rpp, 2), "flights": len(flights),
-        "units": units, "transactions": tx, "basket": round(revenue / tx, 2) if tx else 0.0,
-        "revenue_per_flight": round(revenue / len(flights), 2) if flights else 0.0,
+        "revenue": round(revenue, 2), "passengers": pax, "rpp": round(rpp, 2), "flights": flights_total,
+        "units": units, "transactions": tx, "basket": round(live_revenue / tx, 2) if tx else 0.0,
+        "revenue_per_flight": round(flights_revenue / flights_total, 2) if flights_total else 0.0,
         "cost": round(float(cost), 2), "margin": round(revenue - float(cost), 2),
-        "commission": round(revenue * COMMISSION_RATE, 2),
+        "sources": sources, "rpp_revenue": round(rpp_revenue, 2),
+        # Commission is OBS's (manual months were paid outside it).
+        "commission": round(live_revenue * COMMISSION_RATE, 2),
         "target_rpp": target["target_rpp"], "target_revenue": target["target_revenue"],
         "achievement": round(rpp / target["target_rpp"] * 100, 1) if target["target_rpp"] else 0.0,
         "revenue_achievement": round(revenue / target["target_revenue"] * 100, 1) if target["target_revenue"] else None,

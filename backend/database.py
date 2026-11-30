@@ -1056,6 +1056,8 @@ def initialize_database():
         initialize_menu_chat(connection)
         from routers.history import initialize_sales_history
         initialize_sales_history(connection)
+        from routers.history import initialize_history_pax
+        initialize_history_pax(connection)
         # 7.17: the inventory supervisor role is folded into "inventory".
         connection.execute("UPDATE users SET role='inventory' WHERE role='inventory_supervisor'")
         connection.commit()

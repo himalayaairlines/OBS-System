@@ -91,10 +91,16 @@ def sales_report(year: int | None = None, month: int | None = None, day: int | N
     if destination:
         conditions.append("f.destination=?")
         params.append(destination.strip().upper())
-    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
     connection = get_connection()
     try:
+        # 7.19: the same OBS start date as the dashboard (manual records before it).
+        from routers.history import live_condition
+        live_cond, live_params = live_condition(connection)
+        if live_cond:
+            conditions.append(live_cond)
+            params += live_params
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         sales = connection.execute(
             f"""SELECT s.transaction_id, s.order_ref, f.flight_number, f.flight_date, f.direction,
                        f.origin, f.destination, f.aircraft,
@@ -141,17 +147,22 @@ def sales_report(year: int | None = None, month: int | None = None, day: int | N
         ("Report generated", today_iso()),
         ("Period", period),
         ("Destination filter", destination or "All"),
-        ("Flights", data["flight_count"]),
+        ("Flights (OBS)", data["flight_count"]),
+        ("Flights (manual records, where entered)", ((data.get("sources") or {}).get("manual") or {}).get("flights", 0)),
         ("Passengers", data["passengers"]),
         ("Revenue (NPR)", data["revenue"]),
+        ("  of which manual records (NPR)", ((data.get("sources") or {}).get("manual") or {}).get("revenue", 0)),
+        ("  of which OBS (NPR)", ((data.get("sources") or {}).get("obs") or {}).get("revenue", data["revenue"])),
+        ("OBS figures from (manual records before)", (((data.get("sources") or {}).get("cutover") or {}).get("date") or "no manual records")),
         ("Units sold", data["units"]),
-        ("Transactions", data["transactions"]),
-        ("Average basket (NPR)", data["basket"]),
+        ("Transactions (OBS)", data["transactions"]),
+        ("Average basket, OBS (NPR)", data["basket"]),
         ("Revenue per passenger (NPR)", data["rpp"]),
+        ("RPP based on", "all sales" if data.get("rpp_basis", "complete") == "complete" else "sales with known passengers only"),
         ("Target RPP (NPR)", data["target_rpp"]),
         ("Gap to target (NPR)", data["gap"]),
         ("Target achievement (%)", data["achievement"]),
-        ("Commission pool (NPR)", round(data["revenue"] * COMMISSION_RATE, 2)),
+        ("Commission pool, OBS (NPR)", data.get("commission_npr", round(data["revenue"] * COMMISSION_RATE, 2))),
     ]:
         summary.append([label, value])
     _style(summary, money_columns=("B",))
@@ -178,6 +189,16 @@ def sales_report(year: int | None = None, month: int | None = None, day: int | N
             row["edited_by"], row["edited_at"], row["edit_remarks"],
         ])
     _style(sheet, money_columns=("R", "T", "U", "V"))
+
+    if data.get("months"):
+        months_sheet = workbook.create_sheet("Months")
+        months_sheet.append(["Month", "Source", "Revenue (NPR)", "Manual records (NPR)", "OBS (NPR)", "Units",
+                             "Passengers", "Flights", "RPP (NPR)", "Target RPP (NPR)", "Achievement (%)"])
+        for m in data["months"]:
+            months_sheet.append([m["month"], {"manual": "Manual records", "obs": "OBS", "both": "Manual + OBS"}[m["source"]],
+                                 m["revenue"], m["manual_revenue"], m["obs_revenue"], m["units"], m["passengers"] or None,
+                                 m["flights"] or None, m["rpp"], m["target_rpp"], m["achievement"]])
+        _style(months_sheet, money_columns=("C", "D", "E", "I", "J"))
 
     flights_sheet = workbook.create_sheet("Flights")
     flights_sheet.append([
