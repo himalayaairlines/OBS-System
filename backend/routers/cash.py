@@ -296,6 +296,32 @@ def _differences(block):
     return out
 
 
+def _reconcile(b) -> dict:
+    """Cash reconcile for one crew: (opening - closing) + sales = collection."""
+    opening = float(b.get("float_open_total") or 0)
+    closing = float(b.get("float_close_total") or 0)
+    float_difference = round(opening - closing, 2)
+    sales_npr = round(float((b.get("auto") or {}).get("total_npr") or 0), 2)
+    expected = round(float_difference + sales_npr, 2)
+    collected = round(float(b.get("total_collected") or 0), 2)
+    difference = round(collected - expected, 2)
+    saved = b.get("saved") or {}
+    counted = bool(saved.get("collection"))
+    floats = bool(saved.get("float_open")) and bool(saved.get("float_close"))
+    if not counted:
+        status, reason = "pending", "The cash sales collection has not been counted and saved yet."
+    elif not floats:
+        status, reason = "pending", "The opening and closing floating cash are not both saved yet."
+    elif abs(difference) <= TOLERANCE:
+        status, reason = "match", "Matches."
+    else:
+        status = "mismatch"
+        reason = (f"The cash collected is NPR {abs(difference):,.2f} "
+                  f"{'more' if difference > 0 else 'less'} than (opening - closing) + sales.")
+    return {"opening": opening, "closing": closing, "float_difference": float_difference, "sales_npr": sales_npr,
+            "expected": expected, "collected": collected, "difference": difference, "status": status, "reason": reason}
+
+
 def _render(connection, flight, user):
     sheet = _sheet(connection, flight["id"])
     system = _system_collection(connection, flight["id"])
@@ -328,9 +354,26 @@ def _render(connection, flight, user):
         p["total_collected"] = p["auto"]["total_npr"]
         p["net_cash"] = round(p["total_collected"] - p["commission"], 2)
         p["collected_from"] = "sales"
+    # 7.19: cash reconcile, per crew. (Opening - closing floating cash) is the
+    # float paid out as change; add the sales (every currency at the finance
+    # rate, in NPR) and the result must equal the cash sales collection.
+    for b in blocks + pending:
+        b["reconcile"] = _reconcile(b)
     # Crew who sold but have no block are part of the reconciliation too.
     unblocked = [{"crew_account": a, **v} for a, v in system.items() if a not in have]
+    recs = [b["reconcile"] for b in blocks + pending]
+    reconcile_total = {
+        "float_difference": round(sum(r["float_difference"] for r in recs), 2),
+        "sales_npr": round(sum(r["sales_npr"] for r in recs), 2),
+        "expected": round(sum(r["expected"] for r in recs), 2),
+        "collected": round(sum(r["collected"] for r in recs), 2),
+    }
+    reconcile_total["difference"] = round(reconcile_total["collected"] - reconcile_total["expected"], 2)
+    reconcile_total["status"] = ("pending" if any(r["status"] == "pending" for r in recs) or not recs
+                                 else "match" if abs(reconcile_total["difference"]) <= TOLERANCE and
+                                 all(r["status"] == "match" for r in recs) else "mismatch")
     totals = {
+        "reconcile": reconcile_total,
         "float_open": sum(b["float_open_total"] for b in blocks),
         "float_close": sum(b["float_close_total"] for b in blocks),
         "collected": round(sum(b["total_collected"] for b in blocks + pending), 2),
@@ -348,7 +391,12 @@ def _render(connection, flight, user):
             for key in ("float_open", "float_close"):
                 b[key], b[f"{key}_total"], b[f"{key}_by"], b[f"{key}_at"] = {}, 0, None, None
             b["saved"] = {**b["saved"], "float_open": False, "float_close": False}
+            # Finance sees whether the cash reconciles, not the float behind it.
+            b["reconcile"] = {**b["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None, "difference": None}
+        for p in pending:
+            p["reconcile"] = {**p["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None, "difference": None}
         totals["float_open"] = totals["float_close"] = 0
+        totals["reconcile"] = {**totals["reconcile"], "float_difference": None, "expected": None, "difference": None}
         events = [e for e in events if not any(f'"section": "{s}"' in (e.get("detail") or "") for s in FLOAT_SECTIONS)]
     alerts = [dict(r) for r in connection.execute(
         "SELECT * FROM cash_alerts WHERE sheet_id=? ORDER BY id DESC", (sheet["id"],))] if sheet else []
@@ -753,6 +801,27 @@ def print_sheet(flight_id: int, user: dict = Depends(current_user)):
         {f"<ul class=diff>{diffs}</ul>" if diffs else ''}</div>""")
     f = data["flight"]
     t = data["totals"]
+    flag = {"match": ("#0a7d3b", "&#10004; Matches"), "mismatch": ("#b00020", "&#10008; Does not match"),
+            "pending": ("#8a6d00", "Waiting")}
+    hide = not data["sees_float"]
+    rec_rows = ""
+    for i, b in enumerate(data["blocks"], start=1):
+        r = b.get("reconcile") or {}
+        color, label = flag.get(r.get("status"), flag["pending"])
+        rec_rows += (f"<tr><td class=l>Crew {i} &middot; {e(b['crew_name'])}</td>"
+                     f"<td>{'&mdash;' if hide else money(r.get('float_difference'))}</td><td>{money(r.get('sales_npr'))}</td>"
+                     f"<td>{'&mdash;' if hide else money(r.get('expected'))}</td><td>{money(r.get('collected'))}</td>"
+                     f"<td style='color:{color};font-weight:bold'>{label}"
+                     f"{'' if hide or r.get('status') != 'mismatch' else ' (' + ('+' if r['difference'] > 0 else '') + money(r['difference']) + ')'}</td></tr>")
+    rt = t.get("reconcile") or {}
+    tcolor, tlabel = flag.get(rt.get("status"), flag["pending"])
+    reconcile_html = (
+        "<table><tr><th class=l>Crew</th><th>(1) Opening &minus; Closing</th><th>(2) Sales in NPR (finance rate)</th>"
+        "<th>(3) = (1) + (2)</th><th>Cash Sales Collection (NPR)</th><th>Result</th></tr>"
+        f"{rec_rows or '<tr><td class=l colspan=6>No crew entered yet.</td></tr>'}"
+        f"<tr class='t'><td class=l>Total</td><td>{'&mdash;' if hide else money(rt.get('float_difference'))}</td>"
+        f"<td>{money(rt.get('sales_npr'))}</td><td>{'&mdash;' if hide else money(rt.get('expected'))}</td>"
+        f"<td>{money(rt.get('collected'))}</td><td style='color:{tcolor}'>{tlabel}</td></tr></table>")
     page = f"""<!doctype html><html><head><meta charset=utf-8><title>Cash sheet {e(f['flight_number'])} {e(f['flight_date'])}</title>
 <style>body{{font-family:Arial,sans-serif;font-size:12px;margin:18px;color:#111}}h1{{font-size:18px;margin:0}}
 h2{{font-size:14px;margin:14px 0 6px}}small{{font-weight:normal;color:#555}}.row{{display:flex;gap:10px;flex-wrap:wrap}}
@@ -766,6 +835,7 @@ tr.t td{{font-weight:bold}}.tot{{margin:4px 0}}.diff{{color:#b00}}.sig{{color:#5
 <div>S.N {e(data['sn'] or '-')}<br>Status: {e(data['status'])}{(' by ' + e(data['approved_by'])) if data['approved_by'] else ''}</div></div>
 {f"<section><h2>FLOATING CASH BALANCE (NPR)</h2><div class=row>{floats or '<p>No crew entered yet.</p>'}</div></section>" if data['sees_float'] else ''}
 <section><h2>CASH SALES COLLECTION</h2>{''.join(blocks) or '<p>No crew entered yet.</p>'}</section>
+<section><h2>CASH RECONCILE</h2>{reconcile_html}</section>
 <section><h2>Grand Total ({' + '.join(f'Crew {i}' for i in range(1, len(data['blocks']) + 1)) or 'all crew'})</h2><p class=tot>Total cash collected (NPR): <b>{money(t['collected'])}</b> &nbsp;
 Crew commission: <b>{money(t['commission'])}</b> &nbsp; Net cash: <b>{money(t['net_cash'])}</b> &nbsp;
 Sales recorded on the phones (NPR value): <b>{money(t['system_npr_value'])}</b></p>

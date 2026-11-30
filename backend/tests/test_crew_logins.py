@@ -461,6 +461,44 @@ class CrewSystemTests(unittest.TestCase):
                         "Currency: NPR", "Exchange Rate", "NPR Currency", "Net Cash", "Grand Total"):
             self.assertIn(heading, page)
 
+    def test_08b_cash_reconcile(self):
+        """7.19: (opening - closing) + sales in NPR must equal the cash sales collection."""
+        (leg,), product, price = self.trip("ONE_WAY", crew=CREW[:2])
+        self.open_leg(leg)
+        a = CREW[0]
+        self.offline_sale(a, leg, product)
+        self.offline_sale(a, leg, product)                     # sales: 2 x price NPR
+        url = f"/cash/flights/{leg['id']}"
+
+        def rec(who="MGT001"):
+            view = call("GET", url, who)[1]
+            return [x for x in view["blocks"] + view["pending_crew"] if x["crew_account"] == a][0]["reconcile"], view
+        r, _ = rec()
+        self.assertEqual((r["status"], r["sales_npr"]), ("pending", price * 2))
+        # Float 1000 out, 900 back: NPR 100 of float went out as change.
+        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_open", "denominations": {"100": 10}})[0], 200)
+        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_close", "denominations": {"100": 9}})[0], 200)
+        r, _ = rec()
+        self.assertEqual((r["status"], r["float_difference"], r["expected"]), ("pending", 100, price * 2 + 100))
+        # The crew counts exactly (opening - closing) + sales: green.
+        total = int(price * 2 + 100)
+        notes = {"5": total // 5} if total % 5 == 0 else None
+        self.assertIsNotNone(notes)
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})[0], 200)
+        r, view = rec()
+        self.assertEqual((r["status"], r["difference"], r["collected"]), ("match", 0, total))
+        # Finance sees the result but not the float behind it.
+        fr, fview = rec("FIN001")
+        self.assertEqual((fr["status"], fr["float_difference"], fr["opening"]), ("match", None, None))
+        self.assertIsNone(fview["totals"]["reconcile"]["float_difference"])
+        # The administrator corrects the count NPR 5 short: red, with the difference.
+        notes2 = {"5": total // 5 - 1}
+        self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection", "denominations": notes2,
+                                                                   "remarks": "recount"})[0], 200)
+        r, view = rec()
+        self.assertEqual((r["status"], r["difference"]), ("mismatch", -5))
+        self.assertIn("CASH RECONCILE", call("GET", f"{url}/print", "MGT001")[1])
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

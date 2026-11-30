@@ -386,6 +386,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         ))}
       </Card>
 
+      <CashReconcile blocks={blocks} totals={data.totals?.reconcile} seesFloat={data.sees_float} />
+
       <Card>
         <Text style={paper.heading}>Grand Total ({blocks.map((_, i) => `Crew ${i + 1}`).join(' + ') || 'all crew'})</Text>
         <TotalRow label="Total Cash Collected (NPR)" value={data.totals.collected} strong />
@@ -799,5 +801,94 @@ function AutoCollection({ auto }) {
       </ScrollView>
       <Text style={styles.mono}>Adds up by itself as each sale syncs from the phone.</Text>
     </View>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 7.19: cash reconcile                                                */
+/* ------------------------------------------------------------------ */
+// (1) opening - closing floating cash: the float that went out as change.
+// (2) the sales, every currency converted to NPR at the finance rate.
+// (3) = (1) + (2) must equal the cash sales collection (in NPR).
+const FLAG = {
+  match: { color: '#0A7D3B', bg: 'rgba(10,125,59,0.10)', label: 'Matches', icon: '\u2714' },
+  mismatch: { color: '#B00020', bg: 'rgba(176,0,32,0.10)', label: 'Does not match', icon: '\u2716' },
+  pending: { color: '#8A6D00', bg: 'rgba(224,164,34,0.14)', label: 'Waiting', icon: '\u25CF' },
+};
+
+function Flag({ status, small }) {
+  const f = FLAG[status] || FLAG.pending;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: small ? 8 : 10, paddingVertical: small ? 3 : 5, borderRadius: 999, backgroundColor: f.bg }}>
+      <Text style={{ color: f.color, fontWeight: '800', fontSize: small ? 12 : 13 }}>{f.icon}</Text>
+      <Text style={{ color: f.color, fontWeight: '800', fontSize: small ? 12 : 13 }}>{f.label}</Text>
+    </View>
+  );
+}
+
+function CashReconcile({ blocks, totals, seesFloat }) {
+  const show = (v) => (v == null ? '\u2014' : money(v));
+  return (
+    <Card>
+      <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
+        <Text style={paper.heading}>CASH RECONCILE</Text>
+        {totals && <Flag status={totals.status} />}
+      </View>
+      <Text style={[styles.mono, { marginBottom: 8 }]}>
+        (1) Opening balance − closing balance of the floating cash  +  (2) sales in any currency, converted to NPR at the finance exchange rate  =  (3), which must equal the Cash Sales Collection in NPR.
+        {seesFloat ? '' : ' The floating cash is shown to Inventory and Management only.'}
+      </Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+        <View style={[paper.table, { flexGrow: 1, minWidth: 760 }]}>
+          <View style={[paper.tr, paper.head]}>
+            <Cell flex={1.4}><Text style={paper.th}>Crew</Text></Cell>
+            <Cell flex={1.2} align="right"><Text style={paper.th}>(1) Opening − Closing</Text></Cell>
+            <Cell flex={1.3} align="right"><Text style={paper.th}>(2) Sales in NPR</Text></Cell>
+            <Cell flex={1.2} align="right"><Text style={paper.th}>(3) = (1) + (2)</Text></Cell>
+            <Cell flex={1.3} align="right"><Text style={paper.th}>Cash Sales Collection</Text></Cell>
+            <Cell flex={1.4} last><Text style={paper.th}>Result</Text></Cell>
+          </View>
+          {blocks.map((b, i) => {
+            const r = b.reconcile || {};
+            return (
+              <View key={b.id} style={[paper.tr, { backgroundColor: r.status === 'match' ? 'rgba(10,125,59,0.04)' : r.status === 'mismatch' ? 'rgba(176,0,32,0.05)' : undefined }]}>
+                <Cell flex={1.4}><Text style={[paper.td, { fontWeight: '700' }]}>Crew {i + 1}</Text><Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 12 }]} numberOfLines={1}>{b.crew_name}</Text></Cell>
+                <Cell flex={1.2} align="right">
+                  <Text style={paper.td}>{show(r.float_difference)}</Text>
+                  {r.opening != null && <Text style={[paper.td, { paddingTop: 0, fontSize: 11, color: COLORS.muted }]}>{money(r.opening)} − {money(r.closing)}</Text>}
+                </Cell>
+                <Cell flex={1.3} align="right"><Text style={paper.td}>{show(r.sales_npr)}</Text></Cell>
+                <Cell flex={1.2} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{show(r.expected)}</Text></Cell>
+                <Cell flex={1.3} align="right">
+                  <Text style={[paper.td, { fontWeight: '700' }]}>{show(r.collected)}</Text>
+                  {!b.saved?.collection && <Text style={[paper.td, { paddingTop: 0, fontSize: 11, color: COLORS.muted }]}>from sales, not counted yet</Text>}
+                </Cell>
+                <Cell flex={1.4} last>
+                  <View style={{ padding: 4 }}><Flag status={r.status} small /></View>
+                  {r.status === 'mismatch' && r.difference != null && (
+                    <Text style={[paper.td, { paddingTop: 0, color: FLAG.mismatch.color, fontSize: 12 }]}>
+                      {r.difference > 0 ? '+' : '−'}{money(Math.abs(r.difference))} {r.difference > 0 ? 'over' : 'short'}
+                    </Text>
+                  )}
+                  {r.status === 'pending' && <Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 11 }]}>{r.reason}</Text>}
+                </Cell>
+              </View>
+            );
+          })}
+          {!blocks.length && <View style={paper.tr}><Cell last><Text style={[paper.td, { color: COLORS.muted }]}>No crew entered yet.</Text></Cell></View>}
+          {!!totals && (
+            <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: '#EEF1F5' }]}>
+              <Cell flex={1.4}><Text style={[paper.td, { fontWeight: '800' }]}>Total</Text></Cell>
+              <Cell flex={1.2} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.float_difference)}</Text></Cell>
+              <Cell flex={1.3} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.sales_npr)}</Text></Cell>
+              <Cell flex={1.2} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.expected)}</Text></Cell>
+              <Cell flex={1.3} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.collected)}</Text></Cell>
+              <Cell flex={1.4} last><View style={{ padding: 4 }}><Flag status={totals.status} small /></View></Cell>
+            </View>
+          )}
+        </View>
+      </ScrollView>
+    </Card>
   );
 }
