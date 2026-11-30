@@ -66,6 +66,16 @@ export default function CashScreen({ user, online, focusFlightId, onFocused, onA
   if (filterStatus) parts.push(`status=${filterStatus}`);
   const pager = usePaged(`/cash/sheets${parts.length ? `?${parts.join('&')}` : ''}`, { enabled: !flightId && online !== false });
 
+  // 7.19: hooks stay above the early return below (React needs the same hooks every render).
+  // 7.19: without a connection the list is the last one seen on this device.
+  const [savedRows, setSavedRows] = useState(null);
+  useEffect(() => {
+    if (online !== false && pager.items?.length && !parts.length) writeCache('cashSheets', pager.items).catch(() => {});
+  }, [pager.items, online]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (online === false) readCacheEntry('cashSheets').then((e) => setSavedRows(e?.data || [])).catch(() => setSavedRows([]));
+  }, [online]);
+
   if (flightId) {
     return (
       <CashSheet
@@ -78,14 +88,6 @@ export default function CashScreen({ user, online, focusFlightId, onFocused, onA
     );
   }
 
-  // 7.19: without a connection the list is the last one seen on this device.
-  const [savedRows, setSavedRows] = useState(null);
-  useEffect(() => {
-    if (online !== false && pager.items?.length && !parts.length) writeCache('cashSheets', pager.items).catch(() => {});
-  }, [pager.items, online]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (online === false) readCacheEntry('cashSheets').then((e) => setSavedRows(e?.data || [])).catch(() => setSavedRows([]));
-  }, [online]);
   const rows = online === false ? (savedRows || []) : (pager.items || []);
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
