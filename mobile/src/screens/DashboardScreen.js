@@ -8,7 +8,34 @@ import { api, downloadReport, uploadFile } from '../api';
 import { BarChart, DonutChart, GroupedColumnChart, LineChartView, ProgressBar, Reveal } from '../charts';
 import { TargetsCard } from './CompareScreen';
 import Icon from '../icons';
-import { COLORS, MONTHS, compact, npr, styles, todayString } from '../theme';
+import { COLORS, MONTHS, compact, npr as nprBase, styles, todayString } from '../theme';
+
+/* 7.19: the dashboard can show its money in NPR, USD or CNY, converted at the
+   latest exchange rate stored in the system. Every money figure of the
+   dashboard response is divided by that rate once (see inCurrency below);
+   `npr` then prints the chosen currency. Admin data entry (manual records,
+   test data, targets) stays in NPR. */
+const VIEW = { code: 'NPR', rate: 1 };
+function npr(value) {
+  if (VIEW.code === 'NPR') return nprBase(value);
+  const amount = Number(value || 0);
+  return `${VIEW.code} ${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+const MONEY_KEYS = new Set(['revenue', 'rpp', 'target_rpp', 'gap', 'basket', 'commission_npr', 'rpp_revenue', 'target_revenue',
+  'margin', 'manual_revenue', 'obs_revenue', 'cost', 'manual', 'pax_revenue']);
+function inCurrency(value, rate, key) {
+  if (rate === 1) return value;
+  if (Array.isArray(value)) return value.map((v) => inCurrency(v, rate));
+  if (value && typeof value === 'object') {
+    const out = {};
+    Object.keys(value).forEach((k) => {
+      const v = value[k];
+      out[k] = MONEY_KEYS.has(k) && typeof v === 'number' ? v / rate : (k === 'coverage' ? v : inCurrency(v, rate, k));
+    });
+    return out;
+  }
+  return value;
+}
 import {
   Banner, Button, CalendarModal, Card, Chip, Field, KeyValue, Metric, Notice, OptionModal, PageHeader, Pill,
   SectionTitle, Select,
@@ -20,7 +47,26 @@ export default function DashboardScreen({ user }) {
   const [filter, setFilter] = useState({
     year: new Date().getFullYear(), month: '', day: '', destination: '',
   });
-  const [data, setData] = useState(null);
+  const [raw, setRaw] = useState(null);
+  const [currency, setCurrency] = useState(() => {
+    try { return (typeof window !== 'undefined' && window.localStorage?.getItem('obs.dashboardCurrency')) || 'NPR'; } catch { return 'NPR'; }
+  });
+  const [rates, setRates] = useState({});
+  useEffect(() => {
+    api('/exchange-rates/active').then((rows) => {
+      const map = {};
+      (rows || []).forEach((r) => { map[r.currency_code] = { rate: Number(r.per_unit_npr || (r.rate_to_npr / (r.unit || 1))), from: r.effective_from }; });
+      setRates(map);
+    }).catch(() => {});
+  }, []);
+  const chosen = currency !== 'NPR' && rates[currency]?.rate ? currency : 'NPR';
+  const viewRate = chosen === 'NPR' ? 1 : rates[chosen].rate;
+  VIEW.code = chosen; VIEW.rate = viewRate;
+  const data = React.useMemo(() => (raw ? inCurrency(raw, viewRate) : null), [raw, viewRate]);
+  function pickCurrency(code) {
+    setCurrency(code);
+    try { window.localStorage?.setItem('obs.dashboardCurrency', code); } catch { /* ignore */ }
+  }
   const [failed, setFailed] = useState(false);
   const [picker, setPicker] = useState(null);
   const [message, setMessage] = useState(null);
@@ -76,7 +122,7 @@ export default function DashboardScreen({ user }) {
 
   const load = useCallback(async () => {
     try {
-      setData(await api(`/dashboard?${query()}`));
+      setRaw(await api(`/dashboard?${query()}`));
       setFailed(false);
       setMessage(null);
     } catch (error) {
@@ -147,6 +193,7 @@ export default function DashboardScreen({ user }) {
         description={`${periodLabel}${filter.destination ? ` · ${filter.destination}` : ' · all destinations'}`}
         right={(
           <View style={[styles.row, styles.gap8]}>
+            <CurrencySwitch value={chosen} rates={rates} onChange={pickCurrency} />
             <Pill label={`${data.flight_count} flights`} tone="info" />
             <Button
               title={exporting ? 'Preparing…' : 'Export to Excel'}
@@ -651,7 +698,7 @@ function TestDataCard({ onRemoved }) {
           <View style={styles.wrap}>
             <Metric label="Flights" value={String(preview.flights)} tone={preview.flights ? 'danger' : 'default'} />
             <Metric label="Sale lines" value={String(preview.sales)} />
-            <Metric label="Revenue" value={npr(preview.revenue)} />
+            <Metric label="Revenue" value={nprBase(preview.revenue)} />
             <Metric label="Cash sheets" value={String(preview.cash_sheets)} />
             <Metric label="Forms" value={String(preview.reports)} />
             <Metric label="Units back to warehouse" value={String(form.restore_stock ? preview.loaded_units : 0)} />
@@ -957,7 +1004,7 @@ function ManualRecordsCard({ uploads, onRemove, onChanged }) {
                   <View key={p.period_start + p.period_end} style={[styles.row, { alignItems: 'center', gap: 8, paddingVertical: 6, borderTopWidth: 1, borderTopColor: COLORS.border }]}>
                     <View style={{ width: 190 }}>
                       <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>{fmtDate(p.period_start)} – {fmtDate(p.period_end)}</Text>
-                      <Text style={styles.mono}>{npr(p.revenue)} · {compact(p.units)} units</Text>
+                      <Text style={styles.mono}>{nprBase(p.revenue)} · {compact(p.units)} units</Text>
                     </View>
                     <View style={{ width: 130 }}>
                       <Field label="Passengers" value={e.passengers !== undefined ? e.passengers : (p.passengers ?? '') === '' ? '' : String(p.passengers ?? '')}
@@ -969,7 +1016,7 @@ function ManualRecordsCard({ uploads, onRemove, onChanged }) {
                     </View>
                     <View style={{ width: 110 }}>
                       <Text style={styles.mono}>RPP</Text>
-                      <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>{p.rpp != null ? npr(p.rpp) : '—'}</Text>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>{p.rpp != null ? nprBase(p.rpp) : '—'}</Text>
                     </View>
                     <Button small title="Save" onPress={() => savePax(p)} disabled={busy || !changed} />
                   </View>
@@ -984,7 +1031,7 @@ function ManualRecordsCard({ uploads, onRemove, onChanged }) {
         <View key={u.id} style={[styles.rowBetween, { paddingVertical: 6 }]}>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 13, fontWeight: '600' }}>{u.filename}</Text>
-            <Text style={styles.mono}>{u.first_period} to {u.last_period} · {u.rows} lines · {npr(u.revenue)} · by {u.uploaded_by} {String(u.uploaded_at).replace('T', ' ').slice(0, 16)}</Text>
+            <Text style={styles.mono}>{u.first_period} to {u.last_period} · {u.rows} lines · {nprBase(u.revenue)} · by {u.uploaded_by} {String(u.uploaded_at).replace('T', ' ').slice(0, 16)}</Text>
           </View>
           <Button title="Remove" tone="ghost" small onPress={() => onRemove(u)} />
         </View>
@@ -998,5 +1045,39 @@ function ManualRecordsCard({ uploads, onRemove, onChanged }) {
         onClose={() => setCalendar(false)}
       />
     </Card>
+  );
+}
+
+
+/** NPR, USD or CNY: which currency the dashboard shows (latest stored rate). */
+function CurrencySwitch({ value, rates, onChange }) {
+  const options = ['NPR', 'USD', 'CNY'];
+  const note = value !== 'NPR' && rates[value] ? `1 ${value} = NPR ${rates[value].rate}` : '';
+  return (
+    <View style={{ alignItems: 'flex-end' }}>
+      <View style={{ flexDirection: 'row', backgroundColor: COLORS.surfaceAlt, borderRadius: 10, padding: 3 }}>
+        {options.map((c) => {
+          const on = value === c;
+          const available = c === 'NPR' || !!rates[c];
+          return (
+            <Pressable
+              key={c}
+              onPress={() => available && onChange(c)}
+              disabled={!available}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on, disabled: !available }}
+              accessibilityLabel={available ? `Show the dashboard in ${c}` : `${c}: no exchange rate stored`}
+              style={({ hovered }) => ({
+                paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, opacity: available ? 1 : 0.4,
+                backgroundColor: on ? COLORS.primary : hovered ? 'rgba(127,127,127,0.1)' : 'transparent',
+              })}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#FFFFFF' : COLORS.text }}>{c}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {!!note && <Text style={[styles.mono, { fontSize: 11, marginTop: 2 }]}>{note} · latest rate</Text>}
+    </View>
   );
 }
