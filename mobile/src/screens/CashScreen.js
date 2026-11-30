@@ -5,7 +5,8 @@ import { Text, TextInput } from '../text';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
-import { api, apiText } from '../api';
+import { api, apiText, readCacheEntry, writeCache } from '../api';
+import { readOutbox, tripAction } from '../tripLocal';
 import { usePaged } from '../paging';
 import { confirm, notify } from '../dialog';
 import { COLORS, npr, styles, todayString } from '../theme';
@@ -35,8 +36,8 @@ const SECTION_TITLES = {
   float_close: 'Closing balance',
   collection: 'Cash sales collection',
 };
-const STATUS_TONE = { NONE: 'muted', OPEN: 'warning', APPROVED: 'success' };
-const STATUS_LABEL = { NONE: 'NOT STARTED', OPEN: 'IN PROGRESS', APPROVED: 'APPROVED' };
+const STATUS_TONE = { NONE: 'muted', OPEN: 'warning', APPROVED: 'success', PARTLY_APPROVED: 'info' };
+const STATUS_LABEL = { NONE: 'NOT STARTED', OPEN: 'IN PROGRESS', APPROVED: 'APPROVED', PARTLY_APPROVED: 'ONE SECTOR APPROVED' };
 
 const money = (v) => Number(v || 0).toLocaleString('en-NP', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const denoTotal = (values) => DENOMINATIONS.reduce((sum, d) => sum + d * (parseInt(values?.[d] ?? values?.[String(d)], 10) || 0), 0);
@@ -77,14 +78,22 @@ export default function CashScreen({ user, online, focusFlightId, onFocused, onA
     );
   }
 
-  const rows = pager.items || [];
+  // 7.19: without a connection the list is the last one seen on this device.
+  const [savedRows, setSavedRows] = useState(null);
+  useEffect(() => {
+    if (online !== false && pager.items?.length && !parts.length) writeCache('cashSheets', pager.items).catch(() => {});
+  }, [pager.items, online]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (online === false) readCacheEntry('cashSheets').then((e) => setSavedRows(e?.data || [])).catch(() => setSavedRows([]));
+  }, [online]);
+  const rows = online === false ? (savedRows || []) : (pager.items || []);
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
       <PageHeader title="Cash" description={(user.permissions || []).includes('cash_float')
         ? 'Select a flight to enter the floating cash of its crew, or to see its cash sales collection.'
         : 'Floating cash and cash sales collection, sector by sector.'} />
       {message && <Notice message={message} />}
-      {online === false && <Banner tone="warning" message="The cash sheets need a connection." />}
+      {online === false && <Banner tone="warning" message="No connection: showing the sheets last opened on this device. You can still open them and enter your cash; it uploads by itself when the connection is back." />}
 
       <Card>
         <View style={[styles.row, styles.gap8]}>
@@ -141,21 +150,54 @@ export default function CashScreen({ user, online, focusFlightId, onFocused, onA
 /* One sector's sheet                                                  */
 /* ------------------------------------------------------------------ */
 function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
-  const [data, setData] = useState(null);
+  // 7.19: a return trip is one cash sheet: Crew 1 = the outbound leg, Crew 2 =
+  // the return leg. Each leg keeps its own record; the screen shows them together.
+  const [sheets, setSheets] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
   const [approveRemarks, setApproveRemarks] = useState('');
   const [fixRemarks, setFixRemarks] = useState({});
 
+  // The sheet is kept on the device, so it opens without a connection (the
+  // last copy, with what was entered here while offline on top).
+  const [stale, setStale] = useState(null);
+  const cacheKey = `cashTrip.${flightId}`;
   const load = useCallback(async () => {
     try {
-      setData(await api(`/cash/flights/${flightId}`));
+      const first = await api(`/cash/flights/${flightId}`);
+      const legs = first.trip_legs?.length ? first.trip_legs : [{ id: first.flight.id }];
+      const got = await Promise.all(legs.map((leg) => (leg.id === first.flight.id ? first
+        : api(`/cash/flights/${leg.id}`).catch(() => null))));     // a leg this login is not on is left out
+      const outbox = await readOutbox().catch(() => []);
+      let waitingAny = false;
+      const fresh = got.filter(Boolean).map((sheet) => {
+        // Entries still waiting on this device are shown on top until they upload.
+        const waiting = outbox.filter((e) => e.endpoint === `/cash/flights/${sheet.flight.id}/blocks`);
+        if (waiting.length) waitingAny = true;
+        return waiting.reduce((acc, e) => {
+          const blk = acc.blocks.find((x) => x.crew_account === e.body.crew_account)
+            || (acc.pending_crew || []).find((x) => x.crew_account === e.body.crew_account) || { crew_account: e.body.crew_account };
+          return applyLocally(acc, blk, e.body.section, e.body.denominations, e.body.fcy, user);
+        }, sheet);
+      });
+      setSheets(fresh);
+      setStale(null);
       setError(null);
+      if (!waitingAny) writeCache(cacheKey, fresh).catch(() => {});
     } catch (e) {
-      setError(e.message);
+      const saved = await readCacheEntry(cacheKey).catch(() => null);
+      if (saved?.data && !e.permanent) {
+        setSheets(saved.data);
+        setStale(saved.at || Date.now());
+        setError(null);
+      } else {
+        setError(e.status === 0 || !e.status
+          ? 'No connection, and this cash sheet has not been opened on this device before. Open it once while connected; after that it also works offline.'
+          : e.message);
+      }
     }
-  }, [flightId]);
+  }, [flightId, cacheKey, user]);
   useEffect(() => { load(); }, [load]);
   // The collection from sales keeps adding up as phones sync: refresh every
   // 30 seconds. What is being typed into a table is kept (see the editors).
@@ -165,47 +207,66 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
     return () => clearInterval(timer);
   }, [load, online]);
 
-  const isCrew = ['crew', 'crew_supervisor'].includes(user.role);
-  // Rostered crew without a block yet: an empty block to start from. Built
-  // once per load so the editors below keep what is typed into them.
+  // One view of the whole trip, for the parts of the page shown together.
+  const data = useMemo(() => (sheets?.length ? combineSheets(sheets) : null), [sheets]);
+
+  // One block per leg; a leg with nothing saved yet gets an empty block to
+  // start from. Built once per load so the editors keep what is typed.
   const blocks = useMemo(() => {
-    if (!data) return [];
-    const approvedSheet = data.status === 'APPROVED';
-    const pendingBlocks = (data.pending_crew || []).map((p) => {
-      const sold = (data.unblocked_sales || []).find((u) => u.crew_account === p.crew_account);
-      const mine = !isCrew || p.crew_account === user.employee_id;
-      const can = data.may_fill && (mine || data.may_float) && (!approvedSheet || data.is_admin);
-      return {
-        ...p, id: `new-${p.crew_account}`, isNew: true,
-        float_open: {}, float_close: {}, npr_collect: {}, fcy_collect: [],
-        float_open_total: 0, float_close_total: 0, npr_total: 0, fcy_npr_total: 0, differences: [],
-        auto: p.auto || { lines: [], total_npr: 0, transactions: 0 },
-        total_collected: p.total_collected || 0, commission: p.commission || 0, net_cash: p.net_cash || 0,
-        saved: { float_open: false, float_close: false, collection: false },
-        editable: { float_open: can && !!data.may_float, float_close: can && !!data.may_float, collection: can },
-        system: sold || { currencies: {}, npr_value: 0, transactions: 0 },
-        system_suggestion: {
-          fcy: Object.entries(sold?.currencies || {}).filter(([c]) => c !== 'NPR').map(([c, v]) => ({ currency: c, amount: v.amount, rate: v.rate })),
-          npr_total: sold?.currencies?.NPR?.amount || 0,
-        },
-      };
+    if (!sheets) return [];
+    return sheets.flatMap((sheet, legIndex) => {
+      const approvedSheet = sheet.status === 'APPROVED';
+      const pendingBlocks = (sheet.pending_crew || []).map((p) => {
+        const can = sheet.may_fill && (!approvedSheet || sheet.is_admin);
+        return {
+          ...p, id: `new-${sheet.flight.id}-${p.crew_account}`, isNew: true,
+          float_open: {}, float_close: {}, npr_collect: {}, fcy_collect: [],
+          float_open_total: 0, float_close_total: 0, npr_total: 0, fcy_npr_total: 0, differences: [],
+          auto: p.auto || { lines: [], total_npr: 0, transactions: 0 },
+          total_collected: p.total_collected || 0, commission: p.commission || 0, net_cash: p.net_cash || 0,
+          saved: { float_open: false, float_close: false, collection: false },
+          editable: { float_open: can && !!sheet.may_float, float_close: can && !!sheet.may_float, collection: can },
+          system: { currencies: {}, npr_value: 0, transactions: 0 },
+          system_suggestion: {
+            fcy: (p.auto?.lines || []).filter((l) => l.currency && l.currency !== 'NPR')
+              .map((l) => ({ currency: l.currency, amount: l.amount, rate: l.rate })),
+            npr_total: 0,
+          },
+        };
+      });
+      return [...sheet.blocks.map((b) => ({ ...b, id: `${sheet.flight.id}-${b.id}` })), ...pendingBlocks].map((b) => ({
+        ...b, flightId: sheet.flight.id, legIndex, legTitle: legTitle(sheet.flight, legIndex), legSheet: sheet,
+      }));
     });
-    return [...data.blocks, ...pendingBlocks];
-  }, [data, isCrew, user.employee_id]);
+  }, [sheets]);
 
   async function saveBlock(block, section, denominations, fcy, remarks) {
     setBusy(true);
+    const legId = block.flightId;
+    const leg = sheets.find((x) => x.flight.id === legId);
     try {
-      const result = await api(`/cash/flights/${flightId}/blocks`, {
-        method: 'PUT',
-        body: {
-          crew_account: block.crew_account, crew_name: block.crew_name, staff_no: block.staff_no, section,
-          denominations, fcy: section === 'collection' ? fcy : [], remarks: remarks || null,
-        },
+      const body = {
+        crew_account: block.crew_account, section,
+        denominations, fcy: section === 'collection' ? fcy : [], remarks: remarks || null,
+      };
+      // Without a connection the entry is kept on this device and uploads
+      // with the sales when the connection is back.
+      const { result, queued } = await tripAction({
+        method: 'PUT', endpoint: `/cash/flights/${legId}/blocks`, body,
+        label: `Cash sheet ${leg.flight.flight_number} ${leg.flight.origin}-${leg.flight.destination}: ${SECTION_TITLES[section]}`, flightId: legId,
       });
-      setData(result);
-      setMessage({ tone: 'success', text: `${SECTION_TITLES[section]} of ${block.crew_name} saved.` });
-      onAlertsChanged?.();
+      const nextLeg = queued ? applyLocally(leg, block, section, denominations, fcy, user) : result;
+      const next = sheets.map((x) => (x.flight.id === legId ? nextLeg : x));
+      setSheets(next);
+      if (queued) {
+        setStale((s0) => s0 || Date.now());
+        writeCache(cacheKey, next).catch(() => {});
+        setMessage({ tone: 'warning', text: `${block.legTitle}: ${SECTION_TITLES[section]} is saved on this device. It uploads by itself when the connection is back (see Sync & Return Stock).` });
+      } else {
+        writeCache(cacheKey, next).catch(() => {});
+        setMessage({ tone: 'success', text: `${block.legTitle}: ${SECTION_TITLES[section]} saved.` });
+        onAlertsChanged?.();
+      }
       setBusy(false);
       return true;
     } catch (e) {
@@ -220,16 +281,22 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
     if (open && !approveRemarks.trim()) {
       return notify({ title: 'Remarks required', message: 'The cash does not match the sales. Explain the difference in the remarks to approve.' });
     }
+    const legs = sheets.filter((x) => x.may_approve && x.sheet_id);
     const sure = await confirm({
       title: 'Approve this cash sheet?',
-      message: `${data.flight.flight_number} ${data.flight.origin}-${data.flight.destination} ${data.flight.flight_date}: `
+      message: `${legs.map((x) => `${x.flight.flight_number} ${x.flight.origin}-${x.flight.destination}`).join(' + ')} ${data.flight.flight_date}: `
         + `net cash ${npr(data.totals.net_cash)}. After approval only the administrator can change it.`,
       confirmText: 'Approve',
     });
     if (!sure) return;
     setBusy(true);
     try {
-      setData(await api(`/cash/flights/${flightId}/approve`, { method: 'POST', body: { remarks: approveRemarks.trim() || null } }));
+      let next = sheets;
+      for (const leg of legs) {
+        const done = await api(`/cash/flights/${leg.flight.id}/approve`, { method: 'POST', body: { remarks: approveRemarks.trim() || null } });
+        next = next.map((x) => (x.flight.id === leg.flight.id ? done : x));
+        setSheets(next);
+      }
       setApproveRemarks('');
       setMessage({ tone: 'success', text: 'Cash sheet approved.' });
     } catch (e) {
@@ -256,20 +323,20 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
     setBusy(false);
   }
 
-  async function print() {
+  async function print(legId) {
     try {
       if (Platform.OS === 'web') {
         // Opened first, so the browser does not treat it as an unrequested pop-up.
         const win = window.open('', '_blank');
-        const html = await apiText(`/cash/flights/${flightId}/print`);
+        const html = await apiText(`/cash/flights/${legId}/print`);
         if (!win) throw new Error('The browser blocked the print window. Allow pop-ups for this site and try again.');
         win.document.open();
         win.document.write(html);
         win.document.close();
         win.focus();   // the sheet opens its own print dialog when it has loaded
       } else {
-        const html = await apiText(`/cash/flights/${flightId}/print`);
-        const uri = `${FileSystem.cacheDirectory}cash-sheet-${flightId}-${Date.now()}.html`;
+        const html = await apiText(`/cash/flights/${legId}/print`);
+        const uri = `${FileSystem.cacheDirectory}cash-sheet-${legId}-${Date.now()}.html`;
         await FileSystem.writeAsStringAsync(uri, html);
         if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'text/html' });
       }
@@ -294,16 +361,22 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
       <PageHeader
-        title={`Cash · ${f.flight_number} ${f.origin}-${f.destination}`}
-        description={`${f.flight_date} · ${f.direction}${data.sn ? ` · S.N. ${data.sn}` : ''}`}
+        title={`Cash · ${sheets.map((x) => `${x.flight.flight_number} ${x.flight.origin}-${x.flight.destination}`).join(' / ')}`}
+        description={`${f.flight_date}${sheets.length > 1 ? ' · return trip' : ` · ${f.direction}`}${data.sn ? ` · S.N. ${data.sn}` : ''}`}
         right={(
           <View style={[styles.row, styles.gap8]}>
-            <Button title="Print" tone="secondary" small onPress={print} disabled={!data.sheet_id} />
+            {sheets.map((x, i) => (
+              <Button key={x.flight.id} title={sheets.length > 1 ? `Print Crew ${i + 1}` : 'Print'} tone="secondary" small
+                onPress={() => print(x.flight.id)} disabled={!x.sheet_id} />
+            ))}
             <Button title="Back" tone="ghost" small onPress={onBack} />
           </View>
         )}
       />
       {message && <Notice message={message} />}
+      {!!stale && (
+        <Banner tone="warning" message={`No connection: this is the copy saved on this device (${new Date(stale).toLocaleString()}). What you enter now is kept here and uploads by itself when the connection is back; the figures refresh then.`} />
+      )}
 
       <Card>
         <View style={styles.wrap}>
@@ -354,16 +427,16 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         <View style={paper.wrapRow}>
           {blocks.map((block, index) => (
             <View key={block.id} style={paper.crewFloat}>
-              <Text style={paper.crewTitle}>Crew {index + 1}</Text>
+              <Text style={paper.crewTitle}>{block.legTitle}</Text>
               <View style={paper.wrapRow}>
                 <DenoSection block={block} section="float_open" values={block.float_open} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
                 <DenoSection block={block} section="float_close" values={block.float_close} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
               </View>
-              <Text style={paper.name}>Name/Staff No. {block.crew_name} ({block.staff_no || block.crew_account})</Text>
+              <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
             </View>
           ))}
         </View>
-        {!blocks.length && <Text style={styles.empty}>No crew is assigned to this sector yet. Assign the crew on the Inventory page first, then enter their floating cash here.</Text>}
+        <Text style={[styles.mono, { marginTop: 6 }]}>One opening and one closing balance per sector, for the whole crew on it.</Text>
       </Card>
       )}
 
@@ -371,11 +444,14 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         <Text style={paper.heading}>CASH SALES COLLECTION</Text>
         {blocks.map((block, index) => (
           <View key={block.id} style={[paper.crewCollect, index ? paper.divider : null]}>
-            <Text style={paper.crewTitle}>Crew {index + 1}</Text>
+            <View style={[styles.row, { gap: 8, alignItems: 'center' }]}>
+              <Text style={paper.crewTitle}>{block.legTitle}</Text>
+              {!!block.pending_upload && <Pill label="Saved on this device · waiting to upload" tone="warning" />}
+            </View>
             <CollectionSection block={block} busy={busy} isAdmin={data.is_admin} allUploaded={data.all_uploaded} onSave={saveBlock} />
-            <Text style={paper.name}>Name/Staff No. {block.crew_name} ({block.staff_no || block.crew_account})</Text>
-            {!!block.system?.transactions && (
-              <Text style={styles.mono}>Phones recorded {block.system.transactions} sale(s) worth {npr(block.system.npr_value)} under this login.</Text>
+            <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
+            {!!block.auto?.transactions && (
+              <Text style={styles.mono}>The phones recorded {block.auto.transactions} sale(s) on this sector, worth {npr(block.auto.total_npr)} (every crew login together).</Text>
             )}
             {(block.differences || []).map((d) => (
               <Banner key={d.currency} tone="danger"
@@ -389,7 +465,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       <CashReconcile blocks={blocks} totals={data.totals?.reconcile} seesFloat={data.sees_float} />
 
       <Card>
-        <Text style={paper.heading}>Grand Total ({blocks.map((_, i) => `Crew ${i + 1}`).join(' + ') || 'all crew'})</Text>
+        <Text style={paper.heading}>Grand Total ({blocks.map((b) => `Crew ${b.legIndex + 1}`).join(' + ') || 'all crew'})</Text>
         <TotalRow label="Total Cash Collected (NPR)" value={data.totals.collected} strong />
         <TotalRow label={`Crew Commission (${(data.commission_rate * 100).toFixed(0)}%)`} value={data.totals.commission} />
         <TotalRow label="Net Cash" value={data.totals.net_cash} strong />
@@ -400,10 +476,10 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
 
       {data.may_approve && (
         <Card>
-          <SectionTitle title="Approve" description="Every crew block needs a saved collection. With a difference open, remarks are required." />
+          <SectionTitle title="Approve" description="Every sector needs a saved collection. With a difference open, remarks are required." />
           <Field label={openAlerts.length ? 'Remarks (required)' : 'Remarks (optional)'} value={approveRemarks}
             onChangeText={setApproveRemarks} multiline />
-          <Button title={busy ? 'Approving…' : 'Approve cash sheet'} onPress={approve} disabled={busy || !data.sheet_id} />
+          <Button title={busy ? 'Approving…' : stale ? 'Approve (needs a connection)' : 'Approve cash sheet'} onPress={approve} disabled={busy || !data.sheet_id || !!stale} />
         </Card>
       )}
 
@@ -562,7 +638,7 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave }) {
     }
     const sure = await confirm({
       title: `Save the ${title.toLowerCase()}?`,
-      message: `${block.crew_name}: ${npr(denoTotal(draft))}.${edit.correcting ? '' : ' Once saved it cannot be changed.'}`,
+      message: `${block.legTitle || block.crew_name}: ${npr(denoTotal(draft))}.${edit.correcting ? '' : ' Once saved it cannot be changed.'}`,
       confirmText: 'Save',
     });
     if (!sure) return;
@@ -644,7 +720,7 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
     }
     const sure = await confirm({
       title: 'Save the cash sales collection?',
-      message: `${block.crew_name}: NPR ${money(nprTotal)} + FCY ${money(fcyNpr)} = ${npr(collected)}.`
+      message: `${block.legTitle || block.crew_name}: NPR ${money(nprTotal)} + FCY ${money(fcyNpr)} = ${npr(collected)}.`
         + (edit.correcting ? '' : ' Once saved it cannot be changed.'),
       confirmText: 'Save',
     });
@@ -853,7 +929,7 @@ function CashReconcile({ blocks, totals, seesFloat }) {
             const r = b.reconcile || {};
             return (
               <View key={b.id} style={[paper.tr, { backgroundColor: r.status === 'match' ? 'rgba(10,125,59,0.04)' : r.status === 'mismatch' ? 'rgba(176,0,32,0.05)' : undefined }]}>
-                <Cell flex={1.4}><Text style={[paper.td, { fontWeight: '700' }]}>Crew {i + 1}</Text><Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 12 }]} numberOfLines={1}>{b.crew_name}</Text></Cell>
+                <Cell flex={1.4}><Text style={[paper.td, { fontWeight: '700' }]}>Crew {(b.legIndex ?? i) + 1}</Text><Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 12 }]} numberOfLines={1}>{b.sector ? `${b.sector.origin}-${b.sector.destination}` : b.crew_name}</Text></Cell>
                 <Cell flex={1.2} align="right">
                   <Text style={paper.td}>{show(r.float_difference)}</Text>
                   {r.opening != null && <Text style={[paper.td, { paddingTop: 0, fontSize: 11, color: COLORS.muted }]}>{money(r.opening)} − {money(r.closing)}</Text>}
@@ -891,4 +967,119 @@ function CashReconcile({ blocks, totals, seesFloat }) {
       </ScrollView>
     </Card>
   );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 7.19: an entry made without a connection, shown on this device      */
+/* ------------------------------------------------------------------ */
+const DENO_SUM = (counts) => Object.entries(counts || {}).reduce((t, [d, q]) => t + (Number(d) || 0) * (Number(q) || 0), 0);
+
+function localReconcile(b) {
+  const opening = Number(b.float_open_total || 0);
+  const closing = Number(b.float_close_total || 0);
+  const floatDiff = opening - closing;
+  const sales = Number(b.auto?.total_npr || 0);
+  const expected = floatDiff + sales;
+  const collected = Number(b.total_collected || 0);
+  const difference = Math.round((collected - expected) * 100) / 100;
+  const counted = !!b.saved?.collection;
+  const floats = !!b.saved?.float_open && !!b.saved?.float_close;
+  const status = !counted || !floats ? 'pending' : Math.abs(difference) <= 0.5 ? 'match' : 'mismatch';
+  return {
+    opening, closing, float_difference: floatDiff, sales_npr: sales, expected, collected, difference, status,
+    reason: !counted ? 'The cash sales collection has not been counted and saved yet.'
+      : !floats ? 'The opening and closing floating cash are not both saved yet.' : status === 'match' ? 'Matches.' : 'Does not match.',
+  };
+}
+
+function applyLocally(data, block, section, denominations, fcy, user) {
+  if (!data) return data;
+  const now = new Date().toISOString();
+  const existing = data.blocks.find((b) => b.crew_account === block.crew_account);
+  const pending = (data.pending_crew || []).find((p) => p.crew_account === block.crew_account);
+  const base = existing || { ...block, id: `local-${block.crew_account}` };
+  const b = { ...base, saved: { ...(base.saved || {}) }, editable: { ...(base.editable || {}) }, pending_upload: true };
+  if (section === 'float_open' || section === 'float_close') {
+    b[section] = denominations;
+    b[`${section}_total`] = DENO_SUM(denominations);
+    b[`${section}_by`] = user.employee_id;
+    b[`${section}_at`] = now;
+  } else {
+    b.npr_collect = denominations;
+    b.npr_total = DENO_SUM(denominations);
+    b.fcy_collect = fcy || [];
+    b.fcy_npr_total = Math.round((fcy || []).reduce((t, x) => t + Number(x.amount || 0) * Number(x.rate || 0), 0) * 100) / 100;
+    b.total_collected = Math.round((b.npr_total + b.fcy_npr_total) * 100) / 100;
+    b.net_cash = Math.round((b.total_collected - Number(b.commission || 0)) * 100) / 100;
+    b.collected_from = 'counted';
+    b.collection_by = user.employee_id;
+    b.collection_at = now;
+  }
+  b.saved[section] = true;
+  b.editable[section] = false;
+  b.reconcile = localReconcile(b);
+  const blocks = existing ? data.blocks.map((x) => (x.crew_account === b.crew_account ? b : x)) : [...data.blocks, b];
+  const pendingCrew = (data.pending_crew || []).filter((p) => p !== pending);
+  const all = blocks.concat(pendingCrew);
+  const sum = (k) => Math.round(all.reduce((t, x) => t + Number(x[k] || 0), 0) * 100) / 100;
+  const recs = all.map((x) => x.reconcile || localReconcile(x));
+  const rt = {
+    float_difference: recs.reduce((t, r) => t + Number(r.float_difference || 0), 0),
+    sales_npr: recs.reduce((t, r) => t + Number(r.sales_npr || 0), 0),
+    expected: recs.reduce((t, r) => t + Number(r.expected || 0), 0),
+    collected: recs.reduce((t, r) => t + Number(r.collected || 0), 0),
+  };
+  rt.difference = Math.round((rt.collected - rt.expected) * 100) / 100;
+  rt.status = recs.some((r) => r.status === 'pending') ? 'pending' : recs.every((r) => r.status === 'match') ? 'match' : 'mismatch';
+  if (!data.sees_float) {
+    Object.assign(rt, { float_difference: null, expected: null, difference: null });
+    b.reconcile = { ...b.reconcile, opening: null, closing: null, float_difference: null, expected: null, difference: null };
+  }
+  return {
+    ...data, blocks, pending_crew: pendingCrew,
+    totals: { ...data.totals, collected: sum('total_collected'), net_cash: sum('net_cash'), reconcile: rt,
+      float_open: data.sees_float ? sum('float_open_total') : 0, float_close: data.sees_float ? sum('float_close_total') : 0 },
+  };
+}
+
+
+/* 7.19: Crew 1 = outbound leg, Crew 2 = return leg. */
+function legTitle(flight, index) {
+  const way = flight.direction === 'RETURN' ? 'return' : 'outbound';
+  return `Crew ${index + 1} \u2014 ${flight.origin}\u2192${flight.destination} (${way})`;
+}
+
+function combineSheets(sheets) {
+  const first = sheets[0];
+  if (sheets.length === 1) return first;
+  const add = (k) => Math.round(sheets.reduce((t, x) => t + Number(x.totals?.[k] || 0), 0) * 100) / 100;
+  const recs = sheets.map((x) => x.totals?.reconcile || {});
+  const rsum = (k) => (recs.some((r) => r[k] == null) ? null : Math.round(recs.reduce((t, r) => t + Number(r[k] || 0), 0) * 100) / 100);
+  const reconcile = {
+    float_difference: rsum('float_difference'), sales_npr: rsum('sales_npr'), expected: rsum('expected'),
+    collected: rsum('collected'), difference: rsum('difference'),
+    status: recs.some((r) => r.status === 'pending') ? 'pending' : recs.every((r) => r.status === 'match') ? 'match' : 'mismatch',
+  };
+  const status = sheets.every((x) => x.status === 'APPROVED') ? 'APPROVED' : sheets.some((x) => x.status === 'APPROVED') ? 'PARTLY_APPROVED' : first.status;
+  return {
+    ...first,
+    status,
+    sheet_id: sheets.find((x) => x.sheet_id)?.sheet_id || null,
+    sn: sheets.map((x) => x.sn).filter(Boolean).join(' / ') || null,
+    approved_by: sheets.map((x) => x.approved_by).filter(Boolean).join(' / ') || null,
+    approved_at: sheets.map((x) => x.approved_at).filter(Boolean).sort().pop() || null,
+    approval_remarks: sheets.map((x) => x.approval_remarks).filter(Boolean).join(' / ') || null,
+    all_uploaded: sheets.every((x) => x.all_uploaded),
+    waiting_for: [...new Set(sheets.flatMap((x) => x.waiting_for || []))],
+    alerts: sheets.flatMap((x) => x.alerts || []),
+    events: sheets.flatMap((x) => x.events || []).sort((a, b) => String(b.at).localeCompare(String(a.at))),
+    may_fill: sheets.some((x) => x.may_fill),
+    may_approve: sheets.some((x) => x.may_approve),
+    totals: {
+      ...first.totals, reconcile,
+      float_open: add('float_open'), float_close: add('float_close'), collected: add('collected'),
+      commission: add('commission'), net_cash: add('net_cash'), system_npr_value: add('system_npr_value'),
+    },
+  };
 }

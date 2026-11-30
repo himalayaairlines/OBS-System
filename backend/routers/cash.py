@@ -48,6 +48,11 @@ SECTIONS = ("float_open", "float_close", "collection")
 SECTION_LABELS = {"float_open": "opening floating cash", "float_close": "closing floating cash",
                   "collection": "cash sales collection"}
 TOLERANCE = 0.5          # NPR / currency units: anything above is a difference
+# 7.19: one block per sector (not per crew member): one opening and one
+# closing float for the whole crew, and one collection for every sale on the
+# sector, whoever's phone recorded it. On a round trip the outbound sector is
+# "Crew 1" and the return sector "Crew 2".
+SECTOR = "SECTOR"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cash_sheets (
@@ -146,6 +151,23 @@ def _assert_access(connection, flight, user, write=False):
         raise HTTPException(status_code=403, detail="You are not rostered on that sector.")
 
 
+def _crew_list(connection, flight_id):
+    """The crew on the sector: the duty group entered on board, else the roster."""
+    rows = connection.execute(
+        """SELECT m.name, m.crew_code FROM duty_groups d JOIN duty_group_members dm ON dm.duty_group_id=d.id
+           JOIN crew_members m ON m.id=dm.crew_member_id WHERE d.flight_id=? ORDER BY m.name""", (flight_id,)).fetchall()
+    if not rows:
+        rows = connection.execute(
+            """SELECT COALESCE(u.name, a.crew_account) AS name, COALESCE(m.crew_code, a.crew_account) AS crew_code
+               FROM flight_assignments a LEFT JOIN users u ON u.employee_id=a.crew_account
+               LEFT JOIN crew_members m ON m.id=u.crew_member_id WHERE a.flight_id=? ORDER BY a.id""", (flight_id,)).fetchall()
+    return [{"name": r["name"], "crew_code": r["crew_code"]} for r in rows]
+
+
+def _sector_label(flight):
+    return f"{flight['flight_number']} {flight['origin']}-{flight['destination']}"
+
+
 def _sheet(connection, flight_id, create_by=None):
     row = connection.execute("SELECT * FROM cash_sheets WHERE flight_id=?", (flight_id,)).fetchone()
     if row or not create_by:
@@ -170,12 +192,12 @@ def _system_collection(connection, flight_id):
     """What the phones recorded, per crew login and currency (normal sales)."""
     out = {}
     for r in connection.execute(
-            """SELECT crew_id, transaction_currency AS currency,
+            """SELECT 'SECTOR' AS crew_id, transaction_currency AS currency,
                       ROUND(SUM(transaction_currency_amount), 2) AS amount,
                       ROUND(SUM(npr_amount), 2) AS npr, COUNT(DISTINCT order_ref) AS transactions,
                       MAX(exchange_rate_to_npr) AS rate
                FROM sales WHERE flight_id=? AND sale_type='NORMAL'
-               GROUP BY crew_id, transaction_currency""", (flight_id,)):
+               GROUP BY transaction_currency""", (flight_id,)):
         crew = out.setdefault(r["crew_id"], {"currencies": {}, "npr_value": 0.0, "transactions": 0})
         crew["currencies"][r["currency"] or "NPR"] = {
             "amount": float(r["amount"] or 0), "npr": float(r["npr"] or 0), "rate": float(r["rate"] or 1),
@@ -192,13 +214,13 @@ def _auto_collection(connection, flight_id):
     paper sheet). Normal sales only; complementary items take no money."""
     out = {}
     for r in connection.execute(
-            """SELECT crew_id, COALESCE(transaction_currency, 'NPR') AS currency,
+            """SELECT 'SECTOR' AS crew_id, COALESCE(transaction_currency, 'NPR') AS currency,
                       ROUND(COALESCE(exchange_rate_to_npr, 1), 6) AS rate,
                       ROUND(SUM(transaction_currency_amount), 2) AS amount,
                       COUNT(DISTINCT order_ref) AS transactions
                FROM sales WHERE flight_id=? AND sale_type='NORMAL'
-               GROUP BY crew_id, currency, rate
-               ORDER BY crew_id, CASE currency WHEN 'NPR' THEN 0 ELSE 1 END, currency""", (flight_id,)):
+               GROUP BY currency, rate
+               ORDER BY CASE currency WHEN 'NPR' THEN 0 ELSE 1 END, currency""", (flight_id,)):
         crew = out.setdefault(r["crew_id"], {"lines": [], "total_npr": 0.0, "transactions": 0})
         rate = 1.0 if r["currency"] == "NPR" else float(r["rate"] or 1)
         amount = float(r["amount"] or 0)
@@ -214,7 +236,13 @@ EMPTY_AUTO = {"lines": [], "total_npr": 0.0, "transactions": 0}
 
 
 def _commission_by_account(connection, flight_id):
-    """Each crew login's commission on the sector: pool share + own combos."""
+    """7.19: the sector's commission (pool + combos), under the one SECTOR block."""
+    from routers.analytics import sector_commission
+    data = sector_commission(connection, flight_id)
+    return {SECTOR: round(float(data["total_commission_npr"] or 0), 2)}, data
+
+
+def _commission_by_login(connection, flight_id):  # kept for reference (7.18)
     from routers.analytics import sector_commission
     data = sector_commission(connection, flight_id)
     by_member = {m["crew_member_id"]: m["total_npr"] for m in data["members"]}
@@ -253,9 +281,6 @@ def _block(row, system, commission, flight_status, sheet_status, user):
     admin = _is_admin(user)
     approved = sheet_status == "APPROVED"
     editable = {s: (admin or (not saved[s] and not approved)) and _may_fill(user) for s in SECTIONS}
-    if user["role"] in CREW_ROLES and row["crew_account"] != user["employee_id"]:
-        # A crew member fills their own collection only.
-        editable = {s: False for s in SECTIONS}
     # The floating cash is entered by Inventory (or the administrator) only.
     for s in FLOAT_SECTIONS:
         editable[s] = editable[s] and _may_float(user)
@@ -326,17 +351,21 @@ def _render(connection, flight, user):
     sheet = _sheet(connection, flight["id"])
     system = _system_collection(connection, flight["id"])
     commission, comm_data = _commission_by_account(connection, flight["id"])
-    rows = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? ORDER BY id",
-                              (sheet["id"],)).fetchall() if sheet else []
+    rows = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=? ORDER BY id",
+                              (sheet["id"], SECTOR)).fetchall() if sheet else []
     status = sheet["status"] if sheet else "OPEN"
     blocks = [_block(r, system, commission, flight["status"], status, user) for r in rows]
-    # Rostered crew without a block yet are offered as empty blocks to start.
+    # 7.19: one block for the sector; until something is saved it is offered empty.
     have = {b["crew_account"] for b in blocks}
-    names = {r["employee_id"]: (r["name"], r["crew_code"]) for r in connection.execute(
-        """SELECT u.employee_id, u.name, m.crew_code FROM users u
-           LEFT JOIN crew_members m ON m.id = u.crew_member_id""")}
-    pending = [{"crew_account": a, "crew_name": names.get(a, (a, None))[0], "staff_no": names.get(a, (None, a))[1] or a}
-               for a in _rostered(connection, flight["id"]) if a not in have]
+    crew = _crew_list(connection, flight["id"])
+    crew_text = ", ".join(f"{c['name']} ({c['crew_code']})" for c in crew) or "crew not entered yet"
+    pending = [] if have else [{"crew_account": SECTOR, "crew_name": _sector_label(flight), "staff_no": SECTOR}]
+    for b in blocks + pending:
+        b["crew_name"] = _sector_label(flight)
+        b["crew_list"] = crew
+        b["crew_text"] = crew_text
+        b["sector"] = {"flight_id": flight["id"], "direction": flight["direction"], "origin": flight["origin"],
+                       "destination": flight["destination"]}
     uploaded = _all_uploaded(connection, flight)
     auto = _auto_collection(connection, flight["id"])
     for b in blocks:
@@ -401,7 +430,15 @@ def _render(connection, flight, user):
     alerts = [dict(r) for r in connection.execute(
         "SELECT * FROM cash_alerts WHERE sheet_id=? ORDER BY id DESC", (sheet["id"],))] if sheet else []
     perms = permissions_for(user["role"])
+    # 7.19: a return trip is one cash sheet on screen: Crew 1 = outbound leg,
+    # Crew 2 = return leg. Each leg keeps its own record.
+    root = flight["linked_flight_id"] if flight["direction"] == "RETURN" and flight["linked_flight_id"] else flight["id"]
+    trip_legs = [dict(r) for r in connection.execute(
+        "SELECT id, flight_number, flight_date, origin, destination, direction FROM flights "
+        "WHERE id=? OR (linked_flight_id=? AND direction='RETURN') "
+        "ORDER BY CASE direction WHEN 'RETURN' THEN 1 ELSE 0 END, id", (root, root))]
     return {
+        "trip_legs": trip_legs,
         "flight": {k: flight[k] for k in ("id", "flight_number", "flight_date", "origin", "destination", "direction",
                                           "trip_type", "status")},
         "sheet_id": sheet["id"] if sheet else None, "sn": sheet["id"] if sheet else None,
@@ -428,7 +465,8 @@ def reconcile(connection, flight, by="system"):
     system = _system_collection(connection, flight["id"])
     commission, _ = _commission_by_account(connection, flight["id"])
     fake_user = {"role": "admin", "employee_id": by}
-    for row in connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=?", (sheet["id"],)).fetchall():
+    for row in connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
+                                  (sheet["id"], SECTOR)).fetchall():
         block = _block(row, system, commission, flight["status"], sheet["status"], fake_user)
         diffs = _differences(block)
         open_alert = connection.execute(
@@ -438,7 +476,7 @@ def reconcile(connection, flight, by="system"):
             parts = "; ".join(f"{d['currency']} entered {d['entered']:g}, phones recorded {d['system']:g}"
                               for d in diffs)
             message = (f"Cash for {flight['flight_number']} {flight['origin']}-{flight['destination']} "
-                       f"{flight['flight_date']} ({row['crew_name']}) does not match the sales: {parts}.")
+                       f"{flight['flight_date']} does not match the sales: {parts}.")
             if open_alert:
                 if open_alert["message"] != message:
                     connection.execute("UPDATE cash_alerts SET message=? WHERE id=?", (message, open_alert["id"]))
@@ -494,8 +532,8 @@ def list_sheets(date: str | None = None, date_to: str | None = None, flight_numb
         rows = connection.execute(
             f"""SELECT f.id, f.flight_number, f.flight_date, f.origin, f.destination, f.direction, f.status,
                        c.id AS sheet_id, COALESCE(c.status, 'NONE') AS sheet_status, c.approved_by,
-                       (SELECT COUNT(*) FROM cash_sheet_crew b WHERE b.sheet_id=c.id) AS blocks,
-                       (SELECT COUNT(*) FROM cash_sheet_crew b WHERE b.sheet_id=c.id AND b.collection_at IS NOT NULL) AS collections,
+                       1 AS blocks,
+                       (SELECT COUNT(*) FROM cash_sheet_crew b WHERE b.sheet_id=c.id AND b.crew_account='SECTOR' AND b.collection_at IS NOT NULL) AS collections,
                        (SELECT COUNT(*) FROM cash_alerts a WHERE a.sheet_id=c.id AND a.closed_at IS NULL) AS open_alerts,
                        (SELECT COUNT(*) FROM cash_alerts a WHERE a.sheet_id=c.id) AS all_alerts,
                        (SELECT ROUND(COALESCE(SUM(s.npr_amount),0),2) FROM sales s
@@ -571,31 +609,22 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
         raise HTTPException(status_code=400, detail="Unknown part of the cash sheet.")
     if section in FLOAT_SECTIONS and not _may_float(user):
         raise HTTPException(status_code=403, detail="The floating cash is entered by Inventory or the administrator.")
-    account = data.crew_account.strip().upper()
+    # 7.19: one block per sector, whatever account the client names.
+    account = SECTOR
     remarks = (data.remarks or "").strip() or None
     connection = get_connection()
     try:
         flight = _flight(connection, flight_id)
         _assert_access(connection, flight, user, write=True)
-        rostered = _rostered(connection, flight_id)
-        if user["role"] in CREW_ROLES and account != user["employee_id"]:
-            raise HTTPException(status_code=403, detail="A crew member fills their own block only.")
         sheet = _sheet(connection, flight_id, create_by=user["employee_id"])
         if sheet["status"] == "APPROVED" and not _is_admin(user):
             raise HTTPException(status_code=400, detail="This cash sheet is approved. Only the administrator can change it.")
         row = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
                                  (sheet["id"], account)).fetchone()
         if not row:
-            known = connection.execute(
-                """SELECT u.name, m.crew_code FROM users u LEFT JOIN crew_members m ON m.id=u.crew_member_id
-                   WHERE u.employee_id=?""", (account,)).fetchone()
-            if account not in rostered and not known and not (data.crew_name or "").strip():
-                raise HTTPException(status_code=400, detail="Enter the crew member's name.")
-            name = (data.crew_name or "").strip() or (known["name"] if known else account)
-            staff = (data.staff_no or "").strip() or (known["crew_code"] if known and known["crew_code"] else account)
             connection.execute(
                 "INSERT INTO cash_sheet_crew(sheet_id,crew_account,crew_name,staff_no) VALUES (?,?,?,?)",
-                (sheet["id"], account, name[:80], staff[:20]))
+                (sheet["id"], account, _sector_label(flight)[:80], SECTOR))
             row = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
                                      (sheet["id"], account)).fetchone()
         saved_at = {"float_open": row["float_open_at"], "float_close": row["float_close_at"],
@@ -632,8 +661,6 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                 "UPDATE cash_sheet_crew SET npr_collect=?, fcy_collect=?, collection_by=?, collection_at=? WHERE id=?",
                 (json.dumps(values), json.dumps(fcy), user["employee_id"], now, row["id"]))
             detail = {"npr": values, "npr_total": _deno_total(values), "fcy": fcy}
-        if data.staff_no and data.staff_no.strip() and correcting is False:
-            connection.execute("UPDATE cash_sheet_crew SET staff_no=? WHERE id=?", (data.staff_no.strip()[:20], row["id"]))
         if remarks:
             connection.execute("UPDATE cash_sheet_crew SET remarks=? WHERE id=?", (remarks, row["id"]))
         if correcting:
@@ -646,7 +673,7 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
     finally:
         connection.close()
     log_action(user, "CASH", "CORRECT" if correcting else "SAVE",
-               f"{'Corrected' if correcting else 'Saved'} the {SECTION_LABELS[section]} of {account} on "
+               f"{'Corrected' if correcting else 'Saved'} the {SECTION_LABELS[section]} of "
                f"{flight['flight_number']} {flight['flight_date']}" + (f". Remarks: {remarks}" if remarks else "."),
                "flight", flight_id, metadata={"section": section, "crew_account": account})
     return result
@@ -667,9 +694,10 @@ def approve_sheet(flight_id: int, data: ApproveIn, user: dict = Depends(requires
         if sheet["status"] == "APPROVED":
             raise HTTPException(status_code=400, detail="This cash sheet is already approved.")
         unsaved = connection.execute(
-            "SELECT COUNT(*) c FROM cash_sheet_crew WHERE sheet_id=? AND collection_at IS NULL", (sheet["id"],)).fetchone()["c"]
+            "SELECT COUNT(*) c FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=? AND collection_at IS NOT NULL",
+            (sheet["id"], SECTOR)).fetchone()["c"] == 0
         if unsaved:
-            raise HTTPException(status_code=400, detail=f"{unsaved} crew block(s) have no saved collection yet.")
+            raise HTTPException(status_code=400, detail="The cash sales collection of this sector has not been saved yet.")
         open_alerts = connection.execute(
             "SELECT COUNT(*) c FROM cash_alerts WHERE sheet_id=? AND closed_at IS NULL", (sheet["id"],)).fetchone()["c"]
         remarks = (data.remarks or "").strip() or None

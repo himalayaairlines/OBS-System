@@ -104,9 +104,9 @@ export async function api(endpoint, { method = 'GET', body, auth = true, timeout
       if (error instanceof ApiError) throw error;
       // "Failed to fetch" on its own tells the user nothing, so name the address
       // that could not be reached.
+      // 7.19: in plain words for the crew; the address is kept for IT.
       throw new ApiError(
-        `Could not reach the API at ${API_BASE}. Check that uvicorn is running and that `
-        + 'EXPO_PUBLIC_API_BASE points at it.',
+        `No connection to the OBS server. Check the Wi-Fi or mobile data and try again (server: ${API_BASE}).`,
         0,
       );
     } finally {

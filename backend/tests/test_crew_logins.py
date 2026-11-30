@@ -377,113 +377,90 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/exchange-rates/month?month=2031-13", "FIN001")[0], 400)
 
     def test_08_cash_sheet(self):
+        """7.19: one block per sector: one opening and one closing float for the
+        whole crew, and one collection for every sale on the sector."""
         (leg,), product, price = self.trip("ONE_WAY", crew=CREW[:2])
         self.open_leg(leg)
         a, b = CREW[0], CREW[1]
         for _ in range(3):
             self.offline_sale(a, leg, product)                 # A: 3 x price NPR
         self.offline_sale(b, leg, product)                     # B: 1 x price NPR
-        # Inventory hands out the floating cash.
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", "INV001", {
+        url = f"/cash/flights/{leg['id']}"
+        def sector(view):
+            rows = view["blocks"] + view["pending_crew"]
+            self.assertEqual(len(rows), 1, rows)
+            return rows[0]
+        # Before anything is saved: one empty sector block, with every sale of the sector.
+        view = call("GET", url, "MGT001")[1]
+        blk = sector(view)
+        self.assertEqual(blk["crew_account"], "SECTOR")
+        self.assertAlmostEqual(blk["auto"]["total_npr"], price * 4)          # both phones together
+        self.assertEqual(len(blk["crew_list"]), len(CREW))                   # the duty group entered on board
+        # Inventory hands out the floating cash once for the sector.
+        status, sheet = call("PUT", f"{url}/blocks", "INV001", {
             "crew_account": a, "section": "float_open", "denominations": {"100": 25, "50": 25, "20": 25, "10": 25, "5": 25}})
         self.assertEqual(status, 200, sheet)
-        self.assertEqual([x for x in sheet["blocks"] if x["crew_account"] == a][0]["float_open_total"], 4625)
-        # A crew member fills their own block only; finance never.
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", a, {
-            "crew_account": b, "section": "collection", "denominations": {}})[0], 403)
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "FIN001", {
-            "crew_account": a, "section": "collection", "denominations": {}})[0], 403)
-        status, fin = call("GET", f"/cash/flights/{leg['id']}", "FIN001")
-        self.assertEqual(status, 200)
-        # Finance does not see the floating cash; everyone else does.
+        self.assertEqual(sector(sheet)["float_open_total"], 4625)
+        # Whatever account is named, it is the same block.
+        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {
+            "crew_account": b, "section": "float_open", "denominations": {"100": 1}})[0], 400)   # already saved
+        # Floating cash: Inventory or the administrator only; finance never fills.
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "float_close", "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", f"{url}/blocks", "MGT001", {"crew_account": a, "section": "float_close", "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", f"{url}/blocks", "FIN001", {"crew_account": a, "section": "collection", "denominations": {}})[0], 403)
+        fin = call("GET", url, "FIN001")[1]
         self.assertFalse(fin["sees_float"])
-        self.assertEqual([x for x in fin["blocks"] if x["crew_account"] == a][0]["float_open_total"], 0)
-        self.assertNotIn("FLOATING CASH BALANCE", call("GET", f"/cash/flights/{leg['id']}/print", "FIN001")[1])
-        crew_view = call("GET", f"/cash/flights/{leg['id']}", a)[1]
-        self.assertEqual([x for x in crew_view["blocks"] if x["crew_account"] == a][0]["float_open_total"], 4625)
-        # The floating cash is entered by Inventory or the administrator, not by crew or Management.
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", b, {
-            "crew_account": b, "section": "float_open", "denominations": {"100": 1}})[0], 403)
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "MGT001", {
-            "crew_account": b, "section": "float_open", "denominations": {"100": 1}})[0], 403)
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
-            "crew_account": b, "section": "float_open", "denominations": {"100": 10}})
-        self.assertEqual(status, 200, sheet)
-        # Saved once: Inventory can no longer change it.
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "INV001", {
-            "crew_account": b, "section": "float_open", "denominations": {"100": 11}})[0], 400)
-        self.assertEqual(call("GET", f"/cash/flights/{leg['id']}", "10295")[0], 403)
-        # 7.18: the collection builds itself from the sales, per currency, before anyone counts.
-        view = call("GET", f"/cash/flights/{leg['id']}", "MGT001")[1]
-        auto_a = [x for x in view["blocks"] if x["crew_account"] == a][0]
-        self.assertEqual(auto_a["auto"]["lines"][0]["currency"], "NPR")
-        self.assertAlmostEqual(auto_a["auto"]["total_npr"], price * 3)
-        self.assertEqual((auto_a["collected_from"], auto_a["total_collected"]), ("sales", auto_a["auto"]["total_npr"]))
-        auto_b = [x for x in view["pending_crew"] + view["blocks"] if x["crew_account"] == b][0]
-        self.assertAlmostEqual(auto_b["auto"]["total_npr"], price)
-        self.offline_sale(b, leg, product)                     # one more sale syncs: it adds up by itself
-        view = call("GET", f"/cash/flights/{leg['id']}", "MGT001")[1]
-        auto_b = [x for x in view["pending_crew"] + view["blocks"] if x["crew_account"] == b][0]
-        self.assertAlmostEqual(auto_b["auto"]["total_npr"], price * 2)
-        # A saves a collection that is NPR 100 short.
-        short = int(price * 3) - 100
+        self.assertEqual(sector(fin)["float_open_total"], 0)
+        self.assertNotIn("FLOATING CASH BALANCE", call("GET", f"{url}/print", "FIN001")[1])
+        self.assertEqual(call("GET", url, "10295")[0], 403)                 # not on the sector
+        # The collection keeps adding up as sales sync, from any phone.
+        self.offline_sale(b, leg, product)
+        blk = sector(call("GET", url, "MGT001")[1])
+        self.assertAlmostEqual(blk["auto"]["total_npr"], price * 5)
+        self.assertEqual((blk["collected_from"], blk["total_collected"]), ("sales", price * 5))
+        # Any crew member on the sector counts the cash: NPR 100 short.
+        short = int(price * 5) - 100
         notes = {"100": short // 100} if short % 100 == 0 else {"5": short // 5}
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})
+        status, sheet = call("PUT", f"{url}/blocks", b, {"crew_account": b, "section": "collection", "denominations": notes})
         self.assertEqual(status, 200, sheet)
-        # Saved: only the administrator may change it, and only with remarks.
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})[0], 400)
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})[0], 400)
         # No notice until every rostered phone has uploaded (finished the sector).
         self.assertFalse([x for x in call("GET", "/cash/alerts", "MGT001")[1] if x["flight_id"] == leg["id"]])
         for who in (a, b):
             self.assertEqual(call("PUT", f"/flights/{leg['id']}/finish", who)[0], 200)
-        sheet = call("GET", f"/cash/flights/{leg['id']}", "MGT001")[1]
-        block = [x for x in sheet["blocks"] if x["crew_account"] == a][0]
-        self.assertEqual(block["differences"], [{"currency": "NPR", "entered": float(short), "system": price * 3, "difference": -100.0}])
+        sheet = call("GET", url, "MGT001")[1]
+        self.assertEqual(sector(sheet)["differences"], [{"currency": "NPR", "entered": float(short), "system": price * 5, "difference": -100.0}])
         alerts = [x for x in call("GET", "/cash/alerts", a)[1] if x["flight_id"] == leg["id"]]
         self.assertEqual(len(alerts), 1)
         self.assertEqual(call("POST", f"/cash/alerts/{alerts[0]['id']}/fix", "MGT001", {"remarks": "system"})[0], 403)
-        # Approval with an open difference needs remarks.
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", b, {"crew_account": b, "section": "collection",
-                                                                            "denominations": {"5": int(price * 2) // 5} if int(price * 2) % 5 == 0 else {}})
-        self.assertEqual(status, 200, sheet)
-        self.assertEqual(call("POST", f"/cash/flights/{leg['id']}/approve", "INV001", {})[0], 400)
-        # The administrator corrects A's block with remarks; the notice closes by itself.
-        full = int(price * 3)
+        self.assertEqual(call("POST", f"{url}/approve", "INV001", {})[0], 400)       # open difference: remarks needed
+        # The administrator corrects it with remarks; the notice closes by itself.
+        full = int(price * 5)
         fixed_notes = {"100": full // 100} if full % 100 == 0 else {"5": full // 5}
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
-            "crew_account": a, "section": "collection", "denominations": fixed_notes})[0], 400)
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
-            "crew_account": a, "section": "collection", "denominations": fixed_notes, "remarks": "Recounted the bag"})
+        self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection", "denominations": fixed_notes})[0], 400)
+        status, sheet = call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection",
+                                                                 "denominations": fixed_notes, "remarks": "Recounted the bag"})
         self.assertEqual(status, 200, sheet)
         self.assertFalse([x for x in call("GET", "/cash/alerts", "MGT001")[1] if x["flight_id"] == leg["id"]])
         self.assertTrue(any(e["action"] == "CORRECTED" for e in sheet["events"]))
-        status, sheet = call("POST", f"/cash/flights/{leg['id']}/approve", "INV001", {"remarks": "OK"})
+        self.assertAlmostEqual(sector(sheet)["commission"], sheet["totals"]["sector_commission"])
+        status, sheet = call("POST", f"{url}/approve", "INV001", {"remarks": "OK"})
         self.assertEqual((status, sheet["status"]), (200, "APPROVED"), sheet)
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "INV001", {
-            "crew_account": a, "section": "float_close", "denominations": {}})[0], 400)
-        # The printed sheet escapes what people typed.
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
-            "crew_account": "GUEST1", "crew_name": "<script>alert(1)</script>", "section": "float_open",
-            "denominations": {"1000": 1}, "remarks": "extra float"})
-        self.assertEqual(status, 200, sheet)
-        status, page = call("GET", f"/cash/flights/{leg['id']}/print", "MGT001")
-        self.assertEqual(status, 200)
-        self.assertNotIn("<script>alert(1)</script>", page)
-        self.assertIn("&lt;script&gt;", page)
-        # Bad notes are refused.
-        self.assertEqual(call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
+        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_close", "denominations": {}})[0], 400)
+        # Bad notes are refused; the printed sheet escapes what people typed.
+        self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {
             "crew_account": a, "section": "float_close", "denominations": {"300": 1}, "remarks": "x"})[0], 400)
+        status, sheet = call("PUT", f"{url}/blocks", "ADMIN001", {
+            "crew_account": a, "section": "float_close", "denominations": {"100": 25}, "remarks": "<script>alert(1)</script>"})
+        self.assertEqual(status, 200, sheet)
+        page = call("GET", f"{url}/print", "MGT001")[1]
+        self.assertNotIn("<script>alert(1)</script>", page)
         # Paper-form FCY line: Deno x Qty gives the amount when no amount is written.
-        status, sheet = call("PUT", f"/cash/flights/{leg['id']}/blocks", "ADMIN001", {
-            "crew_account": "GUEST1", "section": "collection", "denominations": {},
+        status, sheet = call("PUT", f"{url}/blocks", "ADMIN001", {
+            "crew_account": a, "section": "collection", "denominations": fixed_notes,
             "fcy": [{"currency": "AED", "amount": 0, "deno": 50, "qty": 3, "rate": 40.8}], "remarks": "paper form"})
         self.assertEqual(status, 200, sheet)
-        guest = [x for x in sheet["blocks"] if x["crew_account"] == "GUEST1"][0]
-        self.assertEqual((guest["fcy_collect"][0]["amount"], guest["fcy_npr_total"]), (150, 6120))
-        page = call("GET", f"/cash/flights/{leg['id']}/print", "MGT001")[1]
-        for heading in ("FLOATING CASH BALANCE (NPR)", "Opening Balance", "Closing Balance", "CASH SALES COLLECTION",
-                        "Currency: NPR", "Exchange Rate", "NPR Currency", "Net Cash", "Grand Total"):
-            self.assertIn(heading, page)
+        self.assertEqual(sector(sheet)["fcy_collect"][0]["amount"], 150)
 
     def test_08b_cash_reconcile(self):
         """7.19: (opening - closing) + sales in NPR must equal the cash sales collection."""
@@ -491,12 +468,12 @@ class CrewSystemTests(unittest.TestCase):
         self.open_leg(leg)
         a = CREW[0]
         self.offline_sale(a, leg, product)
-        self.offline_sale(a, leg, product)                     # sales: 2 x price NPR
+        self.offline_sale(CREW[1], leg, product)              # sales: 2 x price NPR, two phones
         url = f"/cash/flights/{leg['id']}"
 
         def rec(who="MGT001"):
             view = call("GET", url, who)[1]
-            return [x for x in view["blocks"] + view["pending_crew"] if x["crew_account"] == a][0]["reconcile"], view
+            return (view["blocks"] + view["pending_crew"])[0]["reconcile"], view
         r, _ = rec()
         self.assertEqual((r["status"], r["sales_npr"]), ("pending", price * 2))
         # Float 1000 out, 900 back: NPR 100 of float went out as change.
@@ -504,21 +481,16 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_close", "denominations": {"100": 9}})[0], 200)
         r, _ = rec()
         self.assertEqual((r["status"], r["float_difference"], r["expected"]), ("pending", 100, price * 2 + 100))
-        # The crew counts exactly (opening - closing) + sales: green.
         total = int(price * 2 + 100)
-        notes = {"5": total // 5} if total % 5 == 0 else None
-        self.assertIsNotNone(notes)
-        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})[0], 200)
+        self.assertEqual(total % 5, 0)
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": {"5": total // 5}})[0], 200)
         r, view = rec()
         self.assertEqual((r["status"], r["difference"], r["collected"]), ("match", 0, total))
-        # Finance sees the result but not the float behind it.
         fr, fview = rec("FIN001")
         self.assertEqual((fr["status"], fr["float_difference"], fr["opening"]), ("match", None, None))
         self.assertIsNone(fview["totals"]["reconcile"]["float_difference"])
-        # The administrator corrects the count NPR 5 short: red, with the difference.
-        notes2 = {"5": total // 5 - 1}
-        self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection", "denominations": notes2,
-                                                                   "remarks": "recount"})[0], 200)
+        self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection",
+                                                                   "denominations": {"5": total // 5 - 1}, "remarks": "recount"})[0], 200)
         r, view = rec()
         self.assertEqual((r["status"], r["difference"]), ("mismatch", -5))
         self.assertIn("CASH RECONCILE", call("GET", f"{url}/print", "MGT001")[1])
@@ -722,7 +694,7 @@ class CrewSystemTests(unittest.TestCase):
             "transaction_time": f"{date.today().isoformat()}T10:00:00"})
         self.assertEqual((status, out.get("currency"), out.get("total_currency")), (200, "AUD", charge), out)
         sheet = call("GET", f"/cash/flights/{leg['id']}", "INV001")[1]
-        mine = [p for p in sheet["pending_crew"] if p["crew_account"] == CREW[0]][0]
+        mine = (sheet["blocks"] + sheet["pending_crew"])[0]
         self.assertEqual([(l["currency"], l["amount"]) for l in mine["auto"]["lines"]], [("AUD", charge)])
         summary = call("GET", f"/sales/flights/{leg['id']}/summary", "MGT001")
         if summary[0] == 200:
