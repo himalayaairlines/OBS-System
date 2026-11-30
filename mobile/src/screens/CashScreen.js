@@ -227,7 +227,11 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
           auto: p.auto || { lines: [], total_npr: 0, transactions: 0 },
           total_collected: p.total_collected || 0, commission: p.commission || 0, net_cash: p.net_cash || 0,
           saved: { float_open: false, float_close: false, collection: false },
-          editable: { float_open: can && !!sheet.may_float, float_close: can && !!sheet.may_float, collection: can },
+          editable: {
+            float_open: can && !!(sheet.may_section ? sheet.may_section.float_open : sheet.may_float),
+            float_close: can && !!(sheet.may_section ? sheet.may_section.float_close : sheet.may_float),
+            collection: can && (sheet.may_section ? !!sheet.may_section.collection : true),
+          },
           system: { currencies: {}, npr_value: 0, transactions: 0 },
           system_suggestion: {
             fcy: (p.auto?.lines || []).filter((l) => l.currency && l.currency !== 'NPR')
@@ -422,8 +426,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       <Card>
         <Text style={paper.heading}>FLOATING CASH BALANCE (NPR)</Text>
         <Text style={[styles.mono, { marginBottom: 8 }]}>
-          Entered by Inventory (or the administrator): the opening balance before the flight and the closing
-          balance after it, each saved on its own. It can be changed until it is saved; after that only the
+          Opening balance: entered by Inventory before the flight. Closing balance: entered by the crew after
+          the flight. Each is saved on its own and can be changed until it is saved; after that only the
           administrator can correct it, with remarks.
         </Text>
         <View style={paper.wrapRow}>

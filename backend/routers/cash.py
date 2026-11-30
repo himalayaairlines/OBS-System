@@ -118,6 +118,16 @@ def _may_float(user):
     return "cash_float" in permissions_for(user["role"])
 
 
+def _may_section(user, section):
+    """7.19: Inventory enters the opening balance before the flight; the crew
+    enter the closing balance after it. The administrator can do both."""
+    if section == "float_open":
+        return _may_float(user)
+    if section == "float_close":
+        return _is_admin(user) or (user["role"] in CREW_ROLES and _may_fill(user))
+    return _may_fill(user)
+
+
 def _sees_float(user):
     """Everyone with the cash page sees the floating cash, except Finance."""
     return _may_fill(user)
@@ -281,9 +291,9 @@ def _block(row, system, commission, flight_status, sheet_status, user):
     admin = _is_admin(user)
     approved = sheet_status == "APPROVED"
     editable = {s: (admin or (not saved[s] and not approved)) and _may_fill(user) for s in SECTIONS}
-    # The floating cash is entered by Inventory (or the administrator) only.
+    # Opening balance: Inventory; closing balance: the crew (7.19).
     for s in FLOAT_SECTIONS:
-        editable[s] = editable[s] and _may_float(user)
+        editable[s] = editable[s] and _may_section(user, s)
     return {
         "id": row["id"], "crew_account": row["crew_account"], "crew_name": row["crew_name"],
         "staff_no": row["staff_no"], "remarks": row["remarks"],
@@ -451,7 +461,8 @@ def _render(connection, flight, user):
             a for a in _rostered(connection, flight["id"]) if a not in {r["device"] for r in connection.execute(
                 "SELECT device FROM trip_device_state WHERE flight_id=? AND finished_at IS NOT NULL", (flight["id"],))}],
         "totals": totals, "events": events, "alerts": alerts,
-        "may_fill": _may_fill(user), "may_float": _may_float(user), "sees_float": sees_float,
+        "may_fill": _may_fill(user), "may_float": _may_float(user),
+        "may_section": {x: _may_section(user, x) for x in SECTIONS}, "sees_float": sees_float,
         "may_approve": "cash_approve" in perms and status != "APPROVED",
         "is_admin": _is_admin(user),
     }
@@ -607,8 +618,11 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
     section = data.section.strip().lower()
     if section not in SECTIONS:
         raise HTTPException(status_code=400, detail="Unknown part of the cash sheet.")
-    if section in FLOAT_SECTIONS and not _may_float(user):
-        raise HTTPException(status_code=403, detail="The floating cash is entered by Inventory or the administrator.")
+    if not _may_section(user, section):
+        raise HTTPException(status_code=403, detail=(
+            "The opening balance is entered by Inventory." if section == "float_open"
+            else "The closing balance is entered by the crew on the sector." if section == "float_close"
+            else "You cannot fill this cash sheet."))
     # 7.19: one block per sector, whatever account the client names.
     account = SECTOR
     remarks = (data.remarks or "").strip() or None

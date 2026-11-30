@@ -405,8 +405,15 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {
             "crew_account": b, "section": "float_open", "denominations": {"100": 1}})[0], 400)   # already saved
         # Floating cash: Inventory or the administrator only; finance never fills.
-        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "float_close", "denominations": {"100": 1}})[0], 403)
+        # Opening: Inventory only. Closing: the crew on the sector (not Inventory, not management).
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "float_open", "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_close", "denominations": {"100": 1}})[0], 403)
         self.assertEqual(call("PUT", f"{url}/blocks", "MGT001", {"crew_account": a, "section": "float_close", "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", f"{url}/blocks", "10295", {"crew_account": a, "section": "float_close", "denominations": {"100": 1}})[0], 403)
+        view = call("GET", url, a)[1]
+        self.assertEqual(view["may_section"], {"float_open": False, "float_close": True, "collection": True})
+        self.assertFalse(sector(view)["editable"]["float_open"])
+        self.assertTrue(sector(view)["editable"]["float_close"])
         self.assertEqual(call("PUT", f"{url}/blocks", "FIN001", {"crew_account": a, "section": "collection", "denominations": {}})[0], 403)
         fin = call("GET", url, "FIN001")[1]
         self.assertFalse(fin["sees_float"])
@@ -446,7 +453,7 @@ class CrewSystemTests(unittest.TestCase):
         self.assertAlmostEqual(sector(sheet)["commission"], sheet["totals"]["sector_commission"])
         status, sheet = call("POST", f"{url}/approve", "INV001", {"remarks": "OK"})
         self.assertEqual((status, sheet["status"]), (200, "APPROVED"), sheet)
-        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_close", "denominations": {}})[0], 400)
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "float_close", "denominations": {}})[0], 400)
         # Bad notes are refused; the printed sheet escapes what people typed.
         self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {
             "crew_account": a, "section": "float_close", "denominations": {"300": 1}, "remarks": "x"})[0], 400)
@@ -478,7 +485,7 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((r["status"], r["sales_npr"]), ("pending", price * 2))
         # Float 1000 out, 900 back: NPR 100 of float went out as change.
         self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_open", "denominations": {"100": 10}})[0], 200)
-        self.assertEqual(call("PUT", f"{url}/blocks", "INV001", {"crew_account": a, "section": "float_close", "denominations": {"100": 9}})[0], 200)
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "float_close", "denominations": {"100": 9}})[0], 200)
         r, _ = rec()
         self.assertEqual((r["status"], r["float_difference"], r["expected"]), ("pending", 100, price * 2 + 100))
         total = int(price * 2 + 100)
