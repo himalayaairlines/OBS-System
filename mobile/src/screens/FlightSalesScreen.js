@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
+import { DiversionList } from './CrewScreen';
 
 import { api } from '../api';
 import { usePaged } from '../paging';
@@ -275,16 +276,11 @@ function FlightDetail({ flightId, user, canEdit, online, onBack, openCash }) {
 
       {!!summary?.diversions?.length && (
         <Card style={{ borderColor: COLORS.warning, borderWidth: 1 }}>
-          <SectionTitle title="Diversion" />
-          {summary.diversions.map((d) => (
-            <View key={d.id} style={{ marginBottom: 6 }}>
-              <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.warning }}>
-                Planned {d.planned_destination} \u2192 diverted to {d.diverted_to}
-              </Text>
-              <Text style={styles.mono}>{d.reason} \u00b7 entered by {d.entered_by} \u00b7 {when(d.diverted_at || d.entered_at)}</Text>
-              {!!d.remarks && <RemarkLine text={d.remarks} />}
-            </View>
-          ))}
+          <SectionTitle
+            title={summary.diversions.length > 1 ? `Diversions (${summary.diversions.length})` : 'Diversion'}
+            description="Every diversion entered for this sector, in order, with the crew's reason and remarks."
+          />
+          <DiversionList items={summary.diversions} origin={f?.origin} />
         </Card>
       )}
 

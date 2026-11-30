@@ -636,8 +636,15 @@ class DiversionIn(BaseModel):
 
 
 def _diversions(connection, flight_id):
-    return [dict(r) for r in connection.execute(
+    """Every diversion of the sector, in order, each with where it came from."""
+    rows = [dict(r) for r in connection.execute(
         "SELECT * FROM flight_diversions WHERE flight_id=? ORDER BY id", (flight_id,))]
+    previous = None
+    for i, r in enumerate(rows, start=1):
+        r["sequence"] = r.get("sequence") or i
+        r["previous_destination"] = r.get("previous_destination") or previous or r["planned_destination"]
+        previous = r["diverted_to"]
+    return rows
 
 
 @router.get("/flights/{flight_id}/diversions")
@@ -686,12 +693,14 @@ def record_diversion(flight_id: int, data: DiversionIn, user: dict = Depends(cur
         if airport == flight["destination"]:
             raise HTTPException(status_code=400, detail=f"The sector already ends at {airport}.")
         planned = flight["original_destination"] or flight["destination"]
+        previous = flight["destination"]
+        sequence = connection.execute("SELECT COUNT(*) FROM flight_diversions WHERE flight_id=?", (flight_id,)).fetchone()[0] + 1
         now = now_iso()
         cur = connection.execute(
             """INSERT INTO flight_diversions(flight_id,planned_destination,diverted_to,reason,diverted_at,remarks,
-                   entered_by,entered_at,client_ref) VALUES (?,?,?,?,?,?,?,?,?)""",
+                   entered_by,entered_at,client_ref,previous_destination,sequence) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             (flight_id, planned, airport, reason, (data.diverted_at or "").strip() or None, remarks,
-             user["employee_id"], now, data.client_ref))
+             user["employee_id"], now, data.client_ref, previous, sequence))
         connection.execute(
             "UPDATE flights SET original_destination=COALESCE(original_destination, destination), destination=?, "
             "diverted_at=? WHERE id=?", (airport, now, flight_id))
@@ -704,9 +713,10 @@ def record_diversion(flight_id: int, data: DiversionIn, user: dict = Depends(cur
     finally:
         connection.close()
     log_action(user, "FLIGHT", "DIVERSION",
-               f"{flight['flight_number']} {flight['flight_date']} {flight['origin']}-{planned} diverted to {airport}. "
+               f"{flight['flight_number']} {flight['flight_date']} {flight['origin']}-{planned}: diversion {sequence}, "
+               f"heading for {previous}, diverted to {airport}. "
                f"Reason: {reason}. Remarks: {remarks}", "flight", flight_id, status="WARNING",
-               metadata={"planned": planned, "diverted_to": airport, "reason": reason})
+               metadata={"planned": planned, "previous": previous, "sequence": sequence, "diverted_to": airport, "reason": reason})
     return {"flight_id": flight_id, "diversion": record, "diversions": diversions}
 
 

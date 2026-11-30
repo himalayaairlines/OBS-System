@@ -509,6 +509,15 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   // remarks are mandatory and Management sees where it was meant to go.
   const [diversionOpen, setDiversionOpen] = useState(false);
   const [diversion, setDiversion] = useState({ diverted_to: '', reason: '', diverted_at: '', remarks: '' });
+  // 7.19: a sector can divert more than once; every record is listed here.
+  const [diversions, setDiversions] = useState([]);
+  const divFlightId = flight?.id;
+  const loadDiversions = useCallback(async (id) => {
+    if (!id) { setDiversions([]); return; }
+    const result = await cached(`diversions.${id}`, `/flights/${id}/diversions`, []);
+    setDiversions(Array.isArray(result.data) ? result.data : []);
+  }, []);
+  useEffect(() => { loadDiversions(divFlightId); }, [divFlightId, loadDiversions]);
   async function saveDiversion() {
     const code = diversion.diverted_to.trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(code)) return notify({ title: 'Airport code', message: 'Enter the three-letter airport code, e.g. BKK.' });
@@ -531,7 +540,14 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
         diverted_at: diversion.diverted_at.trim() || null, client_ref: `DV-${flight.id}-${Date.now().toString(36)}` };
       const { queued } = await tripAction({ endpoint: `/flights/${flight.id}/diversion`, body,
         label: `Diversion ${flight.flight_number} to ${code}`, flightId: flight.id });
-      await journalLeg(rootOf(flight), flight.id, { diverted_to: code, planned_destination: flight.original_destination || flight.destination });
+      await journalLeg(rootOf(flight), flight.id, { diverted_to: code, diverted_from: flight.destination, planned_destination: flight.original_destination || flight.destination });
+      // Shown at once, also before it has uploaded.
+      const local = { id: `local-${body.client_ref}`, sequence: diversions.length + 1, previous_destination: flight.destination,
+        planned_destination: flight.original_destination || flight.destination, diverted_to: code, reason: body.reason,
+        remarks: body.remarks, diverted_at: body.diverted_at, entered_by: user.employee_id, entered_at: new Date().toISOString(), queued };
+      setDiversions((list) => [...list, local]);
+      await writeCache(`diversions.${flight.id}`, [...diversions, local]);
+      if (!queued) loadDiversions(flight.id);
       setDiversionOpen(false);
       setDiversion({ diverted_to: '', reason: '', diverted_at: '', remarks: '' });
       await loadReference();
@@ -739,6 +755,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
                 {!!flight.aircraft_type && <Pill label={flight.aircraft_type + (flight.aircraft ? ` ${flight.aircraft}` : '')} tone="muted" />}
                 {!!flight.passengers && <Pill label={`PAX ${flight.passengers}`} tone="muted" />}
                 {!!dutyGroup && <Pill label={`${dutyMembers.length} crew`} tone="muted" />}
+                {diversions.length > 0 && <Pill label={diversions.length > 1 ? `Diverted \u00d7${diversions.length}` : 'Diverted'} tone="warning" />}
                 {infoComplete
                   ? <Pill label="SELLING" tone="success" />
                   : <Pill label="Fill in before selling" tone="warning" />}
@@ -873,14 +890,15 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
               <View style={{ flex: 1, minWidth: 180 }}>
                 <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }}>Diversion</Text>
                 <Text style={styles.mono}>
-                  {flight.original_destination
-                    ? `Diverted — planned destination ${flight.original_destination}, now ${flight.destination}.`
+                  {diversions.length || flight.original_destination
+                    ? `Diverted ${diversions.length > 1 ? `${diversions.length} times` : 'once'} — planned ${flight.original_destination || diversions[0]?.planned_destination}, now ${flight.destination}.`
                     : `Only if the aircraft lands somewhere other than ${flight.destination}.`}
                 </Text>
               </View>
-              <Button title={diversionOpen ? 'Close' : 'Record a diversion'} tone={diversionOpen ? 'ghost' : 'warning'} small
+              <Button title={diversionOpen ? 'Close' : diversions.length ? 'Record another diversion' : 'Record a diversion'} tone={diversionOpen ? 'ghost' : 'warning'} small
                 onPress={() => setDiversionOpen((v) => !v)} />
             </View>
+            <DiversionList items={diversions} origin={flight.origin} />
           {diversionOpen && (
             <View style={{ marginTop: 10 }}>
               <Text style={[styles.mono, { marginBottom: 8 }]}>
@@ -1453,6 +1471,32 @@ function FlightSteps({ flight, trip, selling, infoComplete, onInfo, goTo }) {
         </Text>
         {!!next[1] && <Button title={next[1]} tone={step === 'sell' ? 'ghost' : 'secondary'} small onPress={next[2]} />}
       </View>
+    </View>
+  );
+}
+
+
+/** 7.19: every diversion of the sector, in order: the route it took and each record. */
+export function DiversionList({ items = [], origin }) {
+  if (!items.length) return null;
+  const path = [origin, items[0].planned_destination, ...items.map((d) => d.diverted_to)].filter(Boolean);
+  return (
+    <View style={{ marginTop: 8, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: COLORS.warning, backgroundColor: 'rgba(224,164,34,0.08)' }}>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 6 }}>
+        {path.map((p, i) => (i === 1 ? `${p} (planned)` : p)).join('  \u2192  ')}
+      </Text>
+      {items.map((d, i) => (
+        <View key={d.id || i} style={{ paddingVertical: 6, borderTopWidth: i ? 1 : 0, borderTopColor: COLORS.border }}>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.warning }}>
+            Diversion {d.sequence || i + 1}: heading for {d.previous_destination || d.planned_destination}, diverted to {d.diverted_to}
+            {d.queued ? ' (waiting to upload)' : ''}
+          </Text>
+          <Text style={styles.mono}>
+            {d.reason}{d.diverted_at ? ` \u00b7 ${d.diverted_at}` : ''} · entered by {d.entered_by} · {String(d.entered_at || '').replace('T', ' ').slice(0, 16)}
+          </Text>
+          {!!d.remarks && <Text style={{ fontSize: 13, color: COLORS.text, marginTop: 2 }}>{d.remarks}</Text>}
+        </View>
+      ))}
     </View>
   );
 }

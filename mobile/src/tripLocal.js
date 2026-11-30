@@ -113,8 +113,11 @@ export function applyJournalToFlights(flights, journal) {
     if (leg.aircraft_type && !f.aircraft_type) { out.aircraft_type = leg.aircraft_type; out.aircraft = leg.aircraft || null; }
     if (leg.passengers && !f.passengers) out.passengers = leg.passengers;
     // 7.18: a diversion entered on this phone shows before it has uploaded.
-    if (leg.diverted_to && f.destination !== leg.diverted_to && !f.original_destination) {
-      out.original_destination = f.destination;
+    // 7.19: also a second or third diversion, not only the first.
+    // Applied while the server still has the destination it was diverted from.
+    if (leg.diverted_to && f.destination !== leg.diverted_to
+        && (leg.diverted_from ? f.destination === leg.diverted_from : !f.original_destination)) {
+      out.original_destination = f.original_destination || f.destination;
       out.destination = leg.diverted_to;
     }
     return out;

@@ -340,6 +340,30 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("POST", f"/flights/{leg['id']}/diversion", "FIN001",
                               {"diverted_to": "BKK", "reason": "x1", "remarks": "x1"})[0], 403)
 
+    def test_06b_a_sector_can_divert_several_times(self):
+        """7.19: every diversion is kept, each with where it came from."""
+        (leg,), product, price = self.trip("ONE_WAY")
+        self.open_leg(leg)
+        for code, why in (("MCT", "Fog at DXB"), ("BAH", "Runway closed at MCT"), ("DOH", "Crew duty hours")):
+            status, out = call("POST", f"/flights/{leg['id']}/diversion", CREW[0],
+                               {"diverted_to": code, "reason": "Weather", "remarks": why})
+            self.assertEqual(status, 200, out)
+        rows = call("GET", f"/flights/{leg['id']}/diversions", "MGT001")[1]
+        self.assertEqual([(r["sequence"], r["previous_destination"], r["diverted_to"], r["planned_destination"]) for r in rows],
+                         [(1, "DXB", "MCT", "DXB"), (2, "MCT", "BAH", "DXB"), (3, "BAH", "DOH", "DXB")])
+        self.assertEqual([r["remarks"] for r in rows], ["Fog at DXB", "Runway closed at MCT", "Crew duty hours"])
+        flight = [f for f in call("GET", "/flights", "MGT001")[1] if f["id"] == leg["id"]][0]
+        self.assertEqual((flight["destination"], flight["original_destination"]), ("DOH", "DXB"))
+        summary = call("GET", f"/sales/flights/{leg['id']}/summary", "MGT001")[1]
+        self.assertEqual(len(summary["diversions"]), 3)
+        # The same airport twice in a row is refused (the sector already ends there).
+        self.assertEqual(call("POST", f"/flights/{leg['id']}/diversion", CREW[0],
+                              {"diverted_to": "DOH", "reason": "Weather", "remarks": "again"})[0], 400)
+        connection = get_connection()
+        logged = connection.execute("SELECT COUNT(*) FROM audit_logs WHERE action='DIVERSION' AND target_id=?", (str(leg["id"]),)).fetchone()[0]
+        connection.close()
+        self.assertEqual(logged, 3)
+
     def test_07_monthly_rates(self):
         month = "2031-02"
         self.assertEqual(call("POST", "/exchange-rates/month", "FIN001", {

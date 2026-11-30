@@ -96,6 +96,12 @@ def initialize_trip_flow(connection, add_column, columns_of):
                entered_by TEXT NOT NULL,
                entered_at TEXT NOT NULL,
                client_ref TEXT UNIQUE)""")
+    # 7.19: a sector can divert more than once; each record keeps where the
+    # aircraft was heading just before it and its number in the chain.
+    have = {r[1] for r in connection.execute("PRAGMA table_info(flight_diversions)")}
+    for column, kind in (("previous_destination", "TEXT"), ("sequence", "INTEGER")):
+        if column not in have:
+            connection.execute(f"ALTER TABLE flight_diversions ADD COLUMN {column} {kind}")
     # 7.15: a value the second iPad uploaded that differs from what the first
     # iPad already set (PAX load, aircraft). The first value is kept; the
     # difference is shown to Management until someone settles it, with remarks.
