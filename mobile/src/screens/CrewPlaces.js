@@ -4,6 +4,7 @@ import { Text } from '../text';
 
 import { writeCache } from '../api';
 import { tripAction } from '../tripLocal';
+import { notify } from '../dialog';
 import { COLORS, styles } from '../theme';
 import { Button, Chip, Notice } from '../ui';
 
@@ -21,7 +22,7 @@ export function placeLabel(m) {
  * Any one crew phone fills it in; the others may leave it empty. Saved on
  * the phone without a signal and uploaded with the other trip steps.
  */
-export default function CrewPlaces({ flightId, group, members, onSaved }) {
+export default function CrewPlaces({ flightId, group, members, onSaved, onSkip }) {
   const saved = (m) => ({ station: m.station || '', section: m.cabin_section || '' });
   const initial = () => Object.fromEntries(members.map((m) => [m.id, saved(m)]));
   const [draft, setDraft] = useState(initial);
@@ -66,7 +67,7 @@ export default function CrewPlaces({ flightId, group, members, onSaved }) {
       };
       await writeCache(`dutyGroup.${flightId}`, next);
       onSaved?.(next);
-      setNote({ tone: queued ? 'warning' : 'success', text: queued ? 'Saved on this phone. It uploads by itself on Wi-Fi.' : 'Saved. Inventory and Management can see it.' });
+      notify({ title: 'Crew positions saved', message: queued ? 'Saved on this phone. It uploads by itself on Wi-Fi.' : 'Saved. Inventory, Management and Admin can see it.' });
     } catch (error) {
       setNote({ tone: 'danger', text: error.message });
     }
@@ -101,8 +102,11 @@ export default function CrewPlaces({ flightId, group, members, onSaved }) {
         <Text style={[styles.mono, { color: COLORS.warning, marginTop: 4 }]}>{doubled.join(', ')} is picked for more than one name.</Text>
       )}
       {!!note && <Notice message={note} />}
-      <Button title={busy ? 'Saving…' : 'Save FWD/AFT and sections'} tone="secondary" small style={{ marginTop: 8 }}
-        onPress={save} disabled={busy || !changed} />
+      <View style={[styles.row, { gap: 8, marginTop: 8, flexWrap: 'wrap' }]}>
+        <Button title={busy ? 'Saving…' : 'Save FWD/AFT and sections'} tone="secondary" small
+          onPress={save} disabled={busy || !changed} />
+        {!!onSkip && <Button title="Leave empty (another crew member fills it in)" tone="ghost" small onPress={onSkip} />}
+      </View>
     </View>
   );
 }

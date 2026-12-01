@@ -95,6 +95,8 @@ def _flight_rows(connection, where="", params=()):
         f"""SELECT f.*,
                    (SELECT GROUP_CONCAT(a.crew_account, ',') FROM flight_assignments a
                      WHERE a.flight_id = f.id) AS crew_account,
+                   (SELECT GROUP_CONCAT(a.crew_account, ',') FROM flight_assignments a
+                     WHERE a.flight_id = f.id AND COALESCE(a.added_on_board,0)=1) AS crew_on_board,
                    d.id AS duty_group_id, d.label AS duty_group_label,
                    d.created_by AS duty_group_created_by, d.locked AS duty_group_locked,
                    (SELECT COUNT(*) FROM duty_group_members m
@@ -119,6 +121,8 @@ def _with_device_state(connection, rows, account):
         state = trip_flow.device_state(connection, d["id"], account)
         d["my_finished_at"] = state["finished_at"]
         d["my_started_at"] = state["started_at"] if d["direction"] == "RETURN" else (d["created_at"] or "")
+        if d["direction"] == "RETURN" and not d["my_started_at"] and trip_flow.return_only(connection, d, account):
+            d["my_started_at"] = d["created_at"] or "joined"  # 7.21: joins at the turnaround
         d["my_forms_locked_at"] = state["forms_locked_at"] or d["reports_locked_at"]
         root_id = d["linked_flight_id"] if d["direction"] == "RETURN" and d["linked_flight_id"] else d["id"]
         d["my_completed_at"] = trip_flow.device_state(connection, root_id, account)["completed_at"] or d["trip_completed_at"]
@@ -376,6 +380,7 @@ def _assert_leg_open(flight, action="change", connection=None, user=None):
         # 7.12: this iPad's own view of the leg.
         if flight["status"] not in ("OPEN", "FLOWN"):
             raise HTTPException(status_code=400, detail="This flight has been closed and reconciled.")
+        trip_flow.auto_start(connection, flight, user["employee_id"])
         state = trip_flow.device_state(connection, flight["id"], user["employee_id"])
         if flight["direction"] == "RETURN" and not state["started_at"]:
             trip_flow.assert_started({"direction": "RETURN", "started_at": None}, action)
@@ -441,7 +446,8 @@ def finish_flight(flight_id: int, user: dict = Depends(requires("crew"))):
         now = now_iso()
         if is_device:
             state = trip_flow.device_state(connection, flight_id, device)
-            if flight["direction"] == "RETURN" and not state["started_at"] and flight["status"] == "OPEN":
+            if flight["direction"] == "RETURN" and not state["started_at"] and flight["status"] == "OPEN" \
+                    and not trip_flow.return_only(connection, flight, device):
                 trip_flow.assert_started({"direction": "RETURN", "started_at": None}, "finish it")
             already = bool(state["finished_at"]) or flight["status"] == "FLOWN"
             trip_flow.set_device_state(connection, flight_id, device, "finished_at", now)
@@ -566,8 +572,11 @@ def complete_trip(flight_id: int, user: dict = Depends(requires("crew"))):
     try:
         probe = trip_flow.progress(connection, flight_id)
         root = connection.execute("SELECT * FROM flights WHERE id=?", (probe["root_id"],)).fetchone()
-        _assert_device_assigned(connection, root, user)
-        is_device = _is_device(connection, root, user)
+        # 7.21: crew are assigned per sector; any sector of the trip will do.
+        mine = next((connection.execute("SELECT * FROM flights WHERE id=?", (l["id"],)).fetchone()
+                     for l in probe["legs"] if user["employee_id"] in l["devices"]), root)
+        _assert_device_assigned(connection, mine, user)
+        is_device = _is_device(connection, mine, user)
         device = user["employee_id"] if is_device else None
         state = trip_flow.progress(connection, flight_id, device=device)
         if state["completed"]:
@@ -590,7 +599,9 @@ def complete_trip(flight_id: int, user: dict = Depends(requires("crew"))):
             trip_flow.set_device_state(connection, state["root_id"], device, "completed_at", now)
             for leg in state["legs"]:
                 trip_flow.set_device_state(connection, leg["id"], device, "forms_locked_at", now)
-            if trip_flow.all_devices_done(connection, state["root_id"], "completed_at"):
+            done = {r["device"] for r in connection.execute(
+                "SELECT device FROM trip_device_state WHERE flight_id=? AND completed_at IS NOT NULL", (state["root_id"],))}
+            if all(d in done for d in trip_flow.trip_device_list(connection, state["legs"])):
                 for leg in state["legs"]:
                     connection.execute(
                         "UPDATE flights SET trip_completed_at=?, trip_completed_by=?, "
@@ -816,7 +827,7 @@ def submit_sector_stock(flight_id: int, data: SectorStockIn, user: dict = Depend
         if state["completed"]:
             raise HTTPException(status_code=400, detail="This trip is finished; the remaining stock can no longer be changed here.")
         following = state["legs"][[l["id"] for l in state["legs"]].index(flight_id) + 1]
-        if following["started"] and not data.by_other:
+        if following.get("really_started", following["started"]) and not data.by_other:
             raise HTTPException(status_code=400, detail="The next flight has started, so this count can no longer be changed "
                                                         "here. Inventory can correct it.")
         now = now_iso()
@@ -1105,10 +1116,16 @@ def create_duty_group(flight_id: int, data: DutyGroupIn, user: dict = Depends(re
                 "INSERT INTO duty_group_members(duty_group_id,crew_member_id) VALUES (?,?)",
                 (group_id, member_id),
             )
+        on_board = _grant_on_board(connection, flight, data.member_ids, user)
         connection.commit()
         group = _duty_group_row(connection, flight_id)
     finally:
         connection.close()
+    if on_board:
+        log_action(user, "FLIGHT", "ASSIGN_ON_BOARD",
+                   f"Added on board to {flight['flight_number']} {flight['origin']}-{flight['destination']} "
+                   f"({flight['flight_date']}): {', '.join(on_board)}.", "flight", flight_id,
+                   metadata={"crew_accounts": on_board})
 
     names = ", ".join(m["name"] for m in group["members"])
     log_action(
@@ -1224,6 +1241,8 @@ def amend_duty_group(flight_id: int, data: DutyGroupAmend, user: dict = Depends(
                 "INSERT INTO duty_group_members(duty_group_id,crew_member_id,station,cabin_section) VALUES (?,?,?,?)",
                 (group["id"], member_id, *places.get(member_id, (None, None))),
             )
+        on_board = _grant_on_board(connection, flight, data.member_ids, user)
+        off_board = _drop_on_board(connection, flight, [i for i in before if i not in data.member_ids])
         connection.execute(
             """UPDATE duty_groups
                SET amended_by=?, amended_at=?, amend_remarks=?,
@@ -1237,6 +1256,13 @@ def amend_duty_group(flight_id: int, data: DutyGroupAmend, user: dict = Depends(
     finally:
         connection.close()
 
+    if on_board or off_board:
+        log_action(user, "FLIGHT", "ASSIGN_ON_BOARD",
+                   f"Crew list changed on board, {flight['flight_number']} {flight['origin']}-{flight['destination']} "
+                   f"({flight['flight_date']})"
+                   + (f": added {', '.join(on_board)}" if on_board else "")
+                   + (f"; removed {', '.join(off_board)}" if off_board else "") + ".",
+                   "flight", flight_id, metadata={"added": on_board, "removed": off_board})
     log_action(
         user, "DUTY GROUP", "AMEND",
         f"Duty group changed on {group['label']}. Remarks: {data.remarks.strip()}",
@@ -1257,6 +1283,9 @@ class TripAssign(BaseModel):
     crew_accounts: list[str] = []
     crew_account: str | None = None
     crew_account_2: str | None = None
+    # 7.21: each sector on its own, {leg_id: [crew logins]}. A sector left out
+    # keeps its crew; an empty list takes everybody off it.
+    legs: dict[str, list[str]] | None = None
 
 
 def _trip_rows(connection, where="", params=()):
@@ -1354,42 +1383,113 @@ def assign_trip(root_id: int, data: TripAssign, user: dict = Depends(requires("g
     finally:
         connection.close()
 
-    accounts = [a.strip().upper() for a in [*data.crew_accounts, data.crew_account or "", data.crew_account_2 or ""]
-                if a and a.strip()]
-    if not accounts:
-        raise HTTPException(status_code=400, detail="Pick at least one crew member.")
-    if len(set(accounts)) != len(accounts):
-        raise HTTPException(status_code=400, detail="The same crew member was picked twice.")
-    if len(accounts) > DEVICES_PER_FLIGHT:
-        raise HTTPException(status_code=400, detail=f"A sector takes at most {DEVICES_PER_FLIGHT} crew.")
-    for leg in legs:
-        if leg["status"] != "OPEN":
-            raise HTTPException(status_code=400, detail="This trip has already been flown, so its crew cannot be changed.")
-    connection = get_connection()
-    try:
-        for account in accounts:
-            row = connection.execute("SELECT role FROM users WHERE employee_id=? AND active=1", (account,)).fetchone()
-            if not row or row["role"] not in CREW_ROLES:
-                raise HTTPException(status_code=400, detail=f"{account} is not an active crew login.")
-    finally:
-        connection.close()
-    # Replace whatever was rostered before, on every leg of the trip.
-    connection = get_connection()
-    try:
+    clean = lambda values: [a.strip().upper() for a in values if a and a.strip()]  # noqa: E731
+    if data.legs is not None:
+        target = {}
         for leg in legs:
-            connection.execute("DELETE FROM flight_assignments WHERE flight_id=?", (leg["id"],))
-        connection.commit()
-    finally:
-        connection.close()
-    for leg in legs:
-        for account in accounts:
-            assign_group(AssignmentIn(flight_id=leg["id"], crew_account=account), user=user)
+            key = str(leg["id"])
+            target[leg["id"]] = clean(data.legs[key]) if key in data.legs else None
+    else:
+        accounts = clean([*data.crew_accounts, data.crew_account or "", data.crew_account_2 or ""])
+        if not accounts:
+            raise HTTPException(status_code=400, detail="Pick at least one crew member.")
+        target = {leg["id"]: accounts for leg in legs}
 
     connection = get_connection()
     try:
-        return _trip_rows(connection, "WHERE f.id=? OR f.linked_flight_id=?", (root_id, root_id))[0]
+        current = {leg["id"]: leg_devices_of(connection, leg["id"]) for leg in legs}
+        label = {leg["id"]: f"{leg['origin']}\u2192{leg['destination']}" for leg in legs}
+        changes = []
+        for leg in legs:
+            accounts = target[leg["id"]]
+            if accounts is None or sorted(accounts) == sorted(current[leg["id"]]):
+                continue
+            if len(set(accounts)) != len(accounts):
+                raise HTTPException(status_code=400, detail=f"{label[leg['id']]}: the same crew member was picked twice.")
+            if len(accounts) > DEVICES_PER_FLIGHT:
+                raise HTTPException(status_code=400, detail=f"A sector takes at most {DEVICES_PER_FLIGHT} crew.")
+            if leg["status"] != "OPEN":
+                raise HTTPException(status_code=400,
+                                    detail=f"{label[leg['id']]} has already been flown, so its crew cannot be changed.")
+            for account in accounts:
+                row = connection.execute("SELECT role FROM users WHERE employee_id=? AND active=1", (account,)).fetchone()
+                if not row or row["role"] not in CREW_ROLES:
+                    raise HTTPException(status_code=400, detail=f"{account} is not an active crew login.")
+            removed = [a for a in current[leg["id"]] if a not in accounts]
+            for account in removed:
+                if connection.execute("SELECT 1 FROM sales WHERE flight_id=? AND crew_id=? LIMIT 1",
+                                      (leg["id"], account)).fetchone():
+                    raise HTTPException(status_code=400,
+                                        detail=f"{account} already recorded sales on {label[leg['id']]} and cannot be removed.")
+            changes.append((leg, accounts, removed, [a for a in accounts if a not in current[leg["id"]]]))
+        if not changes:
+            return _trip_rows(connection, "WHERE f.id=? OR f.linked_flight_id=?", (root_id, root_id))[0]
+        now = now_iso()
+        for leg, accounts, removed, added in changes:
+            for account in removed:
+                connection.execute("DELETE FROM flight_assignments WHERE flight_id=? AND crew_account=?", (leg["id"], account))
+            for account in added:
+                connection.execute(
+                    """INSERT INTO flight_assignments(flight_id,crew_account,assigned_by,assigned_at)
+                       VALUES (?,?,?,?) ON CONFLICT(flight_id, crew_account) DO UPDATE SET
+                       assigned_by=excluded.assigned_by, assigned_at=excluded.assigned_at, added_on_board=0""",
+                    (leg["id"], account, user["employee_id"], now))
+        connection.commit()
+        result = _trip_rows(connection, "WHERE f.id=? OR f.linked_flight_id=?", (root_id, root_id))[0]
     finally:
         connection.close()
+    for leg, accounts, removed, added in changes:
+        log_action(user, "FLIGHT", "ASSIGN_DEVICE",
+                   f"Crew on {leg['flight_number']} {leg['origin']}-{leg['destination']} ({leg['flight_date']}): "
+                   f"{', '.join(accounts) or 'nobody'}"
+                   + (f"; added {', '.join(added)}" if added else "") + (f"; removed {', '.join(removed)}" if removed else "") + ".",
+                   "flight", leg["id"], metadata={"crew_accounts": accounts, "added": added, "removed": removed})
+    return result
+
+
+def leg_devices_of(connection, flight_id):
+    return trip_flow.leg_devices(connection, flight_id)
+
+
+def _grant_on_board(connection, flight, member_ids, user):
+    """7.21: a name the crew add to the duty group gets the sector on their own
+    login too, so their phone can open the flight. Returns the logins added."""
+    added = []
+    have = set(trip_flow.leg_devices(connection, flight["id"]))
+    for member_id in member_ids:
+        row = connection.execute(
+            """SELECT u.employee_id FROM users u JOIN crew_members m ON m.id=?
+               WHERE u.active=1 AND u.role IN ('crew','crew_supervisor')
+                 AND (u.crew_member_id = m.id OR (u.crew_member_id IS NULL AND UPPER(u.employee_id) = UPPER(m.crew_code)))
+               ORDER BY (u.crew_member_id = m.id) DESC LIMIT 1""", (member_id,)).fetchone()
+        if not row or row["employee_id"] in have or len(have) >= DEVICES_PER_FLIGHT:
+            continue
+        connection.execute(
+            """INSERT OR IGNORE INTO flight_assignments(flight_id,crew_account,assigned_by,assigned_at,added_on_board)
+               VALUES (?,?,?,?,1)""", (flight["id"], row["employee_id"], user["employee_id"], now_iso()))
+        have.add(row["employee_id"])
+        added.append(row["employee_id"])
+    return added
+
+
+def _drop_on_board(connection, flight, member_ids):
+    """Take the sector back from a login that was only added on board and has
+    been taken off the duty group again without selling anything."""
+    dropped = []
+    for member_id in member_ids:
+        for r in connection.execute(
+                """SELECT a.crew_account FROM flight_assignments a JOIN users u ON u.employee_id = a.crew_account
+                   JOIN crew_members m ON m.id=?
+                   WHERE a.flight_id=? AND a.added_on_board=1
+                     AND (u.crew_member_id = m.id OR (u.crew_member_id IS NULL AND UPPER(u.employee_id) = UPPER(m.crew_code)))""",
+                (member_id, flight["id"])).fetchall():
+            if connection.execute("SELECT 1 FROM sales WHERE flight_id=? AND crew_id=? LIMIT 1",
+                                  (flight["id"], r["crew_account"])).fetchone():
+                continue
+            connection.execute("DELETE FROM flight_assignments WHERE flight_id=? AND crew_account=?",
+                               (flight["id"], r["crew_account"]))
+            dropped.append(r["crew_account"])
+    return dropped
 
 
 # --------------------------------------------------------------------------- #

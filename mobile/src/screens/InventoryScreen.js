@@ -463,7 +463,8 @@ function GroupsTab({ notify, user }) {
   const [trips, setTrips] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [dutyGroups, setDutyGroups] = useState([]);
-  const [assign, setAssign] = useState({ root_id: null, crew: [] });
+  // 7.21: each sector has its own crew: { root_id, legs: { legId: [logins] }, sector: legId }.
+  const [assign, setAssign] = useState({ root_id: null, legs: {}, sector: null });
   const [search, setSearch] = useState('');
   const [picker, setPicker] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -483,27 +484,46 @@ function GroupsTab({ notify, user }) {
 
   useEffect(() => { load(); }, [load]);
 
+  const crewOf = (leg) => String(leg?.crew_account || '').split(',').filter(Boolean);
+  const pickTrip = (trip) => setAssign({
+    root_id: trip.root_id,
+    legs: Object.fromEntries(trip.legs.map((l) => [l.id, crewOf(l)])),
+    sector: trip.legs.find((l) => l.status === 'OPEN')?.id ?? trip.legs[0].id,
+  });
+  const current = assign.legs[assign.sector] || [];
+
   function toggleCrew(id) {
-    if (assign.crew.includes(id)) return setAssign({ ...assign, crew: assign.crew.filter((c) => c !== id) });
-    if (assign.crew.length >= MAX_CREW) {
-      return notify({ tone: 'warning', text: `At most ${MAX_CREW} crew can be assigned to one trip.` });
+    const next = current.includes(id) ? current.filter((c) => c !== id) : [...current, id];
+    if (next.length > MAX_CREW) {
+      return notify({ tone: 'warning', text: `At most ${MAX_CREW} crew can be assigned to one sector.` });
     }
-    setAssign({ ...assign, crew: [...assign.crew, id] });
+    setAssign({ ...assign, legs: { ...assign.legs, [assign.sector]: next } });
   }
 
   async function saveAssignment() {
+    const trip = trips.find((t) => t.root_id === assign.root_id);
+    const removed = trip.legs.flatMap((l) => crewOf(l).filter((c) => !(assign.legs[l.id] || []).includes(c))
+      .map((c) => `${c} ${nameOf(c)} from ${l.origin}\u2192${l.destination}`.replace('  ', ' ')));
+    if (removed.length) {
+      const sure = await confirm({
+        title: 'Remove crew from the sector?',
+        message: `${removed.join(', ')} will lose access to that sector. Someone who has already sold on it cannot be removed.`,
+        confirmText: 'Save and remove',
+      });
+      if (!sure) return;
+    }
     setBusy(true);
     try {
-      const result = await api(`/trips/${assign.root_id}/assign`, {
-        method: 'POST',
-        body: { crew_accounts: assign.crew },
-      });
+      const legs = Object.fromEntries(trip.legs.filter((l) => l.status === 'OPEN')
+        .map((l) => [String(l.id), assign.legs[l.id] || []]));
+      const result = await api(`/trips/${assign.root_id}/assign`, { method: 'POST', body: { legs } });
       notify({
         tone: 'success',
-        text: `${result.route} assigned to ${(result.devices || assign.crew).join(', ')}. Each crew member logs in on `
-          + 'their own phone with their crew code and chooses the sector; the stock comes with it.',
+        text: result.legs.map((l) => `${l.origin}\u2192${l.destination}: ${crewOf(l).join(', ') || 'nobody'}`).join(' · ')
+          + '. Each crew member logs in on their own phone with their crew code; the stock comes with the trip.',
       });
-      load();
+      await load();
+      pickTrip(result);
     } catch (error) {
       notify({ tone: 'danger', text: error.message });
     }
@@ -511,6 +531,9 @@ function GroupsTab({ notify, user }) {
   }
 
   const assignTrip = trips.find((t) => t.root_id === assign.root_id);
+  const sectorLeg = assignTrip?.legs.find((l) => l.id === assign.sector);
+  const onBoard = (leg) => String(leg?.crew_on_board || '').split(',').filter(Boolean);
+  const dirty = !!assignTrip && assignTrip.legs.some((l) => [...crewOf(l)].sort().join() !== [...(assign.legs[l.id] || [])].sort().join());
   const needle = search.trim().toLowerCase();
   const listed = accounts.filter((a) => !needle || `${a.employee_id} ${a.name} ${a.position || ''}`.toLowerCase().includes(needle));
   const nameOf = (id) => accounts.find((a) => a.employee_id === id)?.name || '';
@@ -547,21 +570,47 @@ function GroupsTab({ notify, user }) {
               )}
             </View>
 
-            <Text style={[styles.mono, { marginBottom: 4 }]}>
-              Selected ({assign.crew.length}/{MAX_CREW}): {assign.crew.length
-                ? assign.crew.map((c) => `${c} ${nameOf(c)}`.trim()).join(', ') : 'nobody yet'}
-            </Text>
             <Button
-              title={busy ? 'Saving…' : `Assign ${assign.crew.length || ''} crew to this trip`.replace('  ', ' ')}
+              title={busy ? 'Saving…' : 'Save crew for every sector'}
               onPress={saveAssignment}
-              disabled={busy || !assign.crew.length}
+              disabled={busy || !dirty}
               style={{ marginTop: 4, marginBottom: 10 }}
             />
+            {assignTrip.legs.map((l, i) => (
+              <View key={l.id} style={{ marginBottom: 6 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>
+                  Sector {i + 1} · {l.flight_number} {l.origin}{'\u2192'}{l.destination}{l.status !== 'OPEN' ? ` · ${l.status}` : ''}
+                </Text>
+                <Text style={styles.mono}>
+                  {(assign.legs[l.id] || []).length
+                    ? (assign.legs[l.id] || []).map((c) => `${c} ${nameOf(c)}${onBoard(l).includes(c) ? ' (added on board)' : ''}`.trim()).join(', ')
+                    : 'nobody yet'}
+                </Text>
+              </View>
+            ))}
+            {assignTrip.legs.length > 1 && (
+              <View style={[styles.wrap, { marginBottom: 8 }]}>
+                {assignTrip.legs.map((l, i) => (
+                  <Chip key={l.id} label={`Sector ${i + 1}: ${l.origin}\u2192${l.destination}`}
+                    active={assign.sector === l.id} onPress={() => setAssign({ ...assign, sector: l.id })} />
+                ))}
+              </View>
+            )}
+            {sectorLeg && sectorLeg.status !== 'OPEN' && (
+              <Banner tone="info" message="This sector has been flown, so its crew can no longer be changed." />
+            )}
+            {sectorLeg && assignTrip.legs.length > 1 && sectorLeg.id !== assignTrip.legs[0].id && sectorLeg.status === 'OPEN' && (
+              <Button small tone="ghost" title="Same crew as sector 1" style={{ alignSelf: 'flex-start', marginBottom: 8 }}
+                onPress={() => setAssign({ ...assign, legs: { ...assign.legs, [sectorLeg.id]: [...(assign.legs[assignTrip.legs[0].id] || [])] } })} />
+            )}
+            <Text style={[styles.mono, { marginBottom: 4 }]}>
+              Tick the crew for {sectorLeg ? `${sectorLeg.origin}\u2192${sectorLeg.destination}` : 'this sector'} ({current.length}/{MAX_CREW}). Untick to take someone off.
+            </Text>
             <Field label="Find crew" value={search} onChangeText={setSearch} placeholder="Crew code or name" />
             {listed.map((a) => {
-              const on = assign.crew.includes(a.employee_id);
+              const on = current.includes(a.employee_id);
               return (
-                <Pressable key={a.employee_id} onPress={() => toggleCrew(a.employee_id)}
+                <Pressable key={a.employee_id} onPress={() => sectorLeg?.status === 'OPEN' && toggleCrew(a.employee_id)}
                   style={[styles.listRow, styles.rowBetween, { paddingVertical: 8 }]}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 14, fontWeight: on ? '700' : '500', color: COLORS.text }}>
@@ -576,7 +625,7 @@ function GroupsTab({ notify, user }) {
             {!listed.length && <Text style={styles.empty}>No crew login matches. Crew logins are created from the crew list in Admin.</Text>}
 
             <Text style={[styles.mono, { marginTop: 6 }]}>
-              The assignment covers every sector of the trip. A crew member may be rostered on more than one trip on a day.
+              Each sector has its own crew: the same people or different ones. A name the crew add to their list on board gets the sector too. A crew member may be rostered on more than one trip on a day.
             </Text>
           </>
         )}
@@ -631,8 +680,7 @@ function GroupsTab({ notify, user }) {
         selectedValue={assign.root_id}
         onSelect={(value) => {
           const trip = trips.find((t) => t.root_id === value);
-          const devices = String(trip?.outbound?.crew_account || '').split(',').filter(Boolean);
-          setAssign({ root_id: value, crew: devices });
+          if (trip) pickTrip(trip);
           setSearch('');
           setPicker(null);
         }}

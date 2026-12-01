@@ -615,7 +615,7 @@ def sales_by_flight(year: int | None = None, month: int | None = None, day: int 
                    f.direction, f.trip_type,
                    f.status, f.aircraft_type, f.passengers, f.trip_completed_at,
                    CASE WHEN f.direction='RETURN' THEN 2 ELSE 1 END AS segment,
-                   (SELECT GROUP_CONCAT(a.crew_account, ',') FROM flight_assignments a WHERE a.flight_id=f.id) AS devices,
+                   (SELECT GROUP_CONCAT(a.crew_account, ',') FROM flight_assignments a WHERE a.flight_id=f.id AND (COALESCE(a.added_on_board,0)=0 OR EXISTS (SELECT 1 FROM sales s2 WHERE s2.flight_id=a.flight_id AND s2.crew_id=a.crew_account) OR EXISTS (SELECT 1 FROM trip_device_state t2 WHERE t2.flight_id=a.flight_id AND t2.device=a.crew_account))) AS devices,
                    (SELECT COUNT(DISTINCT s.order_ref) FROM sales s WHERE s.flight_id=f.id AND s.sale_type='NORMAL') AS transactions,
                    (SELECT COALESCE(SUM(s.quantity),0) FROM sales s WHERE s.flight_id=f.id AND s.sale_type='NORMAL') AS units,
                    (SELECT COALESCE(SUM(s.npr_amount),0) FROM sales s WHERE s.flight_id=f.id AND s.sale_type='NORMAL') AS revenue_npr,

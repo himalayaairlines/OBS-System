@@ -212,18 +212,16 @@ def record_wastage(inventory_id: int, data: WastageUpdate,
 # --------------------------------------------------------------------------- #
 # Reconciliation — one per trip, covering every leg
 # --------------------------------------------------------------------------- #
-def _trip_devices(connection, root_id):
-    """The iPad account(s) that worked the trip.
-
-    One device works the whole trip, so this is normally a single account. It
-    stays a list because a device can be swapped mid-trip after a fault.
-    """
+def _trip_devices(connection, root_id, required=False):
+    """The crew logins on the trip's sectors. `required`: only those the
+    trip waits for (7.21: on-board additions that never used it left out)."""
+    import rostered
     accounts = []
     for leg in trip_legs(connection, root_id):
-        for row in connection.execute(
-                "SELECT crew_account FROM flight_assignments WHERE flight_id=? ORDER BY id", (leg,)):
-            if row["crew_account"] and row["crew_account"] not in accounts:
-                accounts.append(row["crew_account"])
+        rows = rostered.required_on_leg(connection, leg) if required else rostered.all_on_leg(connection, leg)
+        for account in rows:
+            if account and account not in accounts:
+                accounts.append(account)
     return accounts
 
 
@@ -265,7 +263,7 @@ def _recon(connection, recon_id=None, flight_id=None):
     recon["destination"] = outbound.get("destination")
     recon["round_trip"] = len(legs) > 1
 
-    recon["devices"] = _trip_devices(connection, root_id)
+    recon["devices"] = _trip_devices(connection, root_id, required=True)
     device_rows = {r["device"]: dict(r) for r in connection.execute(
         "SELECT * FROM stock_return_devices WHERE reconciliation_id=?", (recon["id"],)).fetchall()}
     recon["submitted_devices"] = [d for d in recon["devices"] if d in device_rows] \
@@ -404,7 +402,10 @@ def _pending_entry(connection, root_id, user):
     devices = _trip_devices(connection, root_id)
     own = user["employee_id"] if user["employee_id"] in devices else None
     # 7.12: due once THIS iPad has finished every leg (Management: once the leg is FLOWN).
-    if any(not trip_flow.leg_finished_for(connection, leg, own) for leg in legs):
+    if own and own not in trip_flow.leg_devices(connection, legs[-1]["id"]):
+        return None  # 7.21: the crew of the last sector declare the final stock return
+    mine = trip_flow.my_leg_ids(connection, legs, own)
+    if any(not trip_flow.leg_finished_for(connection, leg, own) for leg in legs if leg["id"] in mine):
         return None  # still flying, or nothing to report
 
     existing = connection.execute(
@@ -416,7 +417,7 @@ def _pending_entry(connection, root_id, user):
         if recon["status"] == "APPROVED":
             return None
     else:
-        devices = _trip_devices(connection, root_id)
+        devices = _trip_devices(connection, root_id, required=True)
         items = [
             {
                 "product_id": line["product_id"],
@@ -471,9 +472,11 @@ def _pending_entry(connection, root_id, user):
         sold.setdefault(r["product_id"], {})[r["crew_id"]] = int(r["qty"] or 0)
     for item in recon["items"]:
         item["sold_by_device"] = sold.get(item["product_id"], {})
-    synced = [d for d in devices if all(trip_flow.leg_finished_for(connection, leg, d) for leg in legs)]
+    required = _trip_devices(connection, root_id, required=True)
+    synced = [d for d in required if all(trip_flow.leg_finished_for(connection, leg, d) for leg in legs
+                                         if d in trip_flow.leg_devices(connection, leg["id"]))]
     recon["synced_devices"] = synced
-    recon["not_synced"] = [d for d in devices if d not in synced]
+    recon["not_synced"] = [d for d in required if d not in synced]
     recon["all_synced"] = not recon["not_synced"]
     return recon
 
@@ -501,10 +504,15 @@ def submit_reconciliation(
             raise HTTPException(status_code=404, detail="Flight not found.")
         devices = _trip_devices(connection, root_id)
         own_device = user["employee_id"] if user["employee_id"] in devices else None
+        if own_device and user["role"] in CREW_ROLES \
+                and own_device not in trip_flow.leg_devices(connection, legs[-1]["id"]):
+            raise HTTPException(status_code=400, detail="The crew of the last sector declare the final stock return.")
+        mine = trip_flow.my_leg_ids(connection, legs, own_device)
         for l in legs:
             # 7.12: this iPad must have finished its own selling on every leg;
-            # the other iPad's progress does not hold it up.
-            if not trip_flow.leg_finished_for(connection, l, own_device):
+            # the other iPad's progress does not hold it up. 7.21: only the
+            # sectors this login is assigned to.
+            if l["id"] in mine and not trip_flow.leg_finished_for(connection, l, own_device):
                 raise HTTPException(
                     status_code=400,
                     detail="Finish every sector of the trip before declaring the stock return.",
@@ -616,7 +624,8 @@ def submit_reconciliation(
         # The trip's declared figure is the sum of the devices.
         submitted = {r["device"] for r in connection.execute(
             "SELECT device FROM stock_return_devices WHERE reconciliation_id=?", (recon_id,))}
-        complete = "*" in submitted or (bool(devices) and all(d in submitted for d in devices))
+        required = _trip_devices(connection, root_id, required=True)
+        complete = "*" in submitted or (bool(required) and all(d in submitted for d in required))
         connection.execute(
             """UPDATE reconciliations SET status=?, submitted_by=?, submitted_at=?, review_remarks=NULL WHERE id=?""",
             ("PENDING" if complete else "WAITING", user["employee_id"], now, recon_id))

@@ -586,7 +586,7 @@ def build_sales_report(year, month, day, destination, user) -> dict:
         sectors = [dict(r) for r in connection.execute(f"""
             SELECT f.id, f.flight_date, f.flight_number, f.origin, f.destination, f.direction, f.aircraft_type, f.aircraft,
                    f.passengers, f.status, f.trip_type,
-                   (SELECT GROUP_CONCAT(a.crew_account, ' + ') FROM flight_assignments a WHERE a.flight_id=f.id) AS devices,
+                   (SELECT GROUP_CONCAT(a.crew_account, ' + ') FROM flight_assignments a WHERE a.flight_id=f.id AND (COALESCE(a.added_on_board,0)=0 OR EXISTS (SELECT 1 FROM sales s2 WHERE s2.flight_id=a.flight_id AND s2.crew_id=a.crew_account) OR EXISTS (SELECT 1 FROM trip_device_state t2 WHERE t2.flight_id=a.flight_id AND t2.device=a.crew_account))) AS devices,
                    d.label AS duty_group_label,
                    (SELECT COUNT(*) FROM duty_group_members m WHERE m.duty_group_id=d.id) AS crew_count,
                    COUNT(DISTINCT CASE WHEN s.sale_type='NORMAL' THEN s.order_ref END) AS transactions,

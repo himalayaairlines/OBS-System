@@ -104,9 +104,10 @@ def initialize_sector_stock(connection):
 
 
 def devices_for(connection, flight_id: int) -> list[str]:
-    """The iPad accounts assigned to this leg (one or two)."""
-    return [r["crew_account"] for r in connection.execute(
-        "SELECT crew_account FROM flight_assignments WHERE flight_id=? ORDER BY id", (flight_id,))]
+    """The logins the sector's count waits for (7.21: on-board additions
+    that never used the sector are left out)."""
+    import rostered
+    return rostered.required_on_leg(connection, flight_id)
 
 
 def _sold_by_product(connection, flight_ids):

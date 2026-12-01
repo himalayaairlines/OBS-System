@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirmFeedback } from './AppTools';
 import CrewPlaces, { placeLabel } from './CrewPlaces';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -65,6 +65,10 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   // the "Flight info" button at the top opens it again for a correction.
   const [infoOpen, setInfoOpen] = useState(true);
   const [infoTouched, setInfoTouched] = useState(false);
+  // 7.21: after the crew list, "Where each crew member works" is asked next;
+  // once it is saved (or skipped) the card folds up and the page goes to the top.
+  const [placesPending, setPlacesPending] = useState(false);
+  const scrollRef = useRef(null);
 
   const [flightPicker, setFlightPicker] = useState(false);
   const [seatPicker, setSeatPicker] = useState(false);
@@ -224,10 +228,17 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   // Everything the sector needs before selling. Until it is all there the card
   // stays open; once saved it hides by itself.
   const infoComplete = !!flight && !!flight.aircraft_type && !!flight.passengers && !!dutyGroup;
-  useEffect(() => { setInfoTouched(false); }, [flightId]);
+  useEffect(() => { setInfoTouched(false); setPlacesPending(false); }, [flightId]);
   useEffect(() => {
-    if (!infoTouched) setInfoOpen(!infoComplete);
-  }, [infoComplete, infoTouched, flightId]);
+    if (!infoTouched) setInfoOpen(!infoComplete || placesPending);
+  }, [infoComplete, infoTouched, flightId, placesPending]);
+
+  function finishPlaces() {
+    setPlacesPending(false);
+    setInfoTouched(false);
+    setInfoOpen(false);
+    setTimeout(() => scrollRef.current?.scrollTo?.({ y: 0, animated: true }), 50);
+  }
 
   // 7.18: the list starts from the crew Inventory rostered on the sector; one
   // phone enters it (with a signal, so every phone gets it) and adjusts it.
@@ -253,6 +264,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
     setBusy(true);
     try {
       const { group, queued } = await saveDutyGroup(flight.id, dutyDraft);
+      setPlacesPending(true);
       setDutyGroup(group);
       setDutyPicker(false);
       setSellerId(null);
@@ -711,7 +723,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
+    <ScrollView ref={scrollRef} style={styles.screen} contentContainerStyle={styles.scroll}>
       <PageHeader
         title="Onboard Sales"
         description={`${user.name} · ${online ? 'Connected' : 'Offline — sales will be queued'}`}
@@ -966,7 +978,9 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
             </View>
           )}
           {!!dutyGroup && !amending && (
-            <CrewPlaces flightId={flight.id} group={dutyGroup} members={dutyMembers} onSaved={setDutyGroup} />
+            <CrewPlaces flightId={flight.id} group={dutyGroup} members={dutyMembers}
+              onSaved={(g) => { setDutyGroup(g); finishPlaces(); }}
+              onSkip={placesPending ? finishPlaces : null} />
           )}
 
           {!dutyGroup && (

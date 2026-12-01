@@ -621,6 +621,53 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(status, 200, amended)
         self.assertEqual({m["id"]: (m["station"], m["cabin_section"]) for m in amended["members"]}[ids[1]], ("AFT", "L1"))
 
+    def test_08f_crew_per_sector_and_added_on_board(self):
+        """7.21: Inventory assigns each sector its own crew; a name added to
+        the duty group on board gets the sector; Inventory can take a crew
+        member off a sector before they sell."""
+        A, B, C, D = CREW
+        (out, back), product, price = self.trip(crew=[A], days=430)
+        url = f"/trips/{out['id']}/assign"
+        # Return sector: B and D; outbound stays A.
+        status, trip = call("POST", url, "INV001", {"legs": {str(back["id"]): [B, D]}})
+        self.assertEqual(status, 200, trip)
+        legs = {l["id"]: l["crew_account"] for l in trip["legs"]}
+        self.assertEqual((legs[out["id"]], sorted(legs[back["id"]].split(","))), (A, sorted([B, D])))
+        # D cannot travel: Inventory takes D off the return sector.
+        self.assertEqual(call("POST", url, "INV001", {"legs": {str(back["id"]): [B]}})[0], 200)
+        self.assertNotIn(back["id"], [f["id"] for f in call("GET", "/flights", D)[1]])
+        # Outbound: A forms the group with C added on board -> C gets the sector.
+        self.assertEqual(call("PUT", f"/flights/{out['id']}/pax-load", A, {"passengers": 150})[0], 200)
+        status, g = call("POST", f"/flights/{out['id']}/duty-group", A, {"member_ids": [self.member[A], self.member[C]]})
+        self.assertEqual(status, 200, g)
+        self.assertIn(out["id"], [f["id"] for f in call("GET", "/flights", C)[1]])
+        self.offline_sale(A, out, product)
+        self.assertEqual(call("PUT", f"/flights/{out['id']}/finish", A)[0], 200)
+        # C never used the sector, so it does not hold it open.
+        self.assertEqual(call("GET", f"/flights/{out['id']}/trip-progress", "MGT001")[1]["legs"][0]["status"], "FLOWN")
+        self.assertEqual(call("GET", f"/flights/{out['id']}/trip-progress", A)[1]["step"], "STOCK_FIRST")
+        self.assertEqual(call("POST", f"/flights/{out['id']}/sector-stock", A,
+                              {"lines": [{"product_id": product, "declared_remaining": 9}]})[0], 200)
+        self.assertEqual(call("GET", f"/flights/{out['id']}/trip-progress", A)[1]["step"], "COMPLETE")
+        self.assertEqual(call("GET", "/reconciliations/pending", A)[1], [])
+        self.assertEqual(call("POST", f"/flights/{out['id']}/complete-trip", A)[0], 200)
+        # The return crew sells straight away: no "Start second flight" for them.
+        self.assertEqual(call("GET", f"/flights/{back['id']}/trip-progress", B)[1]["step"], "SELL_SECOND")
+        self.assertEqual(call("PUT", f"/flights/{back['id']}/pax-load", B, {"passengers": 120})[0], 200)
+        self.assertEqual(call("POST", f"/flights/{back['id']}/duty-group", B, {"member_ids": [self.member[B], self.member[D]]})[0], 200)
+        self.offline_sale(B, back, product)
+        # B sold, so B cannot be taken off any more.
+        self.assertEqual(call("POST", url, "INV001", {"legs": {str(back["id"]): [D]}})[0], 400)
+        self.assertEqual(call("PUT", f"/flights/{back['id']}/finish", B)[0], 200)
+        pending = call("GET", "/reconciliations/pending", B)[1]
+        self.assertEqual([p["flight_id"] for p in pending], [out["id"]])
+        self.assertEqual(call("POST", "/reconciliations", A, {"flight_id": out["id"], "lines": []})[0], 400)
+        status, r = call("POST", "/reconciliations", B, {"flight_id": out["id"], "lines": [{"product_id": product, "declared_remaining": 8}]})
+        self.assertEqual((status, r["status"]), (200, "PENDING"), r)
+        status, done = call("POST", f"/flights/{back['id']}/complete-trip", B)
+        self.assertEqual((status, done["step"]), (200, "DONE"), done)
+        self.assertEqual(call("GET", f"/flights/{out['id']}/trip-progress", "MGT001")[1]["completed"], True)
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

@@ -1077,6 +1077,9 @@ def initialize_database():
             connection.execute("ALTER TABLE duty_group_members ADD COLUMN station TEXT")
         if "cabin_section" not in dgm_cols:
             connection.execute("ALTER TABLE duty_group_members ADD COLUMN cabin_section TEXT")
+        # 7.21: a crew login given the sector because the crew added the name on board.
+        if "added_on_board" not in {r[1] for r in connection.execute("PRAGMA table_info(flight_assignments)")}:
+            connection.execute("ALTER TABLE flight_assignments ADD COLUMN added_on_board INTEGER NOT NULL DEFAULT 0")
 
         connection.commit()
     finally:

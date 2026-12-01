@@ -176,12 +176,59 @@ def leg_devices(connection, flight_id: int) -> list[str]:
         "SELECT crew_account FROM flight_assignments WHERE flight_id=? ORDER BY id", (flight_id,))]
 
 
+def return_only(connection, flight, device: str | None) -> bool:
+    """7.21: crew are assigned per sector. A login on the return sector that
+    did not fly the outbound one joins at the turnaround: nothing to start."""
+    if not device or _get(flight, "direction") != "RETURN" or not _get(flight, "linked_flight_id"):
+        return False
+    return device not in leg_devices(connection, _get(flight, "linked_flight_id"))
+
+
+def auto_start(connection, flight, device: str | None) -> bool:
+    """Mark the return sector started for a login that joins at the
+    turnaround (7.21), the first time it does anything on it."""
+    if not return_only(connection, flight, device):
+        return False
+    if device_state(connection, _get(flight, "id"), device)["started_at"]:
+        return False
+    from security import now_iso
+    now = now_iso()
+    set_device_state(connection, _get(flight, "id"), device, "started_at", now)
+    connection.execute("UPDATE flights SET started_at=COALESCE(started_at, ?), started_by=COALESCE(started_by, ?) WHERE id=?",
+                       (now, device, _get(flight, "id")))
+    return True
+
+
+def my_leg_ids(connection, legs, device: str | None) -> set:
+    """The sectors of a trip this login is assigned to (every sector without
+    a device, or when it is on none of them, e.g. Management)."""
+    ids = {_get(l, "id") for l in legs}
+    if not device:
+        return ids
+    mine = {_get(l, "id") for l in legs if device in leg_devices(connection, _get(l, "id"))}
+    return mine or ids
+
+
+def trip_device_list(connection, legs) -> list[str]:
+    """Every login on any sector of the trip (on-board additions that never
+    did anything left out), for "has everyone finished the whole flight"."""
+    import rostered
+    out = []
+    for leg in legs:
+        for d in rostered.required_on_leg(connection, _get(leg, "id")):
+            if d not in out:
+                out.append(d)
+    return out
+
+
 def leg_started_for(connection, flight, device: str | None) -> bool:
     """Has THIS iPad started the leg? Without a device: the merged view."""
     if _get(flight, "direction") != "RETURN":
         return True
     if not device:
         return bool(_get(flight, "started_at"))
+    if return_only(connection, flight, device):
+        return True
     return bool(device_state(connection, _get(flight, "id"), device)["started_at"])
 
 
@@ -204,8 +251,13 @@ def trip_completed_for(connection, root, device: str | None) -> bool:
 
 
 def all_devices_done(connection, flight_id: int, column: str) -> bool:
-    """Every rostered iPad has set `column` on this leg (false with no roster)."""
-    devices = leg_devices(connection, flight_id)
+    """Every rostered iPad has set `column` on this leg (false with no roster).
+
+    7.21: a login that was only given the sector because the crew added the
+    name on board does not hold the sector up until it has done something on it.
+    """
+    import rostered
+    devices = rostered.required_on_leg(connection, flight_id)
     if not devices:
         return False
     done = {r["device"] for r in connection.execute(
@@ -227,12 +279,13 @@ def assert_device_may_sell(connection, flight, device: str):
     leg) and must not have finished it; what the other iPad did is irrelevant."""
     if leg_finished(flight):
         raise HTTPException(status_code=400, detail="Selling has been finished on this leg.")
+    auto_start(connection, flight, device)
     state = device_state(connection, _get(flight, "id"), device)
     if state["finished_at"]:
         raise HTTPException(
             status_code=400,
             detail="This iPad has finished selling on this sector. Continue with the next step on the Reports page.")
-    if _get(flight, "direction") == "RETURN" and not state["started_at"]:
+    if _get(flight, "direction") == "RETURN" and not state["started_at"] and not return_only(connection, flight, device):
         raise HTTPException(
             status_code=400,
             detail=("This is the second flight of the trip. Press \"Start second flight\" on the Sales page "
@@ -311,11 +364,13 @@ def progress(connection, flight_id: int, device: str | None = None) -> dict:
     root = legs[0]
     round_trip = len(legs) > 1
     total = len(required_report_types(connection))
+    mine = my_leg_ids(connection, legs, device)
     out = []
     for index, leg in enumerate(legs):
         handled_types, awaiting, filed_types = report_types_state(connection, leg["id"], device)
         filed, handled = len(filed_types), len(handled_types)
-        devices = leg_devices(connection, leg["id"])
+        import rostered
+        devices = rostered.required_on_leg(connection, leg["id"])
         counted = [r["device"] for r in connection.execute(
             "SELECT device FROM sector_stock_counts WHERE flight_id=?", (leg["id"],))]
         states = {r["device"]: dict(r) for r in connection.execute(
@@ -334,21 +389,28 @@ def progress(connection, flight_id: int, device: str | None = None) -> dict:
                 "forms_locked": bool(s.get("forms_locked_at") or leg["reports_locked_at"]),
                 "completed": bool(s.get("completed_at")) or bool(root.get("trip_completed_at")),
             })
-        if device:
+        if device and leg["id"] not in mine:
+            # 7.21: another crew's sector; nothing for this login to do on it.
+            started, finished, stock_done, locked = True, True, True, False
+            really_started = leg_started(leg) or bool(states) or bool(connection.execute(
+                "SELECT 1 FROM sales WHERE flight_id=? LIMIT 1", (leg["id"],)).fetchone())
+        elif device:
             started = leg_started_for(connection, leg, device)
+            really_started = started
             finished = leg_finished_for(connection, leg, device)
             stock_done = (device in counted or "*" in counted
                           or bool(states.get(device, {}).get("stock_by_other_at")))
             locked = False
         else:
-            started = leg_started(leg)
+            started = leg_started(leg) or bool(states)
+            really_started = started
             finished = leg_finished(leg)
             stock_done = sector_count_submitted(connection, leg["id"])
             locked = False
         out.append({
             "id": leg["id"], "flight_number": leg["flight_number"], "flight_date": leg["flight_date"],
             "origin": leg["origin"], "destination": leg["destination"], "direction": leg["direction"],
-            "status": leg["status"], "segment": index + 1, "started": started,
+            "status": leg["status"], "segment": index + 1, "started": started, "mine": leg["id"] in mine, "really_started": really_started,
             "finished": finished,
             "reports_filed": filed, "reports_total": total,
             # done = every form submitted or marked "submitted by the other iPad"
@@ -368,7 +430,9 @@ def progress(connection, flight_id: int, device: str | None = None) -> dict:
     completed = trip_completed_for(connection, root, device)
     stock = stock_return_status(connection, root["id"])
     stock_devices = stock_return_devices(connection, root["id"])
-    if device:
+    if device and legs[-1]["id"] not in mine:
+        stock_done = True  # 7.21: the final stock return is the last sector's crew's job
+    elif device:
         stock_done = (device in stock_devices or "*" in stock_devices or stock in ("PENDING", "APPROVED")
                       or bool(device_state(connection, root["id"], device)["return_by_other_at"]))
     else:
@@ -395,6 +459,8 @@ def progress(connection, flight_id: int, device: str | None = None) -> dict:
             step = "START_SECOND"
     elif round_trip and not last["finished"]:
         step = "SELL_SECOND"
+    elif any(l["stock_count_needed"] and not l["stock_count_done"] for l in out):
+        step = "STOCK_FIRST"
     elif not stock_done:
         step = "STOCK_RETURN"
     else:
