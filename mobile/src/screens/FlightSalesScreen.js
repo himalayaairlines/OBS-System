@@ -44,7 +44,9 @@ export default function FlightSalesScreen({ user, online, openCash, focusFlightI
   const flights = usePaged(`/sales/flights?${query}`, { enabled: online && !selected, pageSize: 25 });
 
   useEffect(() => {
-    if (!online) return;
+    // The destination list comes from the dashboard, which Inventory cannot
+    // open: they get it from the flights listed below instead.
+    if (!online || !(user?.permissions || []).includes('dashboard')) return;
     api(`/dashboard?year=${filter.year}`).then((d) => setDestinations(d.destinations || [])).catch(() => {});
   }, [online, filter.year]);
 
@@ -155,7 +157,7 @@ export default function FlightSalesScreen({ user, online, openCash, focusFlightI
       />
       <OptionModal
         visible={picker === 'destination'} title="Destination"
-        options={[{ value: '', label: 'All destinations' }, ...destinations.map((d) => ({ value: d, label: d }))]}
+        options={[{ value: '', label: 'All destinations' }, ...(destinations.length ? destinations : [...new Set(flights.items.map((f) => f.destination).filter(Boolean))].sort()).map((d) => ({ value: d, label: d }))]}
         selectedValue={filter.destination}
         onSelect={(value) => { setFilter({ ...filter, destination: value }); setPicker(null); }}
         onClose={() => setPicker(null)}
