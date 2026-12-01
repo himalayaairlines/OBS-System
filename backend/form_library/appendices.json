@@ -1,0 +1,4963 @@
+{
+ "source": "Cabin Crew Manual, Section 13 Appendices, Issue 03 Rev. 01 (10 July 2026)",
+ "forms": [
+  {
+   "type": "APP01_DEATH_ON_BOARD",
+   "title": "Death On-Board Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.1 Appendix 1 Death On-Board Form",
+   "appendix_no": 1,
+   "form_code": "H9/CCD/DOB/01",
+   "category": "Flight operations",
+   "pages": [
+    5
+   ],
+   "sections": [
+    {
+     "title": "Flight",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Flight Number/Registration",
+       "prefill": "flight_number",
+       "key": "flight_number_registration"
+      },
+      {
+       "type": "date",
+       "label": "Date of Death",
+       "prefill": "flight_date",
+       "key": "date_of_death"
+      },
+      {
+       "type": "text",
+       "label": "Seat Number",
+       "key": "seat_number"
+      }
+     ]
+    },
+    {
+     "title": "Deceased",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Full Name of the Deceased",
+       "key": "full_name_of_the_deceased"
+      },
+      {
+       "type": "choice",
+       "label": "Sex",
+       "options": [
+        "Male",
+        "Female"
+       ],
+       "key": "sex"
+      },
+      {
+       "type": "text",
+       "label": "Age (If Known)",
+       "key": "age_if_known"
+      },
+      {
+       "type": "text",
+       "label": "Profession or Occupation",
+       "key": "profession_or_occupation"
+      },
+      {
+       "type": "text",
+       "label": "Rank or title (If any) (If Known)",
+       "key": "rank_or_title_if_any_if_known"
+      },
+      {
+       "type": "text",
+       "label": "Nationality",
+       "key": "nationality"
+      },
+      {
+       "type": "textarea",
+       "label": "Residence Address (If Known)",
+       "lines": 2,
+       "key": "residence_address_if_known"
+      },
+      {
+       "type": "textarea",
+       "label": "Cause of Death",
+       "lines": 3,
+       "key": "cause_of_death"
+      }
+     ]
+    },
+    {
+     "title": "Companion",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Companions Full Name",
+       "key": "companions_full_name"
+      },
+      {
+       "type": "textarea",
+       "label": "Companions Contact Details",
+       "lines": 2,
+       "key": "companions_contact_details"
+      }
+     ]
+    },
+    {
+     "title": "This Section to be filled by the Doctor Only",
+     "fields": [
+      {
+       "type": "time",
+       "label": "Time of Death",
+       "key": "time_of_death"
+      },
+      {
+       "type": "text",
+       "label": "Doctor's Name",
+       "key": "doctor_s_name"
+      },
+      {
+       "type": "text",
+       "label": "License No",
+       "key": "license_no"
+      },
+      {
+       "type": "text",
+       "label": "Contact No",
+       "key": "contact_no"
+      },
+      {
+       "type": "text",
+       "label": "Email ID",
+       "key": "email_id"
+      },
+      {
+       "type": "text",
+       "label": "Doctor's Signature",
+       "key": "doctor_s_signature"
+      }
+     ]
+    },
+    {
+     "title": "Signatures",
+     "fields": [
+      {
+       "type": "text",
+       "label": "PIC Name",
+       "key": "pic_name"
+      },
+      {
+       "type": "text",
+       "label": "PIC Staff No.",
+       "key": "pic_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "PIC Signature",
+       "key": "pic_signature"
+      },
+      {
+       "type": "text",
+       "label": "Purser Name",
+       "key": "purser_name"
+      },
+      {
+       "type": "text",
+       "label": "Purser Staff No.",
+       "key": "purser_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Purser Signature",
+       "key": "purser_signature"
+      },
+      {
+       "type": "note",
+       "text": "Distribution: White: Captain · Yellow: CCD · Green: H9 Medical · Blue: GOD"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP01_DEATH_ON_BOARD.pdf"
+  },
+  {
+   "type": "APP02_BIRTH_ON_BOARD",
+   "title": "Birth On-Board",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.2 Appendix 2 Birth On-Board",
+   "appendix_no": 2,
+   "form_code": "H9/CCD/BOB/02",
+   "category": "Flight operations",
+   "pages": [
+    6
+   ],
+   "sections": [
+    {
+     "title": "Passenger Details",
+     "fields": [
+      {
+       "type": "text",
+       "label": "1. Full Name",
+       "key": "1_full_name"
+      },
+      {
+       "type": "text",
+       "label": "2. Husband's Name",
+       "key": "2_husband_s_name"
+      },
+      {
+       "type": "text",
+       "label": "3. Age Approximately",
+       "key": "3_age_approximately"
+      },
+      {
+       "type": "text",
+       "label": "4. Nationality",
+       "key": "4_nationality"
+      },
+      {
+       "type": "text",
+       "label": "5. Contact Details",
+       "key": "5_contact_details"
+      },
+      {
+       "type": "text",
+       "label": "6. Station of Embarkation",
+       "prefill": "origin",
+       "key": "6_station_of_embarkation"
+      },
+      {
+       "type": "text",
+       "label": "7. Final Destination",
+       "key": "7_final_destination"
+      },
+      {
+       "type": "text",
+       "label": "8. Flight Number/Sector",
+       "prefill": "flight_number",
+       "key": "8_flight_number_sector"
+      },
+      {
+       "type": "time",
+       "label": "9. Time of Birth",
+       "key": "9_time_of_birth"
+      },
+      {
+       "type": "text",
+       "label": "10. Elapsed Months of Pregnancy",
+       "key": "10_elapsed_months_of_pregnancy"
+      },
+      {
+       "type": "choice",
+       "label": "11. Fit to Fly Doctor's Certificate if Carried",
+       "options": [
+        "Yes",
+        "No"
+       ],
+       "key": "11_fit_to_fly_doctor_s_certificate_if_ca"
+      }
+     ]
+    },
+    {
+     "title": "Details",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Whether accompanied by relatives or friends (Seat No and Names)",
+       "lines": 4,
+       "key": "whether_accompanied_by_relatives_or_frie"
+      },
+      {
+       "type": "textarea",
+       "label": "If attended by Doctor/Paramedic on Board, Name and Address of Doctor",
+       "lines": 4,
+       "key": "if_attended_by_doctor_paramedic_on_board"
+      },
+      {
+       "type": "textarea",
+       "label": "Whether any complication experienced, treatment/Intervention",
+       "lines": 4,
+       "key": "whether_any_complication_experienced_tre"
+      }
+     ]
+    },
+    {
+     "title": "Signatures",
+     "fields": [
+      {
+       "type": "text",
+       "label": "PIC Name",
+       "key": "pic_name"
+      },
+      {
+       "type": "text",
+       "label": "PIC Staff No.",
+       "key": "pic_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "PIC Signature",
+       "key": "pic_signature"
+      },
+      {
+       "type": "text",
+       "label": "Purser Name",
+       "key": "purser_name"
+      },
+      {
+       "type": "text",
+       "label": "Purser Staff No.",
+       "key": "purser_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Purser Signature",
+       "key": "purser_signature"
+      },
+      {
+       "type": "note",
+       "text": "Distribution: White: Captain · Yellow: CCD · Green: H9 Medical · Blue: GOD"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP02_BIRTH_ON_BOARD.pdf"
+  },
+  {
+   "type": "APP03_ILLNESS_REPORT",
+   "title": "Passenger/Crew Illness Report",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.3 Appendix 3 Passenger/Crew Illness Report",
+   "appendix_no": 3,
+   "form_code": "H9/CCD/PCIR/03",
+   "category": "Flight operations",
+   "pages": [
+    7
+   ],
+   "sections": [
+    {
+     "title": "Details",
+     "fields": [
+      {
+       "type": "date",
+       "label": "DATE",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "FLT NO",
+       "prefill": "flight_number",
+       "key": "flt_no"
+      },
+      {
+       "type": "text",
+       "label": "PURSER NAME",
+       "key": "purser_name"
+      },
+      {
+       "type": "time",
+       "label": "TIME",
+       "key": "time"
+      },
+      {
+       "type": "text",
+       "label": "NAME",
+       "key": "name"
+      },
+      {
+       "type": "textarea",
+       "label": "ADDRESS",
+       "lines": 2,
+       "key": "address"
+      },
+      {
+       "type": "text",
+       "label": "NATIONALITY",
+       "key": "nationality"
+      },
+      {
+       "type": "text",
+       "label": "RANK/TITLE",
+       "key": "rank_title"
+      },
+      {
+       "type": "text",
+       "label": "PROFESSION/OCCUPATION",
+       "key": "profession_occupation"
+      },
+      {
+       "type": "choice",
+       "label": "MALE/FEMALE",
+       "options": [
+        "Male",
+        "Female"
+       ],
+       "key": "male_female"
+      },
+      {
+       "type": "textarea",
+       "label": "ILLNESS DETAILS",
+       "lines": 4,
+       "key": "illness_details"
+      },
+      {
+       "type": "textarea",
+       "label": "IMMEDIATE TREATMENT",
+       "lines": 4,
+       "key": "immediate_treatment"
+      }
+     ]
+    },
+    {
+     "title": "Doctor's Report",
+     "fields": [
+      {
+       "type": "choice",
+       "label": "PROGNOSIS",
+       "options": [
+        "Passenger/crew is fit to continue his/her journey by air without any adverse consequences.",
+        "Passenger/crew is fit to travel by air until further treatment has been given."
+       ],
+       "key": "prognosis"
+      },
+      {
+       "type": "text",
+       "label": "Doctor's Name",
+       "key": "doctor_s_name"
+      },
+      {
+       "type": "text",
+       "label": "Doctor's Signature",
+       "key": "doctor_s_signature"
+      },
+      {
+       "type": "textarea",
+       "label": "Address",
+       "lines": 2,
+       "key": "address_2"
+      },
+      {
+       "type": "note",
+       "text": "(form to be returned with flight report)"
+      },
+      {
+       "type": "note",
+       "text": "Distribution: White: Captain · Yellow: CCD · Green: H9 Medical · Blue: GOD"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP03_ILLNESS_REPORT.pdf"
+  },
+  {
+   "type": "APP04_VOYAGE_REPORT",
+   "title": "Voyage Report",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.4 Appendix 4 Voyage Report",
+   "appendix_no": 4,
+   "form_code": "H9/CCD/VR/04",
+   "category": "Flight operations",
+   "pages": [
+    8
+   ],
+   "sections": [
+    {
+     "title": "Flight",
+     "fields": [
+      {
+       "type": "text",
+       "label": "FLIGHT NO.",
+       "prefill": "flight_number",
+       "key": "flight_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "A/C Reg",
+       "prefill": "aircraft",
+       "key": "a_c_reg"
+      },
+      {
+       "type": "text",
+       "label": "STATION",
+       "prefill": "origin",
+       "key": "station"
+      },
+      {
+       "type": "text",
+       "label": "Flight Route",
+       "prefill": "sector",
+       "key": "flight_route"
+      }
+     ]
+    },
+    {
+     "title": "Crew",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Crew",
+       "columns": [
+        {
+         "key": "position",
+         "label": "Position"
+        },
+        {
+         "key": "name",
+         "label": "Name"
+        },
+        {
+         "key": "staff_no",
+         "label": "Staff No."
+        },
+        {
+         "key": "performance",
+         "label": "Performance",
+         "options": [
+          "BSTD",
+          "STD",
+          "GOOD"
+         ]
+        }
+       ],
+       "count": 10,
+       "key": "crew"
+      },
+      {
+       "type": "note",
+       "text": "Positions on the form: CHECKER, CAPT, F/O, PURSER L1, CC R1, CC L4, CC R4C, CC R4, CC R4A, Checker/Examiner"
+      }
+     ]
+    },
+    {
+     "title": "Timings",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Timings",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Briefing Completed",
+          "Depart from Tech Bldg.",
+          "Arrival Time APT",
+          "Crew On board",
+          "Security Check Start Time",
+          "Security Check End Time",
+          "Cleaning Start Time",
+          "Cleaning Completed",
+          "Boarding Clearance",
+          "First Pax Boarded",
+          "Last Pax Boarded",
+          "Head Count Completed",
+          "Door Closed"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "otp",
+         "label": "OTP"
+        },
+        {
+         "key": "actual_time",
+         "label": "Actual Time"
+        }
+       ],
+       "key": "timings"
+      }
+     ]
+    },
+    {
+     "title": "Passengers",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Total PAX O/B PEY",
+       "key": "total_pax_o_b_pey"
+      },
+      {
+       "type": "text",
+       "label": "Total PAX O/B EY",
+       "key": "total_pax_o_b_ey"
+      },
+      {
+       "type": "text",
+       "label": "Infants (PEY)",
+       "key": "infants_pey"
+      },
+      {
+       "type": "text",
+       "label": "Infants (EY)",
+       "key": "infants_ey"
+      },
+      {
+       "type": "text",
+       "label": "Delay Code",
+       "key": "delay_code"
+      },
+      {
+       "type": "checks",
+       "label": "Special Handling",
+       "options": [
+        "WCHS",
+        "Blind",
+        "Pregnant",
+        "Deportee",
+        "Other"
+       ],
+       "key": "special_handling"
+      },
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 3,
+       "key": "remarks"
+      }
+     ]
+    },
+    {
+     "title": "Security Checks Completed",
+     "fields": [
+      {
+       "type": "checks",
+       "label": "Security Checks Completed",
+       "options": [
+        "Originating Station",
+        "Transit Station",
+        "Turn Around Station"
+       ],
+       "key": "security_checks_completed"
+      }
+     ]
+    },
+    {
+     "title": "Purser Briefing Checklist",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Purser Briefing Checklist",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "CC Documents",
+          "Grooming",
+          "CCN/Memos",
+          "SEP/SOP/FA Knowledge",
+          "Report On Time",
+          "Service Memo"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "y_n",
+         "label": "Y/N",
+         "options": [
+          "Yes",
+          "No"
+         ]
+        }
+       ],
+       "key": "purser_briefing_checklist"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP04_VOYAGE_REPORT.pdf"
+  },
+  {
+   "type": "APP06_CABIN_CREW_NOTICE",
+   "title": "Cabin Crew Notice",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.6 Appendix 6 Cabin Crew Notice",
+   "appendix_no": 6,
+   "form_code": "H9/CCD/CCN/06",
+   "category": "Notices",
+   "pages": [
+    10
+   ],
+   "sections": [
+    {
+     "title": "Notice",
+     "fields": [
+      {
+       "type": "text",
+       "label": "CCN",
+       "key": "ccn"
+      },
+      {
+       "type": "text",
+       "label": "Category",
+       "key": "category"
+      },
+      {
+       "type": "text",
+       "label": "Fleet",
+       "key": "fleet"
+      },
+      {
+       "type": "date",
+       "label": "Issue Date",
+       "key": "issue_date"
+      },
+      {
+       "type": "text",
+       "label": "Originator",
+       "key": "originator"
+      },
+      {
+       "type": "date",
+       "label": "Effective Date",
+       "key": "effective_date"
+      },
+      {
+       "type": "text",
+       "label": "Reference",
+       "key": "reference"
+      },
+      {
+       "type": "text",
+       "label": "Validity",
+       "key": "validity"
+      },
+      {
+       "type": "text",
+       "label": "Cancels previous",
+       "key": "cancels_previous"
+      },
+      {
+       "type": "text",
+       "label": "Personnel Category",
+       "key": "personnel_category"
+      },
+      {
+       "type": "text",
+       "label": "TITLE",
+       "key": "title"
+      },
+      {
+       "type": "textarea",
+       "label": "Notice",
+       "lines": 8,
+       "key": "notice"
+      },
+      {
+       "type": "text",
+       "label": "Approved by",
+       "key": "approved_by"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP06_CABIN_CREW_NOTICE.pdf"
+  },
+  {
+   "type": "APP07_ATO_CHECKLIST",
+   "title": "ATO Checklist",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.7 Appendix 7 ATO Checklist",
+   "appendix_no": 7,
+   "form_code": "H9/CCD/ATO/07",
+   "category": "Training & assessment",
+   "pages": [
+    11,
+    12,
+    13,
+    14
+   ],
+   "sections": [
+    {
+     "title": "Cabin Crew Department ATO Inspection",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Location",
+       "key": "location"
+      },
+      {
+       "type": "text",
+       "label": "Assessor",
+       "key": "assessor"
+      },
+      {
+       "type": "text",
+       "label": "Designation",
+       "key": "designation"
+      }
+     ]
+    },
+    {
+     "title": "Items of Inspection",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Items of Inspection",
+       "groups": [
+        {
+         "title": "A. For Ditching Drill",
+         "items": [
+          "1.1 Water depth to be considered suitable",
+          "1.2 Edge of the pool to be clearly visible where it meets the pool water",
+          "1.3 Pool surfaces, edge and surrounds to be well maintained and free from trip hazards.",
+          "1.4 Water sumps, inlets, outlets and circulation pumps to be guarded to prevent the risk entanglement.",
+          "1.5 Hand rails, steps and resting ledges in the pool shall be clear to see and well maintained.",
+          "1.6 The water in the pool shall be changed at appropriate intervals.",
+          "1.7 pH shall be maintained at 7.2-7.98",
+          "1.8 There shall be sufficient life savers for the safe conduct of drills.",
+          "1.9 The staff shall be appropriately trained and informed about their roles. (Lifeguards)",
+          "1.10 There shall be suitable means available to call for assistance. (Emergency contact numbers for ambulance, police, fire station, doctor)",
+          "1.11 Associated risk assessments shall be suitable and sufficient: Manual Briefing, First Aid arrangements, Electrical and other equipment (including lifesaving), Control of chemicals, Security"
+         ]
+        },
+        {
+         "title": "B. For Escape Slide Drill",
+         "items": [
+          "2.1 Adequate inflation of the slide",
+          "2.2 Appropriate safety measures: Mattress placed at the ground contact area, Safety net, No obstruction, Floor surface in the landing area is dry",
+          "2.3 The inclination angle of the slide base should touch the ground",
+          "2.4 Suitable means shall be available to call for assistance (Emergency contact numbers for ambulance, police, fire station, doctor)",
+          "2.5 Associated risk assessments suitable and sufficient: First aid arrangements, Electrical and other equipment (including lifesaving), Security"
+         ]
+        },
+        {
+         "title": "C. For Fire Drill",
+         "items": [
+          "3.1 Training Facility shall be equipped with fire prevention aids such as Smoke alarms, Communication systems, Camera system (Provision for monitoring the drill in control room)",
+          "3.2 Availability of sufficient Fire Extinguishers.",
+          "3.3 Equipment used for training shall be in serviceable condition: Fire Extinguisher, Protective Breathing Equipment",
+          "3.4 Suitable means shall be available to call for assistance (Emergency contact numbers for ambulance, police, fire station, doctor)",
+          "3.5 First aid kits, stocked, adequate shall be regularly inspected and regulated as per standards",
+          "3.6 Non-toxic smoke shall be in the smoke room. Emergency exit route shall be indicated correctly.",
+          "3.7 Qualified and approved Instructor (Knowledge, ability, experience) shall be there to impact fire and smoke practical training to Himalaya Airlines Crew."
+         ]
+        },
+        {
+         "title": "D. For CEET and Door Trainer",
+         "items": [
+          "4.1 CEET shall be equipped with: Operational Main Door, Operational OWE Exit, FAP, Instructor station for simulation, FWD jump seats",
+          "4.2 The Main DOOR and OWE shall be able to simulate: Normal Door Operation, Emergency Opening, Slide inflation simulation, Door/OWE abnormalities (door jammed, obstruction outside, slide not inflating, unusual attitude of the aircraft), the viewing window (obstruction outside, fire outside, high water level), malfunctions (handle jam, power assist fail, door warning indicators)",
+          "4.3 Simulated O2 mask drop down (electrically and manually)",
+          "4.4 Floor path emergency escape marking/lighting strips installed and emergency exit route shall be indicated correctly.",
+          "4.5 Suitable means shall be available to call for assistance (Emergency contact numbers for ambulance, police, fire station, doctor)",
+          "4.6 First aid kits (stocked, adequate) shall be regularly inspected and regulated as per standards."
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "sat_unsat",
+         "label": "SAT/UNSAT",
+         "options": [
+          "SAT",
+          "UNSAT"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "items_of_inspection"
+      }
+     ]
+    },
+    {
+     "title": "Sign-off",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Remarks/Comments",
+       "lines": 4,
+       "key": "remarks_comments"
+      },
+      {
+       "type": "text",
+       "label": "Auditors Name and Signature",
+       "key": "auditors_name_and_signature"
+      },
+      {
+       "type": "text",
+       "label": "Auditee's Name and signature",
+       "key": "auditee_s_name_and_signature"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP07_ATO_CHECKLIST.pdf"
+  },
+  {
+   "type": "APP09_AJK_EEL",
+   "title": "AJK EEL",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.9 Appendix 9 AJK EEL",
+   "appendix_no": 9,
+   "form_code": "H9/CCD/AJK EEL/09",
+   "category": "Reference",
+   "pages": [
+    16
+   ],
+   "sections": [
+    {
+     "title": "Emergency Equipment Layout",
+     "fields": [
+      {
+       "type": "note",
+       "text": "Emergency equipment layout drawing. Open the original document to view it."
+      }
+     ]
+    }
+   ],
+   "reference": true,
+   "pdf": "APP09_AJK_EEL.pdf"
+  },
+  {
+   "type": "APP10_ALV_ALW_EEL",
+   "title": "ALV/ALW EEL",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.10 Appendix 10 ALV/ALW EEL",
+   "appendix_no": 10,
+   "form_code": "H9/CCD/ALV-ALW EEL/10",
+   "category": "Reference",
+   "pages": [
+    17
+   ],
+   "sections": [
+    {
+     "title": "Emergency Equipment Layout",
+     "fields": [
+      {
+       "type": "note",
+       "text": "Emergency equipment layout drawing. Open the original document to view it."
+      }
+     ]
+    }
+   ],
+   "reference": true,
+   "pdf": "APP10_ALV_ALW_EEL.pdf"
+  },
+  {
+   "type": "APP11_ALM_EEL",
+   "title": "ALM EEL",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.11 Appendix 11 ALM EEL",
+   "appendix_no": 11,
+   "form_code": "H9/CCD/ALM EEL/11",
+   "category": "Reference",
+   "pages": [
+    18
+   ],
+   "sections": [
+    {
+     "title": "Emergency Equipment Layout",
+     "fields": [
+      {
+       "type": "note",
+       "text": "Emergency equipment layout drawing. Open the original document to view it."
+      }
+     ]
+    }
+   ],
+   "reference": true,
+   "pdf": "APP11_ALM_EEL.pdf"
+  },
+  {
+   "type": "APP14_SECURITY_INCIDENT",
+   "title": "Security Incident Report Form",
+   "manual": "Aircraft Operators Security Programme (Restricted)",
+   "manual_section": "Section 13",
+   "appendix": "13.14 Appendix 14 Security Incident Report Form",
+   "appendix_no": 14,
+   "form_code": "HA-CSTD-F-109",
+   "category": "Flight operations",
+   "pages": [
+    21
+   ],
+   "sections": [
+    {
+     "title": "Incident",
+     "fields": [
+      {
+       "type": "text",
+       "label": "1. Name of the Airport/Flight number and sector",
+       "prefill": "flight_number",
+       "key": "1_name_of_the_airport_flight_number_and_"
+      },
+      {
+       "type": "date",
+       "label": "2. Date",
+       "prefill": "flight_date",
+       "key": "2_date"
+      },
+      {
+       "type": "text",
+       "label": "3a. Person Reporting the Incident: Name",
+       "key": "3a_person_reporting_the_incident_name"
+      },
+      {
+       "type": "text",
+       "label": "3b. Designation",
+       "key": "3b_designation"
+      },
+      {
+       "type": "text",
+       "label": "3c. Department/Flight No. (if the incident occurred on board)",
+       "key": "3c_department_flight_no_if_the_incident_"
+      }
+     ]
+    },
+    {
+     "title": "4. Incident Reported to",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Incident Reported to",
+       "columns": [
+        {
+         "key": "name",
+         "label": "Name"
+        },
+        {
+         "key": "designation",
+         "label": "Designation"
+        },
+        {
+         "key": "organization",
+         "label": "Organization"
+        },
+        {
+         "key": "time",
+         "label": "Time"
+        },
+        {
+         "key": "telephone_number_letter_dispatch_number",
+         "label": "Telephone Number / Letter dispatch Number"
+        }
+       ],
+       "count": 5,
+       "key": "incident_reported_to"
+      }
+     ]
+    },
+    {
+     "title": "Details",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "5. Details of Incident",
+       "lines": 6,
+       "key": "5_details_of_incident"
+      },
+      {
+       "type": "textarea",
+       "label": "6. Action Taken",
+       "lines": 6,
+       "key": "6_action_taken"
+      },
+      {
+       "type": "text",
+       "label": "7. Signature",
+       "key": "7_signature"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP14_SECURITY_INCIDENT.pdf"
+  },
+  {
+   "type": "APP15_UNRULY_PASSENGER",
+   "title": "Unruly/Disruptive Passenger",
+   "manual": "Aircraft Operators Security Programme (Restricted)",
+   "manual_section": "Section 13",
+   "appendix": "13.15 Appendix 15 Unruly/Disruptive Passenger",
+   "appendix_no": 15,
+   "form_code": "HA-CSTD-G-108",
+   "category": "Flight operations",
+   "pages": [
+    22
+   ],
+   "sections": [
+    {
+     "title": "Flight",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Flight No.",
+       "prefill": "flight_number",
+       "key": "flight_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "choice",
+       "label": "Level",
+       "options": [
+        "Level 1 (Verbal warning)",
+        "Level 2 (After verbal warning given)",
+        "Level 3"
+       ],
+       "key": "level"
+      }
+     ]
+    },
+    {
+     "title": "Passenger Details",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "Nationality",
+       "key": "nationality"
+      },
+      {
+       "type": "text",
+       "label": "Passport No.",
+       "key": "passport_no"
+      },
+      {
+       "type": "date",
+       "label": "Date Issued",
+       "key": "date_issued"
+      },
+      {
+       "type": "textarea",
+       "label": "Address",
+       "lines": 2,
+       "key": "address"
+      },
+      {
+       "type": "textarea",
+       "label": "Description Of incident",
+       "lines": 5,
+       "key": "description_of_incident"
+      }
+     ]
+    },
+    {
+     "title": "Captain",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Captain's name",
+       "key": "captain_s_name"
+      },
+      {
+       "type": "text",
+       "label": "Captain's Staff No.",
+       "key": "captain_s_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Captain's Signature",
+       "key": "captain_s_signature"
+      }
+     ]
+    },
+    {
+     "title": "Level 3 witness (Witness can be another crew member)",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Witness Name",
+       "key": "witness_name"
+      },
+      {
+       "type": "textarea",
+       "label": "Witness Address",
+       "lines": 2,
+       "key": "witness_address"
+      },
+      {
+       "type": "text",
+       "label": "Witness Seat No.",
+       "key": "witness_seat_no"
+      },
+      {
+       "type": "text",
+       "label": "Witness Telephone",
+       "key": "witness_telephone"
+      }
+     ]
+    },
+    {
+     "title": "IFS/PURSER (Involved)",
+     "fields": [
+      {
+       "type": "text",
+       "label": "IFS/Purser Name",
+       "key": "ifs_purser_name"
+      },
+      {
+       "type": "text",
+       "label": "IFS/Purser Staff No.",
+       "key": "ifs_purser_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "IFS/Purser Signature",
+       "key": "ifs_purser_signature"
+      }
+     ]
+    },
+    {
+     "title": "Level 2 warning (portion given to the passenger)",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Passenger Name (warning)",
+       "key": "passenger_name_warning"
+      },
+      {
+       "type": "text",
+       "label": "Flight No. (warning)",
+       "prefill": "flight_number",
+       "key": "flight_no_warning"
+      },
+      {
+       "type": "text",
+       "label": "Seat No. (warning)",
+       "key": "seat_no_warning"
+      },
+      {
+       "type": "note",
+       "text": "You have failed to observe the instructions of the carrier. In addition your behaviour may be in violation with the law. Your immediate cooperation is required if you wish to avoid prosecution and removal from this aircraft at the next point of arrival. IF YOU DO NOT REFRAIN FROM THE ACTIVITIES, YOU WILL BE DELIVERED TO THE SECURITY ON ARRIVAL."
+      },
+      {
+       "type": "note",
+       "text": "Distribution: 1. White: Captain · 2. Pink: Standard Department · 3. Yellow: Security Department · 4. Blue: Ground Service"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP15_UNRULY_PASSENGER.pdf"
+  },
+  {
+   "type": "APP16_ITEMS_CARRIED_BY_HAND",
+   "title": "Items Carried by Hand of Cabin Crew",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.16 Appendix 16 Items Carried by Hand of Cabin Crew",
+   "appendix_no": 16,
+   "form_code": "H9/CCD/ICHC/16",
+   "category": "Flight operations",
+   "pages": [
+    23
+   ],
+   "sections": [
+    {
+     "title": "Item",
+     "fields": [
+      {
+       "type": "text",
+       "label": "No.",
+       "key": "no"
+      },
+      {
+       "type": "text",
+       "label": "Contents",
+       "key": "contents"
+      },
+      {
+       "type": "note",
+       "text": "This important and confidential item was prepared and dispatched by the consignor. It is official Himalaya Airlines business and doesn't contain anything that is hazardous or illegal. It should be X-Ray prior to departure."
+      }
+     ]
+    },
+    {
+     "title": "Chain of custody",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Chain of custody",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Consignor",
+          "Received by (1)",
+          "Received by (2)",
+          "Received by (3)",
+          "Received by (4)",
+          "Consignee"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "name_block_capitals",
+         "label": "Name (Block Capitals)"
+        },
+        {
+         "key": "title",
+         "label": "Title"
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        },
+        {
+         "key": "station",
+         "label": "Station"
+        },
+        {
+         "key": "x_ray",
+         "label": "X-ray",
+         "options": [
+          "Yes",
+          "No"
+         ]
+        },
+        {
+         "key": "dates_time",
+         "label": "Dates/Time"
+        }
+       ],
+       "key": "chain_of_custody"
+      },
+      {
+       "type": "note",
+       "text": "Note: Consigner must complete this form and arrange delivery to the airport against a signature. Consigner/Consignee should make arrangements for collection at the airport of destination. A copy of this form to be retained by each person consigning the item to another."
+      },
+      {
+       "type": "note",
+       "text": "Distribution: White: Consignor · Pink: Ground Service Dept. · Yellow: Cabin Crew Dept. · Blue: Outstations (Airport)"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP16_ITEMS_CARRIED_BY_HAND.pdf"
+  },
+  {
+   "type": "APP17_MEAL_IRREGULARITY",
+   "title": "Meal Irregularity Report",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.17 Appendix 17 Meal Irregularity Report",
+   "appendix_no": 17,
+   "form_code": "H9/CCD/MIR/13",
+   "category": "Flight operations",
+   "pages": [
+    24
+   ],
+   "sections": [
+    {
+     "title": "Flight",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Flight No.",
+       "prefill": "flight_number",
+       "key": "flight_no"
+      },
+      {
+       "type": "date",
+       "label": "Flight Date",
+       "prefill": "flight_date",
+       "key": "flight_date"
+      },
+      {
+       "type": "text",
+       "label": "Departure",
+       "prefill": "origin",
+       "key": "departure"
+      },
+      {
+       "type": "text",
+       "label": "Destination",
+       "prefill": "destination",
+       "key": "destination"
+      }
+     ]
+    },
+    {
+     "title": "Passengers On-board Illness - 6 or more passengers with similar symptoms",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Symptoms",
+       "lines": 3,
+       "key": "symptoms"
+      },
+      {
+       "type": "choice",
+       "label": "Were suffering passengers booked the same meal?",
+       "options": [
+        "Yes",
+        "No"
+       ],
+       "key": "were_suffering_passengers_booked_the_sam"
+      },
+      {
+       "type": "rows",
+       "label": "Passengers",
+       "columns": [
+        {
+         "key": "pax_name",
+         "label": "Pax Name"
+        },
+        {
+         "key": "seat_no",
+         "label": "Seat No."
+        }
+       ],
+       "count": 9,
+       "key": "passengers"
+      },
+      {
+       "type": "choice",
+       "label": "Was the aircraft soiled",
+       "options": [
+        "Yes",
+        "No"
+       ],
+       "key": "was_the_aircraft_soiled"
+      },
+      {
+       "type": "choice",
+       "label": "Was medical assistance required",
+       "options": [
+        "Yes",
+        "No"
+       ],
+       "key": "was_medical_assistance_required"
+      },
+      {
+       "type": "textarea",
+       "label": "Details",
+       "lines": 3,
+       "key": "details"
+      }
+     ]
+    },
+    {
+     "title": "Foreign Bodies",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Food item and exactly where it was found",
+       "lines": 3,
+       "key": "food_item_and_exactly_where_it_was_found"
+      },
+      {
+       "type": "note",
+       "text": "(e.g. within the dessert, in the bottom of a dish, in the entrée etc. - this information is needed for an accurate investigation to be carried out by inflight service team.)"
+      },
+      {
+       "type": "choice",
+       "label": "Did the foreign body cause any injury to the passenger",
+       "options": [
+        "Yes",
+        "No"
+       ],
+       "key": "did_the_foreign_body_cause_any_injury_to"
+      },
+      {
+       "type": "textarea",
+       "label": "Injury Details",
+       "lines": 3,
+       "key": "injury_details"
+      }
+     ]
+    },
+    {
+     "title": "Purser",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Purser",
+       "key": "purser"
+      },
+      {
+       "type": "text",
+       "label": "Staff No",
+       "key": "staff_no"
+      },
+      {
+       "type": "note",
+       "text": "Distribution: White: Cabin Crew · Yellow: Safety Department · Green: Inflight Catering · Blue: Medical"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP17_MEAL_IRREGULARITY.pdf"
+  },
+  {
+   "type": "APP18_MEDICAL_STANDARD",
+   "title": "Cabin Crew Medical Standard Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.18 Appendix 18 Cabin Crew Medical Standard Form",
+   "appendix_no": 18,
+   "form_code": "H9/CCD/CMSF/14",
+   "category": "Medical",
+   "pages": [
+    25,
+    26,
+    27,
+    28
+   ],
+   "sections": [
+    {
+     "title": "Crew Member",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Name",
+       "prefill": "staff_name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "Staff No.",
+       "prefill": "staff_no",
+       "key": "staff_no"
+      },
+      {
+       "type": "date",
+       "label": "Date of examination",
+       "key": "date_of_examination"
+      },
+      {
+       "type": "text",
+       "label": "Height (cm)",
+       "key": "height_cm"
+      },
+      {
+       "type": "text",
+       "label": "Weight (kg)",
+       "key": "weight_kg"
+      },
+      {
+       "type": "text",
+       "label": "BMI",
+       "key": "bmi"
+      },
+      {
+       "type": "text",
+       "label": "Arm reach (cm)",
+       "key": "arm_reach_cm"
+      },
+      {
+       "type": "text",
+       "label": "Waist circumference (cm)",
+       "key": "waist_circumference_cm"
+      },
+      {
+       "type": "note",
+       "text": "Female height should be minimum of 160 cm with arm reach 210 cm. Male height should be minimum of 170 cm with arm reach 210 cm. BMI = weight in kilograms / (height in meters)². Underweight below 18.0 · Normal 18.0-24.0 · Overweight above 24.0."
+      }
+     ]
+    },
+    {
+     "title": "Medical requirements",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Medical requirements",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Body Mass Index",
+          "Vision",
+          "Lasik or PRK - Photorefractive Keratectomy",
+          "Ophthalmology",
+          "ENT (Eyes / Nose / Ears)",
+          "Hearing",
+          "Speech",
+          "Blood Pressure",
+          "Cardiovascular",
+          "Hematology",
+          "Respiratory",
+          "Gastrointestinal",
+          "Gynecology",
+          "Renal",
+          "Endocrine",
+          "Psychiatric",
+          "Substance dependence and abuse",
+          "Neurology",
+          "Musculoskeletal",
+          "Skin",
+          "Infectious disease",
+          "Malignancy",
+          "Sleep disorder"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "result",
+         "label": "Result",
+         "options": [
+          "Acceptable",
+          "Unacceptable"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "medical_requirements"
+      },
+      {
+       "type": "note",
+       "text": "The acceptable and unacceptable criteria for each requirement are in the original form (open the document)."
+      }
+     ]
+    },
+    {
+     "title": "Doctor",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Company Doctor",
+       "key": "company_doctor"
+      },
+      {
+       "type": "text",
+       "label": "Doctor's Signature",
+       "key": "doctor_s_signature"
+      },
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 3,
+       "key": "remarks"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP18_MEDICAL_STANDARD.pdf"
+  },
+  {
+   "type": "APP19_FIRST_AID_KIT",
+   "title": "First Aid Kit",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.19 Appendix 19 First Aid Kit",
+   "appendix_no": 19,
+   "form_code": "H9/CCD/CMSF/15",
+   "category": "Flight operations",
+   "pages": [
+    29
+   ],
+   "sections": [
+    {
+     "title": "Flight",
+     "fields": [
+      {
+       "type": "text",
+       "label": "FLT No.",
+       "prefill": "flight_number",
+       "key": "flt_no"
+      },
+      {
+       "type": "text",
+       "label": "A/C REG.",
+       "prefill": "aircraft",
+       "key": "a_c_reg"
+      },
+      {
+       "type": "text",
+       "label": "SECTORS",
+       "prefill": "sector",
+       "key": "sectors"
+      },
+      {
+       "type": "date",
+       "label": "DATE",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "FIRST AID KIT SERIAL NO",
+       "key": "first_aid_kit_serial_no"
+      },
+      {
+       "type": "text",
+       "label": "OPS PURSER",
+       "key": "ops_purser"
+      },
+      {
+       "type": "text",
+       "label": "OPS Purser Staff No",
+       "key": "ops_purser_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "OPENING SEAL NO",
+       "key": "opening_seal_no"
+      },
+      {
+       "type": "text",
+       "label": "PREV PURSER",
+       "key": "prev_purser"
+      },
+      {
+       "type": "text",
+       "label": "Prev Purser Staff No",
+       "key": "prev_purser_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "CLOSING SEAL NO",
+       "key": "closing_seal_no"
+      }
+     ]
+    },
+    {
+     "title": "Table A: Medicines available in First Aid Kit",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Medicines (No. · Description · Unit of issue · Qty)",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "1 PARACETAMOL(NIKO)/FLEXON(IBRUFEN) · STRIP · 2",
+          "2 ETORIX · STRIP · 2",
+          "3 NEXPRO FF 40MG · STRIP · 2",
+          "4 DIGECAINE TAB · STRIP · 2",
+          "5 DOMSTOL · STRIP · 2",
+          "6 HYSOPAN FORTE · STRIP · 2",
+          "7 ELDOPAR · STRIP · 2",
+          "8 AEROCOT/ASTHALIN · PKT · 1",
+          "9 AVOMIN · STRIP · 2",
+          "10 ALPRAX · STRIP · 2",
+          "11 CETRIZINE/ALLEGRA · STRIP · 2",
+          "12 DECOMIT NASAL SPRAY · BOTTLE · 1",
+          "13 CETRIZINE SYRUP · BOTTLE · 1",
+          "13 REFRESH TEARS/CIPRO EYE DROP · BOTTLE · 1",
+          "14 GLUCOSE POWDER · BOTTLE · 1",
+          "15 SILVIN SKIN CREAM · TUBE · 1",
+          "16 BETADIN SOLUTION · BOTTLE · 1",
+          "17 CAMLO 5mg (AMLODEPINE) · STRIP · 2",
+          "18 NITROCONTIN 2.6 · STRIP · 2",
+          "19 ECOSPRIN 150mg · STRIP · 2",
+          "20 CLOVE OIL · BOTTLE · 1"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "opening_stock",
+         "label": "Opening Stock"
+        },
+        {
+         "key": "qty_used",
+         "label": "Qty Used"
+        },
+        {
+         "key": "closing_stock",
+         "label": "Closing Stock"
+        },
+        {
+         "key": "comments",
+         "label": "Comments"
+        }
+       ],
+       "key": "medicines_no_description_unit_of_issue_q"
+      }
+     ]
+    },
+    {
+     "title": "Table B: Surgical items available in First Aid Kit",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Surgical items (No. · Description · Unit of issue · Qty)",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "1 MEDICINAL CLEANING BUD · PKT · 1",
+          "2 SAM SPLINT · ROLL · 1",
+          "3 CREPE BANDAGE · ROLL · 1",
+          "4 TRIANGULAR BANDAGE · ROLL · 2",
+          "5 STERILE DRESSING GAUZE · ROLL · 1",
+          "6 HANDIPLAST · PKT · 1",
+          "7 COTTON · ROLL · 1",
+          "8 OXIMETER · UNIT · 1",
+          "9 BLOOD PRESSURE MONITOR · UNIT · 1",
+          "10 AMBU BAG(ADULT/INFANT) · UNIT · 1",
+          "11 DIGITAL THERMOMETER · UNIT · 1",
+          "12 SCISSOR · PAIR · 1",
+          "13 OROPHARYNGEAL TUBE · UNIT · 2",
+          "14 AIRWAY SUCTION DEVICE · UNIT · 1"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "opening_stock",
+         "label": "Opening Stock"
+        },
+        {
+         "key": "qty_used",
+         "label": "Qty Used"
+        },
+        {
+         "key": "closing_stock",
+         "label": "Closing Stock"
+        },
+        {
+         "key": "comments",
+         "label": "Comments"
+        }
+       ],
+       "key": "surgical_items_no_description_unit_of_is"
+      },
+      {
+       "type": "note",
+       "text": "Note: Dexamethasone / Acetazolamide / Depin 5mg is available only on A 319 (FAK)."
+      },
+      {
+       "type": "note",
+       "text": "Distribution 1. White: Cabin Crew Department · 2. Pink: Remain On-board"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP19_FIRST_AID_KIT.pdf"
+  },
+  {
+   "type": "APP20_ABINITIO_VIVA",
+   "title": "Abinitio Viva Sheet",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.20 Appendix 20 Abinitio Viva Sheet",
+   "appendix_no": 20,
+   "form_code": "H9/CCD/AVS/16",
+   "category": "Training & assessment",
+   "pages": [
+    30,
+    31
+   ],
+   "sections": [
+    {
+     "title": "Trainee",
+     "fields": [
+      {
+       "type": "text",
+       "label": "NAME",
+       "prefill": "staff_name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "STAFF NUMBER",
+       "prefill": "staff_no",
+       "key": "staff_number"
+      },
+      {
+       "type": "text",
+       "label": "BATCH",
+       "key": "batch"
+      },
+      {
+       "type": "date",
+       "label": "DATE",
+       "key": "date"
+      },
+      {
+       "type": "choice",
+       "label": "RESULT",
+       "options": [
+        "SATISFACTORY",
+        "UN-SATISFACTORY"
+       ],
+       "key": "result"
+      }
+     ]
+    },
+    {
+     "title": "Assessment",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Topics",
+       "groups": [
+        {
+         "title": "MAIN DOOR",
+         "items": [
+          "Pre-flight Check",
+          "Arming",
+          "Disarming",
+          "Opening",
+          "Closing"
+         ]
+        },
+        {
+         "title": "O/W",
+         "items": [
+          "Normal Operation",
+          "Emergency Operation"
+         ]
+        },
+        {
+         "title": "EMERGENCY EQUIPMENT (assess on any 4)",
+         "items": [
+          "Oxygen Bottle - Number, Location, Preflight, Operation, Duration, Precaution, After Use",
+          "Halon-Fire Extinguisher - Number, Location, Preflight, Operation, Duration, Precaution, After Use",
+          "Water Fire Extinguisher - Number, Location, Preflight, Operation, Duration, Precaution, After Use",
+          "Megaphone - Number, Location, Preflight, Operation, Duration, Precaution, After Use",
+          "First Aid Kit - Number, Location, Preflight, Operation, Duration, Precaution, After Use",
+          "Emergency Medical Kit - Number, Location, Preflight, Operation, Duration, Precaution, After Use",
+          "PBE - Number, Location, Preflight, Operation, Duration, Precaution, After Use, Purpose",
+          "ELT - Number, Location, Preflight, Operation, Duration, Precaution, After Use, Purpose",
+          "MRT - Number, Location, Preflight, Operation",
+          "Crew Life Jacket - Number, Location, Preflight, Operation"
+         ]
+        },
+        {
+         "title": "PASSENGER BRIEFINGS/ANNOUNCEMENT (assess on any 2)",
+         "items": [
+          "Mother with Infant",
+          "Turbulence Announcement",
+          "Paging for a doctor",
+          "Over-wing briefing",
+          "ABP Briefing"
+         ]
+        },
+        {
+         "title": "INTERPHONE FUNCTIONS (assess on any 2)",
+         "items": [
+          "Normal Call - Cabin-Cockpit (Reset Procedures)",
+          "EMER Call - Cabin-Cockpit (Reset Procedures)",
+          "Emergency Call - Cabin-Cockpit Indications"
+         ]
+        },
+        {
+         "title": "ALERT INDICATIONS (assess on any 2)",
+         "items": [
+          "EVAC Alert - Cabin Indications",
+          "Lavatory Smoke Alert - Cabin Indications"
+         ]
+        },
+        {
+         "title": "EMERGENCY PROCEDURES (assess on any 2)",
+         "items": [
+          "Pilot Incapacitation - Inflight",
+          "Fire Fighter",
+          "Communicator",
+          "Back-Up Duties",
+          "Turbulence",
+          "Explosive/Sudden Decompression",
+          "Slow/Gradual Decompression",
+          "Bomb on Board - On ground",
+          "Bomb on Board - In-flight",
+          "Hijack Situation"
+         ]
+        },
+        {
+         "title": "EMERGENCY SITUATIONS (assess on any 2)",
+         "items": [
+          "Crash Landing - Evac procedures",
+          "Crash Landing - Evac Commands",
+          "Ditching - Evac procedures",
+          "Ditching - Evac Commands"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "result",
+         "label": "Result",
+         "options": [
+          "SAT",
+          "UN-SAT"
+         ]
+        }
+       ],
+       "key": "topics"
+      }
+     ]
+    },
+    {
+     "title": "Remarks",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "REMARKS (IF ANY)",
+       "lines": 4,
+       "key": "remarks_if_any"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP20_ABINITIO_VIVA.pdf"
+  },
+  {
+   "type": "APP21_AIRCRAFT_FAMILIARIZATION",
+   "title": "Aircraft Familiarization Visit Checklist",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.21 Appendix 21 Aircraft Familiarization Visit Checklist",
+   "appendix_no": 21,
+   "form_code": "H9/CCD/AFVC/17",
+   "category": "Training & assessment",
+   "pages": [
+    32,
+    33
+   ],
+   "sections": [
+    {
+     "title": "Areas",
+     "fields": [
+      {
+       "type": "checklist",
+       "label": "Area (Tick Mark)",
+       "groups": [
+        {
+         "title": "1. Aircraft Exterior",
+         "items": [
+          "Fuselage",
+          "Wings",
+          "Engines",
+          "Nose Wheel",
+          "Main Landing Gears",
+          "Slats",
+          "Flaps",
+          "Aileron",
+          "Rudder",
+          "Elevator",
+          "Vertical Stabilizer",
+          "Horizontal Stabilizer",
+          "Cargo Compartments",
+          "Drain Mast",
+          "Break-In Areas",
+          "Navigation Lights",
+          "Anti-Collision Lights",
+          "Emergency Lights"
+         ]
+        },
+        {
+         "title": "2. Aircraft Interior",
+         "items": [
+          "CLB, FAP Lavatory, Galley Brace Positions",
+          "Attendant Calls/FAP/AAP/AIP",
+          "Passenger Calls (Seat & Lavatory)",
+          "Attendant to Cockpit Call (Normal and Emergency)",
+          "Emergency Call from Cockpit",
+          "EVAC Alert, Smoke Alert",
+          "Location and Checking of Escape Slides/Slide Rafts/Life Rafts and Survival Kits",
+          "Operation of Cockpit Crew Seat both electrically and mechanically",
+          "Operation of FWD & Aft facing Jump-Seats",
+          "Using the Handset for communication",
+          "Observer Seats",
+          "Cockpit Sliding Windows",
+          "CDSS, CDLS, ECAM Screen",
+          "Checklist & Emergency Equipment Location",
+          "QDM",
+          "PSU-Oxygen Compartments in Cabin/Galley",
+          "CLB",
+          "Passenger Seats-All Functions",
+          "Circuit Breakers",
+          "Drain Valves in Galley and Lavatory",
+          "Interior/Exterior Emergency Lighting System",
+          "Jump Seats",
+          "Aircraft Door operations (Only Observing)",
+          "Opening/Closing of any one main Door (Only Observing)",
+          "Arming/Disarming of any one main Door (Only Observing)",
+          "PA System",
+          "Interphone System",
+          "Alert System",
+          "Location, Removal and Checking of all Emergency Equipment",
+          "Location and Checking of Fixed Emergency Equipment"
+         ]
+        }
+       ],
+       "key": "area_tick_mark"
+      }
+     ]
+    },
+    {
+     "title": "Below mentioned trainee has undergone the Aircraft Familiarization",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Trainees",
+       "columns": [
+        {
+         "key": "trainee_name",
+         "label": "Trainee Name"
+        },
+        {
+         "key": "batch_no",
+         "label": "Batch No."
+        },
+        {
+         "key": "staff_no",
+         "label": "Staff No."
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        }
+       ],
+       "count": 10,
+       "key": "trainees"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP21_AIRCRAFT_FAMILIARIZATION.pdf"
+  },
+  {
+   "type": "APP22_LINE_TRAINING",
+   "title": "Cabin Crew Line Training Report",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.22 Appendix 22 Cabin Crew Line Training Report",
+   "appendix_no": 22,
+   "form_code": "H9/CCD/CCLTR/18",
+   "category": "Training & assessment",
+   "pages": [
+    34,
+    35
+   ],
+   "sections": [
+    {
+     "title": "Attendee",
+     "fields": [
+      {
+       "type": "text",
+       "label": "ATTENDEE NAME",
+       "prefill": "staff_name",
+       "key": "attendee_name"
+      },
+      {
+       "type": "text",
+       "label": "Attendee Signature",
+       "key": "attendee_signature"
+      },
+      {
+       "type": "text",
+       "label": "AUTHORISATIONS AND TRAINING CERTIFICATE NO.",
+       "key": "authorisations_and_training_certificate_"
+      },
+      {
+       "type": "date",
+       "label": "DATE",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "FLT NO.",
+       "prefill": "flight_number",
+       "key": "flt_no"
+      },
+      {
+       "type": "text",
+       "label": "A/C TYPE",
+       "prefill": "aircraft_type",
+       "key": "a_c_type"
+      },
+      {
+       "type": "choice",
+       "label": "Duties on board",
+       "options": [
+        "L1",
+        "R1",
+        "L4",
+        "R4",
+        "R4C",
+        "R4A"
+       ],
+       "key": "duties_on_board"
+      },
+      {
+       "type": "text",
+       "label": "EXAMINER NAME",
+       "key": "examiner_name"
+      },
+      {
+       "type": "text",
+       "label": "Examiner Signature",
+       "key": "examiner_signature"
+      }
+     ]
+    },
+    {
+     "title": "In Flight Skills Training",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Evaluation",
+       "groups": [
+        {
+         "title": "Pre-flight",
+         "items": [
+          "1. Personal appearance (uniform standards, make up, hair, jewellery)",
+          "2. Punctuality and readiness",
+          "3. Cleaning control (outstation)",
+          "4. Assigned area preparation and cleanliness check",
+          "5. Safety, emergency systems, equipment check and reporting",
+          "6. Acceptance and storage of tangibles",
+          "7. Security check Report"
+         ]
+        },
+        {
+         "title": "Boarding/Pre-take off",
+         "items": [
+          "8. Entrance security control",
+          "9. Assistance and Control",
+          "10. Cabin preparation (baggage, special equipment)",
+          "11. Announcements",
+          "12. Arming /Disarming and crosscheck of doors",
+          "13. Safety demonstration and safety briefing for special groups",
+          "14. Final cabin checks",
+          "15. Floor Level Exit area's Control",
+          "16. Trolley Preparation"
+         ]
+        },
+        {
+         "title": "En route",
+         "items": [
+          "17. Passenger Care",
+          "18. In-flight safety procedures (galley, Cabin, turbulence etc.)",
+          "19. Cockpit safety and Security procedures",
+          "20. Preparations for landing",
+          "21. Disarming and crosscheck of doors"
+         ]
+        },
+        {
+         "title": "Disembarkation/Post Flight",
+         "items": [
+          "22. Assistance with disembarkation",
+          "23. Cabin Check and reporting",
+          "24. Documents managements",
+          "25. Malfunction and irregularities reporting",
+          "26. Crew change in outstation procedures",
+          "27. Collection and return of tangibles"
+         ]
+        },
+        {
+         "title": "General",
+         "items": [
+          "28. A/C equipment usage skills",
+          "29. Co-operation with the crew (co-ordination, communication)",
+          "30. Initiatives",
+          "31. Discipline",
+          "32. Application of passenger service standards",
+          "33. Attitude and motivations"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "evaluation",
+         "label": "Evaluation",
+         "options": [
+          "B'",
+          "S\"",
+          "A\"'"
+         ]
+        }
+       ],
+       "key": "evaluation"
+      }
+     ]
+    },
+    {
+     "title": "Comments",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "ADDITIONAL COMMENTS",
+       "lines": 4,
+       "key": "additional_comments"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP22_LINE_TRAINING.pdf"
+  },
+  {
+   "type": "APP23_LINE_CHECK",
+   "title": "Cabin Crew Line Check Report",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.23 Appendix 23 Cabin Crew Line Check Report",
+   "appendix_no": 23,
+   "form_code": "H9/CCD/CCLCR/19",
+   "category": "Training & assessment",
+   "pages": [
+    36,
+    37
+   ],
+   "sections": [
+    {
+     "title": "Attendee",
+     "fields": [
+      {
+       "type": "text",
+       "label": "ATTENDEE NAME",
+       "prefill": "staff_name",
+       "key": "attendee_name"
+      },
+      {
+       "type": "text",
+       "label": "Attendee Signature",
+       "key": "attendee_signature"
+      },
+      {
+       "type": "text",
+       "label": "AUTHORISATIONS AND TRAINING CERTIFICATE NO.",
+       "key": "authorisations_and_training_certificate_"
+      },
+      {
+       "type": "date",
+       "label": "DATE",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "FLT NO.",
+       "prefill": "flight_number",
+       "key": "flt_no"
+      },
+      {
+       "type": "text",
+       "label": "A/C TYPE",
+       "prefill": "aircraft_type",
+       "key": "a_c_type"
+      },
+      {
+       "type": "choice",
+       "label": "Duties on board",
+       "options": [
+        "L1",
+        "R1",
+        "L4",
+        "R4",
+        "R4C",
+        "R4A"
+       ],
+       "key": "duties_on_board"
+      },
+      {
+       "type": "text",
+       "label": "EXAMINER NAME",
+       "key": "examiner_name"
+      },
+      {
+       "type": "text",
+       "label": "Examiner Signature",
+       "key": "examiner_signature"
+      }
+     ]
+    },
+    {
+     "title": "In Flight Skills Training",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Evaluation",
+       "groups": [
+        {
+         "title": "Pre-flight",
+         "items": [
+          "1. Personal appearance (uniform standards, make up, hair, jewellery)",
+          "2. Punctuality and readiness",
+          "3. Cleaning control (outstation)",
+          "4. Preflight paperwork and briefing",
+          "5. Assigned area preparation and cleanliness check",
+          "6. Aircraft system and equipment check and reporting",
+          "7. Safety, emergency systems, equipment check and reporting",
+          "8. Security check and reporting"
+         ]
+        },
+        {
+         "title": "Boarding/Pre-take off",
+         "items": [
+          "9. Entrance security control",
+          "10. Cabin-cockpit coordination and reporting",
+          "11. Cabin preparation (baggage, special equipment)",
+          "12. Announcements",
+          "13. Arming /Disarming and crosscheck of doors",
+          "14. Safety demonstration and safety briefing for special groups",
+          "15. Final cabin checks"
+         ]
+        },
+        {
+         "title": "En route",
+         "items": [
+          "16. In-flight safety procedures (galley, cabin, turbulence etc.)",
+          "17. Passenger service organization",
+          "18. Cockpit safety and security procedures",
+          "19. Preparations for landing"
+         ]
+        },
+        {
+         "title": "Disembarkation/Post-Flight",
+         "items": [
+          "20. Assistance with disembarkation",
+          "21. Cabin Check and reporting",
+          "22. Malfunction and irregularities",
+          "23. Crew change in outstation procedures",
+          "24. Post flight briefing"
+         ]
+        },
+        {
+         "title": "General",
+         "items": [
+          "25. A/C equipment usage skills",
+          "26. Co-operation with the crew (co-ordination, communication)",
+          "27. Initiatives",
+          "28. Discipline",
+          "29. Application of passenger service standards",
+          "30. Attitude and motivations"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "evaluation",
+         "label": "Evaluation",
+         "options": [
+          "B'",
+          "S\"",
+          "A\"'"
+         ]
+        }
+       ],
+       "key": "evaluation"
+      }
+     ]
+    },
+    {
+     "title": "Conclusion and Comments",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "CONCLUSION AND COMMENTS",
+       "lines": 4,
+       "key": "conclusion_and_comments"
+      },
+      {
+       "type": "choice",
+       "label": "Skill Check Result",
+       "options": [
+        "Passed",
+        "Failed"
+       ],
+       "key": "skill_check_result"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP23_LINE_CHECK.pdf"
+  },
+  {
+   "type": "APP24_PROFICIENCY_CHECK",
+   "title": "Cabin Crew Proficiency Check Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.24 Appendix 24 Cabin Crew Proficiency Check Form",
+   "appendix_no": 24,
+   "form_code": "H9/CCD/CCPCF/20",
+   "category": "Training & assessment",
+   "pages": [
+    38,
+    39
+   ],
+   "sections": [
+    {
+     "title": "Crew",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Cabin Crew",
+       "prefill": "staff_name",
+       "key": "cabin_crew"
+      },
+      {
+       "type": "text",
+       "label": "Staff No.",
+       "prefill": "staff_no",
+       "key": "staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Flight No.",
+       "prefill": "flight_number",
+       "key": "flight_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "prefill": "flight_date",
+       "key": "date"
+      }
+     ]
+    },
+    {
+     "title": "Assessment",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Assessment",
+       "groups": [
+        {
+         "title": "Personal Performance",
+         "items": [
+          "Punctuality – Reporting for Pre-flight briefings as well as on reporting prior to Pick-up on layovers",
+          "In Possession – of Legal Documents",
+          "Adherence to Grooming standards.",
+          "Pre-flight Preparation – Flight Information, Station Information, IFE screening, Service Sequence.",
+          "Verbal Structure - Good Command of Language, Clarity of Information delivery, Right tone of Voice, Pace of speech.",
+          "Body Language - Displays a positive Body Language, Hand Gestures and facial Expression, Eye Contact.",
+          "Listening Skills",
+          "Communication with External Customers – Interacts confidently and effectively with Customers",
+          "Ensure Job Tasks are completed prior to assisting others",
+          "Accepting feedback positively."
+         ]
+        },
+        {
+         "title": "Customer Focus",
+         "items": [
+          "Presence in the cabin prior to boarding, delivering a warm/friendly greeting and escorting customers",
+          "Checks customers comfort proactively on cabin, pregnant ladies, UM, YP, Mother with Infants wellbeing.",
+          "Customer interaction - Self Introduction, Assistance with IFE, Interaction during meal and non-meal service and promoting H9 products.",
+          "Attention to call bells",
+          "Establish Customer Feedback Through In-flight Survey forms, If applicable, Checking customer feedback on satisfaction and",
+          "Maintains Cleanliness/Good Appearance of the cabin Lavatories.",
+          "PIL awareness and Utilization - Ensures names of premium customers properly recorded on the bar/meal preference form",
+          "SPHL customers - Checked and assisted regularly.",
+          "Customers Profile - Aware of their needs and which requires crew specific actions to showcase our “GREAT” Customer Care",
+          "Cabin Baggage Stowage"
+         ]
+        },
+        {
+         "title": "Safety Focus",
+         "items": [
+          "Conducts a thorough Safety and Security Search - of equipment and fixture (Doors, Seats etc.) in their emergency.",
+          "Cabin Preparation pre-flight - Seats, Lavatories, Galleys, PSU etc.",
+          "Secures Cabin/Galley for take-off and Landing - cabin/galley secured, cabin secure check on time, seated and strapped in in time, silent review, Exit Row Pax briefing conducted",
+          "Door operations - Adheres to SOP's related to Arming/Disarming/Closing of the assigned Cabin Exit, if assigned a Door, if not, is aware of the SOP's.",
+          "Knowledge on Standard Operating Procedures - Proficient in handling Unruly, Smoking customers, INAD/DEPU/DEPA UM'S/YP.",
+          "Knowledge on Pilot Incapacitation",
+          "Inflight Fire Prevention and Knowledge of Fire Fighting Procedures - Ovens checked prior to start up, Galley manned at all times, patrolling of the cabin, lavatories monitored at regular intervals, aware of procedures for In-Flight Fire situations.",
+          "Identifying Chimes & Calls - LAV Fire, EVAC CMD, EMER call from the flight deck",
+          "Locations/Use of Safety Equipment's - BCF, PBE, ELT, Megaphone, Oxygen etc.",
+          "Knowledge of Decompression/Turbulence Procedures - proficient in Decompression procedures; identifies the turbulence intensities and associated crew actions.",
+          "Knowledge of Emergency Procedures – on ground and in flight, including identification and selection of ABP'S, ABP briefing, brace positions, post impact duties and crowd control.",
+          "Knowledge of Aircraft Doors and Systems - evacuation signal system, emergency lighting, communications, water (water shut off valves) etc. and minimum crew duties.",
+          "Knowledge On refueling Procedure - Use of mobile phones, EVAC process, fuel Vapor etc.",
+          "Knowledge on Security - Least Risk Bomb Location Procedures, Flight deck door Operation/Disruptive passenger handling/seating. Door features & procedures, ground and ditching evacuation procedures.",
+          "Knowledge on Principle of Survivors.",
+          "Knowledge on First Aid Procedures - proficient in first aid procedures associated with CPR and dealing with minor and major in-flight emergencies.",
+          "PAX Disembarkation - Presence in the cabin, Customer Service.",
+          "Post Landing Safety Duties - thorough security check, handover items found, Infant Seat Belts and other equipment returned to correct stowage, all units/carts locked and sealed."
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "rating",
+         "label": "Rating",
+         "options": [
+          "N/A",
+          "B'",
+          "S\"",
+          "A\"'"
+         ]
+        }
+       ],
+       "key": "assessment"
+      }
+     ]
+    },
+    {
+     "title": "Result",
+     "fields": [
+      {
+       "type": "choice",
+       "label": "The above named cabin crew has been checked to",
+       "options": [
+        "PROFICIENT",
+        "NOT PROFICIENT"
+       ],
+       "key": "the_above_named_cabin_crew_has_been_chec"
+      },
+      {
+       "type": "text",
+       "label": "Cabin Crew Examiner",
+       "key": "cabin_crew_examiner"
+      },
+      {
+       "type": "text",
+       "label": "Examiner Signature",
+       "key": "examiner_signature"
+      },
+      {
+       "type": "date",
+       "label": "Examiner Date",
+       "key": "examiner_date"
+      },
+      {
+       "type": "note",
+       "text": "I have been debriefed by the CC examiner and read this report."
+      },
+      {
+       "type": "text",
+       "label": "Cabin Crew Signature",
+       "key": "cabin_crew_signature"
+      },
+      {
+       "type": "date",
+       "label": "Cabin Crew Date",
+       "key": "cabin_crew_date"
+      },
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 3,
+       "key": "remarks"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP24_PROFICIENCY_CHECK.pdf"
+  },
+  {
+   "type": "APP25_TEMPORARY_CERTIFICATE",
+   "title": "Temporary Cabin Crew Certificate",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.25 Appendix 25 Temporary Cabin Crew Certificate",
+   "appendix_no": 25,
+   "form_code": "H9/CCD/TCCC/21",
+   "category": "Training & assessment",
+   "pages": [
+    40
+   ],
+   "sections": [
+    {
+     "title": "Holder",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Name",
+       "prefill": "staff_name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "ID Number",
+       "prefill": "staff_no",
+       "key": "id_number"
+      },
+      {
+       "type": "date",
+       "label": "Medical Date",
+       "key": "medical_date"
+      },
+      {
+       "type": "date",
+       "label": "Medical Until",
+       "key": "medical_until"
+      },
+      {
+       "type": "checks",
+       "label": "Qualification",
+       "options": [
+        "A-320 Series Qualification",
+        "Cabin Crew",
+        "Purser",
+        "SEP Instructor",
+        "Cabin Crew Initial Training"
+       ],
+       "key": "qualification"
+      }
+     ]
+    },
+    {
+     "title": "Training",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Training",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "DGR",
+          "CRM",
+          "AVSEC",
+          "SEP/SOP",
+          "SMS",
+          "Emer. Evac",
+          "Wet Drill",
+          "First Aid",
+          "Fire. Fight"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "training_date",
+         "label": "Training Date"
+        },
+        {
+         "key": "expiry_date",
+         "label": "Expiry Date"
+        }
+       ],
+       "key": "training"
+      },
+      {
+       "type": "note",
+       "text": "1. This certificate confirms the holder's competency in the regulatory training requirements. 2. It shall be the responsibility of the individual holder to ensure that this certificate is kept current & must be in his/her possession when on flight duty. 3. The holder should produce this certificate on demand to Himalaya Airlines flight safety auditors and/or CAAN Flight Inspectors."
+      },
+      {
+       "type": "note",
+       "text": "Validity: Emer-Evac 2yr · Wet Drill 2yr · First Aid 1yr · Fire Fighting 1yr · SEP 1yr · CRM 1yr · AVSEC 2yr · DGR 2yr"
+      },
+      {
+       "type": "text",
+       "label": "Training Department",
+       "key": "training_department"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP25_TEMPORARY_CERTIFICATE.pdf"
+  },
+  {
+   "type": "APP26_PURSER_VIVA",
+   "title": "Purser Viva Sheet",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.26 Appendix 26 Purser Viva Sheet",
+   "appendix_no": 26,
+   "form_code": "H9/CCD/PVS/22",
+   "category": "Training & assessment",
+   "pages": [
+    41,
+    42,
+    43,
+    44
+   ],
+   "sections": [
+    {
+     "title": "Candidate",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Name",
+       "prefill": "staff_name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "Staff No.",
+       "prefill": "staff_no",
+       "key": "staff_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Examiner",
+       "key": "examiner"
+      }
+     ]
+    },
+    {
+     "title": "Section marks",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Section marks",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "A (30)",
+          "B (20)",
+          "C (30)",
+          "D (20)"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks_obtained",
+         "label": "Marks obtained"
+        }
+       ],
+       "key": "section_marks"
+      },
+      {
+       "type": "text",
+       "label": "TOTAL (100)",
+       "key": "total_100"
+      },
+      {
+       "type": "choice",
+       "label": "I acknowledge that I have the assessment conducted and",
+       "options": [
+        "ACCEPT",
+        "DO NOT ACCEPT"
+       ],
+       "key": "i_acknowledge_that_i_have_the_assessment"
+      }
+     ]
+    },
+    {
+     "title": "A",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Mandatory Question (2x5 marks): Doors",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Arming",
+          "Disarming",
+          "Opening",
+          "Closing",
+          "Gaining Permission"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "x",
+         "label": "✓/X",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "mandatory_question_2x5_marks_doors"
+      },
+      {
+       "type": "grid",
+       "label": "Equipment - ask any 2 (2x10 marks)",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Halon Fire Ext.",
+          "PBE",
+          "ELT",
+          "Life Jacket (Adult/Infant)",
+          "First Aid/Medical/Universal Precaution Kits"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "location",
+         "label": "Location",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "preflight",
+         "label": "Preflight",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "operation_authorised_person_to_open",
+         "label": "Operation / Authorised person to open",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "precaution",
+         "label": "Precaution",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "after_use",
+         "label": "After use",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "equipment_ask_any_2_2x10_marks"
+      },
+      {
+       "type": "grid",
+       "label": "Procedure for aborted take-off (5)",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Remain Seated doing 30 seconds Review (1)",
+          "Await Captain's Instructions (1)",
+          "If none, contact the Flight Deck through Interphone (1)",
+          "If no response and life-threatening situation inside or outside the aircraft, initiate evacuation (2)"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "procedure_for_aborted_take_off_5"
+      },
+      {
+       "type": "grid",
+       "label": "Briefing/Procedure",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Procedure to enter cockpit (normal operation) (5)",
+          "ABP Allocation",
+          "ABP (A) Briefing",
+          "Flight Attendants Panel - Functions/Pages, Indications (5)",
+          "Hard Key Panel",
+          "Entry To The Cockpit (Emergency): 4 digit code + #, green LED flashes 30 s, door unlocks for 5 s"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "briefing_procedure"
+      }
+     ]
+    },
+    {
+     "title": "C - Drills (ask any 3, 3x10 marks)",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Drills",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Lavatory Fire (10)",
+          "Oven Fire (10)",
+          "Cabin Smoke (10)",
+          "Pilot Incapacitation (10)"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "drills"
+      },
+      {
+       "type": "note",
+       "text": "The drill steps are in the original form (open the document)."
+      }
+     ]
+    },
+    {
+     "title": "B and D",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Procedures",
+       "groups": [
+        {
+         "title": "B - any 2 procedures (2x5 marks)",
+         "items": [
+          "Carriage of Infants: max. 10 nos. (2), max. 01 infant each row (1), one additional mask per row (1), secured with infant seatbelt (1)",
+          "Other procedure (5)"
+         ]
+        },
+        {
+         "title": "D - any 4 questions (4x5 marks)",
+         "items": [
+          "Overwing exit operation (5)",
+          "Refuelling Procedure (5)",
+          "Life Raft (5)",
+          "LRBL (5)",
+          "Jump seat inoperative procedure (5)"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "procedures"
+      },
+      {
+       "type": "textarea",
+       "label": "Any other question: The examiner may ask any other related question and mark accordingly.",
+       "lines": 3,
+       "key": "any_other_question_the_examiner_may_ask_"
+      },
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 3,
+       "key": "remarks"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP26_PURSER_VIVA.pdf"
+  },
+  {
+   "type": "APP27_PURSER_ASSESSMENT",
+   "title": "Purser Assessment Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.27 Appendix 27 Purser Assessment Form",
+   "appendix_no": 27,
+   "form_code": "H9/CCD/PAF/23",
+   "category": "Training & assessment",
+   "pages": [
+    45,
+    46,
+    47
+   ],
+   "sections": [
+    {
+     "title": "Details",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Purser Name",
+       "prefill": "staff_name",
+       "key": "purser_name"
+      },
+      {
+       "type": "text",
+       "label": "Purser Staff No",
+       "prefill": "staff_no",
+       "key": "purser_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Flight No",
+       "prefill": "flight_number",
+       "key": "flight_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "prefill": "flight_date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Examiner Name",
+       "key": "examiner_name"
+      },
+      {
+       "type": "text",
+       "label": "Examiner Staff No",
+       "key": "examiner_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Sector",
+       "prefill": "sector",
+       "key": "sector"
+      },
+      {
+       "type": "text",
+       "label": "A/C type and REG",
+       "prefill": "aircraft",
+       "key": "a_c_type_and_reg"
+      }
+     ]
+    },
+    {
+     "title": "Assessment",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Performance Indicators",
+       "groups": [
+        {
+         "title": "Competency 1 – Leadership",
+         "items": [
+          "1.1 Punctuality and Preparation",
+          "1.2 Personal Grooming",
+          "1.3 Time Management",
+          "1.4 Impact as a Leader",
+          "1.5 Decision Making",
+          "1.6 Personal Performance"
+         ]
+        },
+        {
+         "title": "Competency 2 - Team Focus",
+         "items": [
+          "2.1 Monitors Crew Movement",
+          "2.2 Coaches, Trains, and Guides Crew",
+          "2.3 Assessment and Evaluation of Crew",
+          "2.4 Creates Productive and Friendly Working Environment",
+          "2.5 Team Motivation",
+          "2.6 Feedback Session"
+         ]
+        },
+        {
+         "title": "Competency 3 - Safety Focus",
+         "items": [
+          "3.1 Safety Focus (Briefing and Ground Duties)",
+          "3.2 Safety Knowledge and Compliance",
+          "3.3 Aircraft Systems Knowledge and First Aid",
+          "3.4 Cabin Secure Focus",
+          "3.5 Awareness of Safety Reporting System and Safety Management System (SMS)",
+          "3.6 Post Landing Safety Duties"
+         ]
+        },
+        {
+         "title": "Competency 4 - Service Focus",
+         "items": [
+          "4.1 Service Focus (Briefing)",
+          "4.2 Cabin Preparation",
+          "4.3 Service Standards Compliance",
+          "4.4 Service Delivery",
+          "4.5 Hygiene Standards"
+         ]
+        },
+        {
+         "title": "Competency 5 - Customer Focus",
+         "items": [
+          "5.1 Customers Focus (Briefing)",
+          "5.2 Cabin Ambiance",
+          "5.3 Monitors Crew During Boarding and Disembarkation",
+          "5.4 On Board Customer Focus",
+          "5.5 Attention to SPHL Customers"
+         ]
+        },
+        {
+         "title": "Competency 6 - Marketing Focus",
+         "items": [
+          "6.1 Grooming",
+          "6.2 Cabin Presentation",
+          "6.3 Delivery of PAs"
+         ]
+        },
+        {
+         "title": "Competency 7 - Communication",
+         "items": [
+          "7.1 Briefing",
+          "7.2 Verbal structure",
+          "7.3 Body language",
+          "7.4 Written skills"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "rating",
+         "label": "Rating",
+         "options": [
+          "N/A",
+          "B'",
+          "S\"",
+          "A\"'"
+         ]
+        },
+        {
+         "key": "comments_if_any",
+         "label": "Comments (If any)"
+        }
+       ],
+       "key": "performance_indicators"
+      }
+     ]
+    },
+    {
+     "title": "Signatures",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Purser",
+       "key": "purser"
+      },
+      {
+       "type": "text",
+       "label": "Examiner",
+       "key": "examiner"
+      },
+      {
+       "type": "date",
+       "label": "Signature date",
+       "key": "signature_date"
+      },
+      {
+       "type": "text",
+       "label": "HOD (CCD)",
+       "key": "hod_ccd"
+      },
+      {
+       "type": "textarea",
+       "label": "Examiner's Additional Comments/Recommended Action plan",
+       "lines": 4,
+       "key": "examiner_s_additional_comments_recommend"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP27_PURSER_ASSESSMENT.pdf"
+  },
+  {
+   "type": "APP28_INSTRUCTOR_VIVA",
+   "title": "Instructor Viva Sheet",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.28 Appendix 28 Instructor Viva Sheet",
+   "appendix_no": 28,
+   "form_code": "H9/CCD/IVS/24",
+   "category": "Training & assessment",
+   "pages": [
+    48,
+    49
+   ],
+   "sections": [
+    {
+     "title": "Trainee Instructor",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Name of Trainee Instructor",
+       "prefill": "staff_name",
+       "key": "name_of_trainee_instructor"
+      },
+      {
+       "type": "text",
+       "label": "Staff No.",
+       "prefill": "staff_no",
+       "key": "staff_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      }
+     ]
+    },
+    {
+     "title": "Assessment",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Topics",
+       "groups": [
+        {
+         "title": "EQUIPMENT (Location, Pre-Flight, Operations & After Use)",
+         "items": [
+          "Oxygen Bottle",
+          "Halon Fire Extinguisher",
+          "Protective Breathing Equipment",
+          "Megaphone",
+          "First Aid Kit"
+         ]
+        },
+        {
+         "title": "CARRIAGE OF INFANTS",
+         "items": [
+          "Limitation",
+          "Seat Restriction",
+          "Mandatory Briefing"
+         ]
+        },
+        {
+         "title": "PROCEDURES",
+         "items": [
+          "DEATH ON BOARD PROCEDURES",
+          "PRM - Categories",
+          "PRM - Briefing",
+          "MAIN DOOR - Arming",
+          "MAIN DOOR - Disarming",
+          "MAIN DOOR - Emergency Opening",
+          "OVER WING EXIT OPERATION",
+          "CLB - Location",
+          "CLB - Usage",
+          "CLB - Details to be penned in",
+          "PILOT INCAPACITATION PROCEDURES",
+          "EMERGENCY ENTRY TO THE COCKPIT",
+          "NORMAL ENTRY INTO COCKPIT",
+          "AREA CALL PANEL - Function",
+          "AREA CALL PANEL - Indications",
+          "ATTENDANT INDICATION PANEL - Function",
+          "ATTENDANT INDICATION PANEL - Indications",
+          "FLIGHT ATTENDANTS PANEL - Function",
+          "FLIGHT ATTENDANTS PANEL - Indications",
+          "O/W EXIT PAX BRIEFING",
+          "LAVATORY LOUDSPEAKER INOP PROCEDURES",
+          "CABIN HANDSET INOP PROCEDURES - Emergency",
+          "CABIN HANDSET INOP PROCEDURES - Normal",
+          "CABIN CREW JUMP SEAT INOP PROCEDURES",
+          "GALLEY WASTE COMP INOP PROCEDURES",
+          "TOILET WASTE COMP INOP PROCEDURES",
+          "LAVATORY SMOKE DETECTOR INOP PROCEDURES",
+          "LAVATORY WASTE BIN FIRE EXTINGUISHER INOP PROCEDURES",
+          "ABP BRIEFING",
+          "CABIN ATTENDANT INCAPACITATED",
+          "OPERATION OF INTERPHONE SYSTEM"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "result",
+         "label": "Result",
+         "options": [
+          "SAT",
+          "UN-SAT"
+         ]
+        }
+       ],
+       "key": "topics"
+      }
+     ]
+    },
+    {
+     "title": "Remarks",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 4,
+       "key": "remarks"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP28_INSTRUCTOR_VIVA.pdf"
+  },
+  {
+   "type": "APP29_INSTRUCTOR_EVALUATION",
+   "title": "Instructor Evaluation Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.29 Appendix 29 Instructor Evaluation Form",
+   "appendix_no": 29,
+   "form_code": "H9/CCD/IEF/25",
+   "category": "Training & assessment",
+   "pages": [
+    50
+   ],
+   "sections": [
+    {
+     "title": "Training",
+     "fields": [
+      {
+       "type": "text",
+       "label": "The Instructor taught on",
+       "key": "the_instructor_taught_on"
+      },
+      {
+       "type": "text",
+       "label": "Name (Type of training)",
+       "key": "name_type_of_training"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      }
+     ]
+    },
+    {
+     "title": "Evaluation",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Subject",
+       "groups": [
+        {
+         "title": "At the beginning of the lesson, did the instructor demonstrate the following",
+         "items": [
+          "Methods and activities which stimulated interest and raised curiosity about the subject manner",
+          "Assessed the class in the understanding the importance of the subject manner.",
+          "Gave advance notice of the importance of what is to be learnt and what skills are required of the trainees.",
+          "Expectations from the trainees were appropriate in terms of their background and experience."
+         ]
+        },
+        {
+         "title": "During the lesson, the instructor",
+         "items": [
+          "Required the trainees to understand and perform rather than simply recall facts.",
+          "Draw upon the knowledge and background of the trainees.",
+          "Used visual aids which helped the trainees understanding the material.",
+          "Encouraged an open shared of Ideas.",
+          "Know when and if the trainees understand.",
+          "Scheduled the learning at a comfortable pace.",
+          "Provided feedback in a way which would be helpful to the trainees.",
+          "Periodically highlighted and summarized in order to make the learning easier to understand and remember.",
+          "Spoke clearly and was easily understood",
+          "Seemed to enjoy the teaching lesson.",
+          "Was a good listener",
+          "Was concerned about the trainee performance",
+          "Was Knowledgeable",
+          "Gave comprehensible Examples",
+          "Role Plays."
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "score",
+         "label": "Score",
+         "options": [
+          "5",
+          "4",
+          "3",
+          "2",
+          "1"
+         ]
+        }
+       ],
+       "key": "subject"
+      }
+     ]
+    },
+    {
+     "title": "Observation",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Observation/Recommendation",
+       "lines": 4,
+       "key": "observation_recommendation"
+      },
+      {
+       "type": "text",
+       "label": "Name and signature of the evaluator",
+       "key": "name_and_signature_of_the_evaluator"
+      },
+      {
+       "type": "text",
+       "label": "Name and signature of the instructor",
+       "key": "name_and_signature_of_the_instructor"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP29_INSTRUCTOR_EVALUATION.pdf"
+  },
+  {
+   "type": "APP30_INSTRUCTOR_ASSESSMENT",
+   "title": "Instructor Assessment Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.30 Appendix 30 Instructor Assessment Form",
+   "appendix_no": 30,
+   "form_code": "H9/CCD/IAF/26",
+   "category": "Training & assessment",
+   "pages": [
+    51,
+    52
+   ],
+   "sections": [
+    {
+     "title": "Details",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Assessee",
+       "key": "assessee"
+      },
+      {
+       "type": "text",
+       "label": "Assessee Staff No",
+       "key": "assessee_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Assessor",
+       "key": "assessor"
+      },
+      {
+       "type": "text",
+       "label": "Assessor Staff No",
+       "key": "assessor_staff_no"
+      },
+      {
+       "type": "text",
+       "label": "Course",
+       "key": "course"
+      },
+      {
+       "type": "text",
+       "label": "Session",
+       "key": "session"
+      }
+     ]
+    },
+    {
+     "title": "Assessment",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Subject",
+       "groups": [
+        {
+         "title": "At the beginning of the lesson, did the instructor demonstrate the following?",
+         "items": [
+          "Methods and activities which stimulated interest and raised curiosity about the subject manner",
+          "Assessed the class in the understanding the importance of the subject manner.",
+          "Gave advance notice of the importance of what is to be learnt and what skills are required of the trainees.",
+          "Expectations from the trainees were appropriate in terms of their background and experience."
+         ]
+        },
+        {
+         "title": "During the lesson, the instructor",
+         "items": [
+          "Required the trainees to understand and perform rather than simply recall facts.",
+          "Draw upon the knowledge and background of the trainees.",
+          "Used visual aids which helped the trainees understanding the material.",
+          "Encouraged an open shared of Ideas.",
+          "Know when and if the trainees understand.",
+          "Scheduled the learning at a comfortable pace.",
+          "Provided feedback in a way which would be helpful to the trainees.",
+          "Periodically highlighted and summarized in order to make the learning easier to understand and remember.",
+          "Spoke clearly and was easily understood",
+          "Seemed to enjoy the teaching lesson.",
+          "Was a good listener",
+          "Was concerned about the trainee performance",
+          "Was Knowledgeable",
+          "Gave comprehensible Examples",
+          "Role Plays."
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "evaluation",
+         "label": "Evaluation",
+         "options": [
+          "B'",
+          "S\"",
+          "A\"'"
+         ]
+        }
+       ],
+       "key": "subject"
+      }
+     ]
+    },
+    {
+     "title": "Comments of the Assessor",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Comments of the ASSESSOR",
+       "lines": 4,
+       "key": "comments_of_the_assessor"
+      },
+      {
+       "type": "grid",
+       "label": "Signatures",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "Assessee",
+          "Assessor",
+          "Training Manager",
+          "Departmental Head"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "name",
+         "label": "Name"
+        },
+        {
+         "key": "staff_no",
+         "label": "Staff No"
+        },
+        {
+         "key": "date",
+         "label": "Date"
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        }
+       ],
+       "key": "signatures"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP30_INSTRUCTOR_ASSESSMENT.pdf"
+  },
+  {
+   "type": "APP31_EXAMINER_VIVA",
+   "title": "Examiner Viva Sheet",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.31 Appendix 31 Examiner Viva Sheet",
+   "appendix_no": 31,
+   "form_code": "H9/CCD/EVS/27",
+   "category": "Training & assessment",
+   "pages": [
+    53,
+    54,
+    55,
+    56,
+    57
+   ],
+   "sections": [
+    {
+     "title": "Candidate",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Name",
+       "prefill": "staff_name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "Staff No.",
+       "prefill": "staff_no",
+       "key": "staff_no"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Examiner",
+       "key": "examiner"
+      }
+     ]
+    },
+    {
+     "title": "Section marks",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Section marks",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "A (40)",
+          "B (40)",
+          "C (10)",
+          "D (10)"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks_obtained",
+         "label": "Marks Obtained"
+        }
+       ],
+       "key": "section_marks"
+      },
+      {
+       "type": "text",
+       "label": "TOTAL (100)",
+       "key": "total_100"
+      },
+      {
+       "type": "choice",
+       "label": "Result",
+       "options": [
+        "Satisfactory",
+        "Unsatisfactory"
+       ],
+       "key": "result"
+      },
+      {
+       "type": "note",
+       "text": "I ACKNOWLEDGE THAT I HAVE THE ASSESSMENT CONDUCTED AND ACCEPT."
+      }
+     ]
+    },
+    {
+     "title": "A",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Questions",
+       "groups": [
+        {
+         "title": "Mandatory Question (2x5 marks)",
+         "items": [
+          "When does the cabin pressure indicator flash red (Doors)",
+          "Conditions to check before door opening (slide/slide raft)",
+          "Preflight",
+          "Disarming"
+         ]
+        },
+        {
+         "title": "Ask any 2 equipment (2x10 marks)",
+         "items": [
+          "Oxygen Bottle",
+          "Halon Fire Ext.",
+          "PBE",
+          "AED",
+          "Life Raft",
+          "First Aid/Medical/UP Kit"
+         ]
+        },
+        {
+         "title": "Any 2 procedures (2x5 marks)",
+         "items": [
+          "Crew actions in case of rapid decompression",
+          "Carriage of Pregnant ladies",
+          "Crew actions in case of aborted take-off (“Attention Crew at station”)",
+          "Purser incapacitation procedures"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "x",
+         "label": "✓/X",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "questions"
+      }
+     ]
+    },
+    {
+     "title": "B",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Questions",
+       "groups": [
+        {
+         "title": "Any 1 question (2x5 marks)",
+         "items": [
+          "ABP BRIEFING (Type I exit)",
+          "MODIFIED/3 POINT BRIEFING",
+          "DG goods spillage procedure"
+         ]
+        },
+        {
+         "title": "Any 2 situations (30 marks)",
+         "items": [
+          "Lavatory Fire",
+          "Overhead Stowage Fire",
+          "Oven Fire",
+          "Crash Landing",
+          "Ditching (Slide/Slide Raft)",
+          "Smoke filled cabin"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "x",
+         "label": "✓/X",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "questions_2"
+      },
+      {
+       "type": "note",
+       "text": "The model answers and marks for each step are in the original form (open the document)."
+      }
+     ]
+    },
+    {
+     "title": "C and D",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Questions",
+       "groups": [
+        {
+         "title": "C - any 2 questions (2x5 marks)",
+         "items": [
+          "Location and quantity of manual inflation handles for Type III exit",
+          "Quantity, operation and purpose of life lines",
+          "Passenger On-board",
+          "Refuelling procedure"
+         ]
+        },
+        {
+         "title": "D - any 2 questions (2x5 marks)",
+         "items": [
+          "Life Raft",
+          "Jump seat inoperative MEL procedures",
+          "FAP inoperative MEL procedure"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "marks",
+         "label": "Marks"
+        },
+        {
+         "key": "x",
+         "label": "✓/X",
+         "options": [
+          "✓",
+          "X"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "questions_3"
+      },
+      {
+       "type": "textarea",
+       "label": "Any other question: The examiner may ask other related question and mark accordingly.",
+       "lines": 3,
+       "key": "any_other_question_the_examiner_may_ask_"
+      },
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 4,
+       "key": "remarks"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP31_EXAMINER_VIVA.pdf"
+  },
+  {
+   "type": "APP32_GROUND_TRAINING_CERT",
+   "title": "Ground Training Certification",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.32 Appendix 32 Ground Training Certification",
+   "appendix_no": 32,
+   "form_code": "H9/CCD/GTC/28",
+   "category": "Training & assessment",
+   "pages": [
+    58
+   ],
+   "sections": [
+    {
+     "title": "Course",
+     "fields": [
+      {
+       "type": "text",
+       "label": "Ground Course",
+       "key": "ground_course"
+      },
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Location",
+       "key": "location"
+      },
+      {
+       "type": "text",
+       "label": "A/C Type",
+       "key": "a_c_type"
+      },
+      {
+       "type": "text",
+       "label": "Duration",
+       "key": "duration"
+      }
+     ]
+    },
+    {
+     "title": "Trainees",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Trainees",
+       "columns": [
+        {
+         "key": "name",
+         "label": "Name"
+        },
+        {
+         "key": "staff_number",
+         "label": "Staff Number"
+        },
+        {
+         "key": "position",
+         "label": "Position"
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        },
+        {
+         "key": "trainer_s_comment",
+         "label": "Trainer's Comment"
+        },
+        {
+         "key": "course",
+         "label": "Course",
+         "options": [
+          "PASS",
+          "FAIL"
+         ]
+        }
+       ],
+       "count": 25,
+       "key": "trainees"
+      },
+      {
+       "type": "note",
+       "text": "I certify that the trainees listed above have attended the course as indicated on this form."
+      },
+      {
+       "type": "text",
+       "label": "Trainer",
+       "key": "trainer"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP32_GROUND_TRAINING_CERT.pdf"
+  },
+  {
+   "type": "APP33_DITCHING_DRILL",
+   "title": "Ditching Drill Assessment Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.33 Appendix 33 Ditching Drill Assessment Form",
+   "appendix_no": 33,
+   "form_code": "H9/CCD/DDAF/29",
+   "category": "Training & assessment",
+   "pages": [
+    59
+   ],
+   "sections": [
+    {
+     "title": "Drill",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "SEP Instructor",
+       "key": "sep_instructor"
+      },
+      {
+       "type": "note",
+       "text": "This is to certify that the following cabin crew have attended and successfully completed the Ditching Drill under a qualified SEP instructor in accordance with the Cabin Crew Training Manual sub-section 1.3.9. Their performance is recorded in the table below."
+      },
+      {
+       "type": "note",
+       "text": "Assessment criteria: A trainee will be assessed to be unsatisfactory if he/she has not been able to satisfactorily perform the drill in 3 attempts."
+      }
+     ]
+    },
+    {
+     "title": "Cabin crew",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Cabin crew",
+       "columns": [
+        {
+         "key": "names",
+         "label": "Names"
+        },
+        {
+         "key": "staff_no",
+         "label": "Staff No."
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        },
+        {
+         "key": "assessment",
+         "label": "Assessment",
+         "options": [
+          "Satisfactory",
+          "Unsatisfactory"
+         ]
+        }
+       ],
+       "count": 20,
+       "key": "cabin_crew"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP33_DITCHING_DRILL.pdf"
+  },
+  {
+   "type": "APP34_FIRE_AND_SMOKE_DRILL",
+   "title": "Fire and Smoke Drill Assessment Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.34 Appendix 34 Fire and Smoke Drill Assessment Form",
+   "appendix_no": 34,
+   "form_code": "H9/CCD/F&SD/30",
+   "category": "Training & assessment",
+   "pages": [
+    60
+   ],
+   "sections": [
+    {
+     "title": "Drill",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "SEP Instructor",
+       "key": "sep_instructor"
+      },
+      {
+       "type": "note",
+       "text": "This is to certify that the following cabin crew have attended and successfully completed the Fire and Smoke Drill under a qualified SEP instructor in accordance with the Cabin Crew Training Manual sub-section 1.3.9. Their performance is recorded in the table below."
+      },
+      {
+       "type": "note",
+       "text": "Assessment criteria: A trainee will be assessed to be unsatisfactory if he/she has not been able to satisfactorily perform the drill in 3 attempts."
+      }
+     ]
+    },
+    {
+     "title": "Cabin crew",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Cabin crew",
+       "columns": [
+        {
+         "key": "names",
+         "label": "Names"
+        },
+        {
+         "key": "staff_no",
+         "label": "Staff No."
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        },
+        {
+         "key": "assessment",
+         "label": "Assessment",
+         "options": [
+          "Satisfactory",
+          "Unsatisfactory"
+         ]
+        }
+       ],
+       "count": 20,
+       "key": "cabin_crew"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP34_FIRE_AND_SMOKE_DRILL.pdf"
+  },
+  {
+   "type": "APP35_ESCAPE_SLIDE_DRILL",
+   "title": "Escape Slide Drill Assessment Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.35 Appendix 35 Escape Slide Drill Assessment Form",
+   "appendix_no": 35,
+   "form_code": "H9/CCD/ESDAF/31",
+   "category": "Training & assessment",
+   "pages": [
+    61
+   ],
+   "sections": [
+    {
+     "title": "Drill",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "SEP Instructor",
+       "key": "sep_instructor"
+      },
+      {
+       "type": "note",
+       "text": "This is to certify that the following cabin crew have attended and successfully completed the Escape Slide Drill under a qualified SEP instructor in accordance with the Cabin Crew Training Manual sub-section 1.3.9. Their performance is recorded in the table below."
+      },
+      {
+       "type": "note",
+       "text": "Assessment criteria: A trainee will be assessed to be unsatisfactory if he/she has not been able to satisfactorily perform the drill in 3 attempts."
+      }
+     ]
+    },
+    {
+     "title": "Cabin crew",
+     "fields": [
+      {
+       "type": "rows",
+       "label": "Cabin crew",
+       "columns": [
+        {
+         "key": "names",
+         "label": "Names"
+        },
+        {
+         "key": "staff_no",
+         "label": "Staff No."
+        },
+        {
+         "key": "signature",
+         "label": "Signature"
+        },
+        {
+         "key": "assessment",
+         "label": "Assessment",
+         "options": [
+          "Satisfactory",
+          "Unsatisfactory"
+         ]
+        }
+       ],
+       "count": 20,
+       "key": "cabin_crew"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP35_ESCAPE_SLIDE_DRILL.pdf"
+  },
+  {
+   "type": "APP36_TRAINING_FEEDBACK",
+   "title": "Training Feedback Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.36 Appendix 36 Training Feedback Form",
+   "appendix_no": 36,
+   "form_code": "H9/CCD/TFF/36",
+   "category": "Reference",
+   "pages": [
+    62
+   ],
+   "sections": [
+    {
+     "title": "Training Feedback Form",
+     "fields": [
+      {
+       "type": "note",
+       "text": "Refer FSDM Appendix E."
+      }
+     ]
+    }
+   ],
+   "reference": true,
+   "pdf": "APP36_TRAINING_FEEDBACK.pdf"
+  },
+  {
+   "type": "APP37_AVSEC_PRACTICAL",
+   "title": "AVSEC Practical Inspection Checklist",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.37 Appendix 37 AVSEC Practical Inspection Checklist",
+   "appendix_no": 37,
+   "form_code": "H9/CCD/APTC/32",
+   "category": "Training & assessment",
+   "pages": [
+    63,
+    64
+   ],
+   "sections": [
+    {
+     "title": "AVSEC Practical Training Checklist",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Location",
+       "key": "location"
+      },
+      {
+       "type": "text",
+       "label": "Assessor",
+       "key": "assessor"
+      },
+      {
+       "type": "text",
+       "label": "Designation",
+       "key": "designation"
+      }
+     ]
+    },
+    {
+     "title": "Checklist",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "Description",
+       "groups": [
+        {
+         "title": "1. Equipment Used",
+         "items": [
+          "Restraint Kit:",
+          "Ensure proper handling and completion of equipment safety Checks",
+          "Flex cuffs and other necessary restraint tools available and in good condition.",
+          "Safety Gear: Ensure safety gear for practice sessions is functional and appropriately used"
+         ]
+        },
+        {
+         "title": "2. Practical Scenarios",
+         "items": [
+          "Verbal Altercation Escalating: Practice Verbal Strategies to defuse tensions",
+          "Re-enforce skills in identifying and assessing threats",
+          "Conduct practice for de-escalation techniques",
+          "Evaluate the trainee's threat assessment skills",
+          "Physical Threat from a Passenger: Emphasize team work and role clarity during operations",
+          "Assign roles and responsibilities to team members during exercises",
+          "Practice safe restraining procedures",
+          "Monitoring a Restrained Passenger: Practice Procedures for securing, monitoring and reporting",
+          "Demonstrate and assess skills in post-restraint monitoring",
+          "Ensure passenger well-being is regularly checked"
+         ]
+        },
+        {
+         "title": "3. Safety Protocols",
+         "items": [
+          "Use minimum force necessary during training",
+          "Ensure the safety of other participants and bystanders",
+          "Reassess the situation dynamically during simulations for changes or updates",
+          "Ensure the availability of First Aid Kits for immediate use (in case of Injury)"
+         ]
+        },
+        {
+         "title": "4. Assessment & Evaluation",
+         "items": [
+          "Knowledge Check: Legal considerations for restraint",
+          "De-escalation methods",
+          "Proper usage of restraint equipment",
+          "Practical Assessment: Evaluate trainees based on real-world simulated scenarios",
+          "Clear understanding of procedures",
+          "Proper execution of safe restraint techniques"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "sat_unsat",
+         "label": "SAT/UNSAT",
+         "options": [
+          "SAT",
+          "UNSAT"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "description"
+      }
+     ]
+    },
+    {
+     "title": "Sign-off",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Remarks/Comments",
+       "lines": 4,
+       "key": "remarks_comments"
+      },
+      {
+       "type": "text",
+       "label": "Auditor's Name and Signature",
+       "key": "auditor_s_name_and_signature"
+      },
+      {
+       "type": "text",
+       "label": "Auditee's Name and Signature",
+       "key": "auditee_s_name_and_signature"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP37_AVSEC_PRACTICAL.pdf"
+  },
+  {
+   "type": "APP38_MENTAL_UNFITNESS",
+   "title": "Cabin Crew Mental Unfitness Self-Declaration Form",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.38 Appendix 38 Cabin Crew Mental Unfitness Self-Declaration Form",
+   "appendix_no": 38,
+   "form_code": "H9/CCD/APTC/33",
+   "category": "Medical",
+   "pages": [
+    65,
+    66,
+    67
+   ],
+   "sections": [
+    {
+     "title": "1. Crew Details",
+     "fields": [
+      {
+       "type": "note",
+       "text": "(Confidential – For Safety & Medical Use Only)"
+      },
+      {
+       "type": "text",
+       "label": "Name",
+       "prefill": "staff_name",
+       "key": "name"
+      },
+      {
+       "type": "text",
+       "label": "Staff No.",
+       "prefill": "staff_no",
+       "key": "staff_no"
+      },
+      {
+       "type": "choice",
+       "label": "Position",
+       "options": [
+        "CC",
+        "Sr. CC",
+        "Lead/Purser"
+       ],
+       "key": "position"
+      },
+      {
+       "type": "date",
+       "label": "Date of Report",
+       "key": "date_of_report"
+      },
+      {
+       "type": "text",
+       "label": "Flight No.",
+       "prefill": "flight_number",
+       "key": "flight_no"
+      },
+      {
+       "type": "text",
+       "label": "STD",
+       "key": "std"
+      },
+      {
+       "type": "time",
+       "label": "Reporting Time",
+       "key": "reporting_time"
+      }
+     ]
+    },
+    {
+     "title": "2. Type of Unfitness",
+     "fields": [
+      {
+       "type": "checks",
+       "label": "Type of Unfitness (tick all that apply)",
+       "options": [
+        "Acute stress / anxiety",
+        "Panic symptoms",
+        "Overwhelming emotional distress",
+        "Fatigue (mental/psychological)",
+        "Traumatic event impact",
+        "Inability to focus or perform safety duties"
+       ],
+       "key": "type_of_unfitness_tick_all_that_apply"
+      }
+     ]
+    },
+    {
+     "title": "3. Description of Condition",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "A brief explanation to support safety assessment",
+       "lines": 4,
+       "key": "a_brief_explanation_to_support_safety_as"
+      }
+     ]
+    },
+    {
+     "title": "4-7",
+     "fields": [
+      {
+       "type": "choice",
+       "label": "4. When Did Symptoms Start?",
+       "options": [
+        "Before reporting for duty",
+        "During commute to airport",
+        "At briefing room",
+        "During aircraft checks"
+       ],
+       "key": "4_when_did_symptoms_start"
+      },
+      {
+       "type": "choice",
+       "label": "5. Have You Experienced This Before?",
+       "options": [
+        "Yes",
+        "No"
+       ],
+       "key": "5_have_you_experienced_this_before"
+      },
+      {
+       "type": "textarea",
+       "label": "If yes, explain",
+       "lines": 3,
+       "key": "if_yes_explain"
+      },
+      {
+       "type": "checks",
+       "label": "6. Current Impact on Performance",
+       "options": [
+        "Unable to perform safety duties",
+        "Unable to concentrate",
+        "Possible risk to passengers/crew safety if operating",
+        "Mentally distressed and not fit for duty",
+        "Request immediate removal from duty"
+       ],
+       "key": "6_current_impact_on_performance"
+      },
+      {
+       "type": "checks",
+       "label": "7. Immediate Action Required (to be filled by crew)",
+       "options": [
+        "Requesting medical/psychological assistance",
+        "Requesting transportation home",
+        "Requesting follow-up by Cabin Crew Office",
+        "Notifying that I will visit company doctor"
+       ],
+       "key": "7_immediate_action_required_to_be_filled"
+      }
+     ]
+    },
+    {
+     "title": "8. Crew Declaration (Mandatory)",
+     "fields": [
+      {
+       "type": "note",
+       "text": "“I hereby declare that I am mentally unfit for duty and unable to safely perform the required cabin safety responsibilities. I understand that reporting unfit is part of the Fit for Duty requirement under ICAO and company safety regulations.”"
+      },
+      {
+       "type": "checks",
+       "label": "Declaration",
+       "options": [
+        "I make this declaration"
+       ],
+       "key": "declaration"
+      },
+      {
+       "type": "text",
+       "label": "Signature",
+       "key": "signature"
+      },
+      {
+       "type": "date",
+       "label": "Declaration date",
+       "key": "declaration_date"
+      }
+     ]
+    },
+    {
+     "title": "9. For Cabin Crew Office / Crew Control Use Only",
+     "fields": [
+      {
+       "type": "checks",
+       "label": "A. Duty Status",
+       "options": [
+        "Removed from duty",
+        "Replacement crew arranged",
+        "Flight updated in system"
+       ],
+       "key": "a_duty_status"
+      },
+      {
+       "type": "checks",
+       "label": "B. Captain Notification",
+       "options": [
+        "Yes – Captain informed"
+       ],
+       "key": "b_captain_notification"
+      },
+      {
+       "type": "checks",
+       "label": "C. Safety / SMS Notification",
+       "options": [
+        "Fatigue / Mental Unfitness Report logged",
+        "Forwarded to Safety Department"
+       ],
+       "key": "c_safety_sms_notification"
+      },
+      {
+       "type": "checks",
+       "label": "D. Medical Department",
+       "options": [
+        "Crew referred to medical / psychologist",
+        "Follow-up appointment scheduled"
+       ],
+       "key": "d_medical_department"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP38_MENTAL_UNFITNESS.pdf"
+  },
+  {
+   "type": "APP39_DGR_CBTA",
+   "title": "HIM DGR CBTA Framework",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.39 Appendix 39 HIM DGR CBTA Framework",
+   "appendix_no": 39,
+   "form_code": "H9/CCD/DGR/39",
+   "category": "Reference",
+   "pages": [
+    68,
+    69
+   ],
+   "sections": [
+    {
+     "title": "HIM DGR CBTA Framework",
+     "fields": [
+      {
+       "type": "note",
+       "text": "Framework diagram. Open the original document to view it."
+      }
+     ]
+    }
+   ],
+   "reference": true,
+   "pdf": "APP39_DGR_CBTA.pdf"
+  },
+  {
+   "type": "APP40_IOSA_CABIN",
+   "title": "IOSA Cabin Checklist",
+   "manual": "Cabin Crew Manual",
+   "manual_section": "Section 13",
+   "appendix": "13.40 Appendix 40 IOSA Cabin Checklist",
+   "appendix_no": 40,
+   "form_code": "H9/CCD/IOSA/40",
+   "category": "Audit",
+   "pages": [
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76
+   ],
+   "sections": [
+    {
+     "title": "Audit",
+     "fields": [
+      {
+       "type": "date",
+       "label": "Date",
+       "key": "date"
+      },
+      {
+       "type": "text",
+       "label": "Auditor",
+       "key": "auditor"
+      },
+      {
+       "type": "text",
+       "label": "Auditee",
+       "key": "auditee"
+      }
+     ]
+    },
+    {
+     "title": "CAB ISARPs reference",
+     "fields": [
+      {
+       "type": "grid",
+       "label": "ISARPs · Manual Reference",
+       "groups": [
+        {
+         "title": "",
+         "items": [
+          "1 IOSA-CAB -1.1.1 · (1.5.1) Cabin Crew Department Organization Chart",
+          "2 IOSA-CAB -1.1.2 (i)-(iii) (1.5.2.1) Head of Department",
+          "3 IOSA-CAB -1.2.1 (i)-(iii) (1.5.2.1.2) Safety responsibilities and Accountabilities",
+          "4 IOSA-CAB -1.2.2 · (1.5.3) Delegated Personnel who shall act in the absence of Management Personnel",
+          "5 IOSA-CAB -1.2.3 · (1.13.1) Liaison with External Bodies",
+          "6 IOSA-CAB -1.2.4 · 1.6 Crew Duties and Responsibilities",
+          "7 IOSA-CAB -1.2.5 · 1.6.1.5 Cabin Crew Duties and Responsibilities",
+          "8 IOSA-CAB -1.3.1 (i)-(iii) (1.2.12) System of Promulgation of Additional Operational Instructions and Information",
+          "9 IOSA-CAB -1.3.2 · (2.2.3) Cabin Crew Pre- Flight Briefing",
+          "10 IOSA-CAB -1.4.1 · (1.3) Operational Control and Supervision",
+          "11 IOSA-CAB -1.4.2 · (1.3.1) Competency of the Management and non-Management Personnel",
+          "13 IOSA-CAB -1.5.3 (i) – · (1.2.9) Document Control System (iii)",
+          "14 IOSA-CAB -1.6.1 · (Sec 0) Table 5.1- Operations Manual (OM) Content Specifications",
+          "15 IOSA-CAB -1.6.2 · (1.2) Administration and Control of Cabin Crew Manual",
+          "16 IOSA-CAB -1.6.3 · (1.2.6) Manual Distribution",
+          "17 IOSA-CAB -1.6.4 · (1.2.13) Operational Manual Amendment and Revisions",
+          "18 IOSA-CAB -1.6.5 (i) · (1.2.7) Access to Cabin Crew Manual Onboard",
+          "19 IOSA-CAB -1.6.5 (ii) · (1.2.8) Cabin Crew Reference Handbook",
+          "20 IOSA-CAB -1.6.6 · (1.2.3) Editorial Convention",
+          "21 IOSA-CAB -1.6.7 · (1.2.8) Cabin Crew Quick Reference Handbook",
+          "22 IOSA-CAB -1.7.1 (i)-(vi) (1.2.10) Record System",
+          "23 IOSA-CAB -1.7.2 · (1.2.6.3) Backup of Documentation & Schedule",
+          "24 IOSA-CAB-1.9.1 (i)-(v) · (1.13) Cabin Operations Quality Assurance System",
+          "25 IOSA-CAB-1.9.2 · (1.13) Cabin Operations Quality Assurance System",
+          "26 IOSA-CAB-1.9.3 · (1.13) Cabin Operations Quality Assurance System",
+          "27 IOSA-CAB-1.9.4 · (1.13) Cabin Operations Quality Assurance System",
+          "28 IOSA-CAB-1.10.1 A (i) · (1.13.5) External Service Provider & (ii)",
+          "29 IOSA-CAB-1.10.1 B · (1.13.5) External Service Provider",
+          "30 IOSA-CAB-1.10.2 · (1.13.5.1) Outsourced Functions Monitoring Program",
+          "31 IOSA-CAB-1.10.3 · (1.13.5.2) Audit Methodology & Procedures",
+          "32 IOSA-CAB-1.10.4 · (1.13.6) Product Quality Control",
+          "33 IOSA-CAB-1.11.1 · (1.14.5) Hazard Identification Programme",
+          "34 IOSA-CAB-1.11.2 · (1.14.6) Safety Risk Management Process and Procedures",
+          "35 IOSA-CAB-1.11.3 (i)-(iii) · (1.12) Operational Safety Reporting System",
+          "36 IOSA-CAB-1.11.4 · (1.12.2.4) Confidential Reporting System",
+          "37 IOSA-CAB-1.11.5 · (1.14.3.1) Safety Performance Indicator - 2025",
+          "38 IOSA-CAB-2.1.1 A (i) · 11.3 Initial Training",
+          "39 IOSA-CAB-2.1.1 A (ii) · N/A",
+          "40 IOSA-CAB-2.1.1 A (iii) · 11.1.4 Requalification",
+          "41 IOSA-CAB-2.1.1 A (iv) · 11.3.7 Type Training",
+          "42 IOSA-CAB-2.1.1 A (v) · 1.14 High Elevation Aerodrome Training",
+          "43 IOSA-CAB-2.1.1 A (vi) · N/A",
+          "44 IOSA-CAB-2.1.1 B · N/A",
+          "45 IOSA-CAB- 2.1.2 (i) & · 11.3 Initial Training (ii)",
+          "46 IOSA-CAB-2.1.3 · 11.6 Recurrent Training",
+          "47 IOSA-CAB-2.1.4 (i) & (ii) 1.1.4 Requalification",
+          "48 IOSA-CAB-2.1.4 (iii) · N/A",
+          "49 IOSA-CAB-2.1.5 (i)- (v) · 11.3.7 Type Training",
+          "50 IOSA-CAB-2.1.6 · 11.12 SEP Instructor Training/1.13 Examiner Training",
+          "51 IOSA-CAB-2.1.7 · 11.1.15 Assessment/1.3.9 Practical Training",
+          "52 IOSA-CAB-2.1.8 · 11.1.32.1 Training Records",
+          "53 IOSA-CAB-2.2.1 (i)-(vi) · 11.3.1.3 Course Syllabi",
+          "54 IOSA-CAB-2.2.2 · 11.3.1.3 Course Syllabi/1.6.3 Course Syllabi",
+          "55 IOSA-CAB-2.2.3 (i)-(vi) · 11.3.8 Emergency Procedures Training/1.6.3 Course Syllabi",
+          "56 IOSA-CAB-2.2.4 · 11.3 Initial Training/1.6 Recurrent Training",
+          "57 IOSA-CAB-2.2.5 (i) & (ii) 11.3.9.1 Practical Drills",
+          "58 IOSA-CAB-2.2.5 (iii) · 11.3.9.2 Slide Drill",
+          "59 IOSA-CAB-2.2.5 (iv) · 11.3.9.5 Firefighting and smoke Drill",
+          "60 IOSA-CAB-2.2.5 (v) · 11.3.9.6 Other Drills",
+          "61 IOSA-CAB-2.2.5 (vi) · 11.3.9.3 Ditching Drills/1.3.9.4 Ditching Drill (Life Raft)",
+          "62 IOSA-CAB-2.2.6 (i) & (ii) 11.3.8 Emergency Procedures Training/1.6.3 Course Syllabi",
+          "63 IOSA-CAB-2.2.7 · 11.3.4 Dangerous Goods Regulation Training (DGR)",
+          "64 IOSA-CAB-2.2.8 · 11.3.5 Crew Resource Management (CRM)",
+          "65 IOSA-CAB-2.2.9 · 11.3.8 Emergency Procedures Training/1.6.3 Course Syllabi",
+          "66 IOSA-CAB-2.2.10 · 11.3.5Crew Resource Management (CRM)",
+          "67 IOSA-CAB-2.2.11 (i) & · 11.3.3 First Aid Training (vi)",
+          "68 IOSA-CAB-2.2.12 (i)-(xi) 11.3.2 AVSEC Training",
+          "69 IOSA-CAB-2.2.13 · 11.11 Cabin Crew Upgrade (Purser) Training",
+          "70 IOSA-CAB-2.3.1 · 11.4 Familiarization Flights",
+          "71 IOSA-CAB-2.3.2 · N/A",
+          "72 IOSA-CAB-2.3.3 · 11.1.32.2 Crew Check Requirement",
+          "73 IOSA-CAB-2.3.4 · 11.1.32.3 Inflight Proficiency Check",
+          "74 IOSA-CAB-2.4.1 · 1.14.4 Safety Management System Training/1.3.6 Safety Management System",
+          "75 IOSA-CAB-2.4.2 · 1.13.5.3 External Service Provider SMS Training",
+          "76 IOSA-CAB-3.1.1 (i) & (ii) · (1.6.4) Cabin Crew Number and Composition",
+          "77 IOSA-CAB-3.1.1 (iii) · (1.6.4.2) Reduction of Crew Compliment",
+          "78 IOSA-CAB-3.1.2 (i) · (1.6.1.3) Purser Responsibilities",
+          "79 IOSA-CAB-3.1.2 (ii) · (1.6.1.4) Senior Cabin Crew",
+          "80 IOSA-CAB-3.1.3 · (2.2.10) General Flight Crew and Cabin Crew Communication and Coordination",
+          "81 IOSA-CAB-3.1.4 A (i) · 1.11.1 Introduction (FDTL)",
+          "82 IOSA-CAB-3.1.4 A (ii) · N/A",
+          "83 IOSA-CAB-3.1.4 B · N/A",
+          "84 IOSA-CAB-3.1.4 C · N/A",
+          "85 IOSA-CAB-3.1.5 · (1.11.5) Flight Duty and Rest Period Records & (1.11.5.1) Reservation of Records",
+          "86 IOSA-CAB-3.1.6 (i) · (1.11.3.1) Calculation of a Flight Duty Period/ (1.11.3.10) Rest Period",
+          "87 IOSA-CAB-3.1.6 (ii) · (1.11.3.2) Standard Reporting Time",
+          "88 IOSA-CAB-3.1.6 (iii) · (1.11.3.5) Training Duties",
+          "89 IOSA-CAB-3.1.6 (iv) · (1.11.3.4) Management Crew Flight and Duty Time Limitations",
+          "90 IOSA-CAB-3.1.7 (i) · (1.10.1.18) Crew Pregnancy",
+          "91 IOSA-CAB-3.1.7 (ii) · (1.10.1.15) Surgical Operation",
+          "92 IOSA-CAB-3.1.7 (iii) · (1.10.1.12) Blood Donation",
+          "93 IOSA-CAB-3.1.7 (iv) · (1.10.1.11) Deep Sea Diving",
+          "94 IOSA-CAB-3.2.1 · (4.5) Emergency Evacuation",
+          "95 IOSA-CAB-3.2.2 (i)-(v) · (2.3.12) Fueling Procedures",
+          "96 IOSA-CAB-3.2.3 (i) · (2.3.8) Hand Baggage",
+          "97 IOSA-CAB-3.2.3 (ii) · (2.3.8.1) Stowage of Hand Baggage and Cargo",
+          "98 IOSA-CAB-3.2.4 A (i) · (2.3.1.1) Cabin Doors Procedures",
+          "99 IOSA-CAB-3.2.4 A (ii) · (2.3.1.1) Cabin Doors Procedures",
+          "100 IOSA-CAB-3.2.4 A (iii) · (2.3.1.1) Cabin Doors Procedures",
+          "101 IOSA-CAB-3.2.4 B · (2.3.1.3) Arming and Disarming Procedure",
+          "102 IOSA-CAB-3.2.5 (i) & (ii) · (2.2.26.5) Use of Seat Belts by Cabin Crew",
+          "103 IOSA-CAB-3.2.6 · (2.2.26.) Use of Safety Belts for Crew and Passengers",
+          "104 IOSA-CAB-3.2.7 · (2.2.12.2) Securing of the Cabin during Taxi, Before Take-off and Landing",
+          "105 IOSA-CAB-3.2.8 · (4.4.1.1) Passenger Briefing",
+          "106 IOSA-CAB-3.2.9 (i) –(iii) · (2.6.4) Cabin Service Carts",
+          "107 IOSA-CAB-3.2.10 (i)-(v) · (2.6.4) Cabin Service Carts",
+          "108 IOSA-CAB-3.2.12 · (4.9.6.8) Circuit Breaker Policy",
+          "109 IOSA-CAB-3.3.1 (i) &(ii) · (2.2.27) Sterile Flight Deck Policy",
+          "110 IOSA-CAB-3.3.2 (i) · (2.2.30) Operations of Flight Deck Security Door System",
+          "111 IOSA-CAB-3.3.2 (ii-a) · (2.2.30.5) Cabin Security Breach Warning",
+          "112 IOSA-CAB-3.3.2 (ii-b) · (2.2.30.3) Emergency Access/Opening Procedures",
+          "113 IOSA-CAB-3.3.3 (i) · (2.2.4) Joint Crew Briefing",
+          "114 IOSA-CAB-3.3.3 (ii) · (2.2.12.2.2) Cabin Ready",
+          "115 IOSA-CAB-3.3.3 (iii) · (2.3.1.3.1) Arming Procedure (2.3.1.3.2) Disarming Procedure",
+          "116 IOSA-CAB-3.3.3 (iv) · (2.4.2) Operational Procedures",
+          "117 IOSA-CAB-3.3.3 (v) · (6.4) In-Inflight Medical Emergencies",
+          "118 IOSA-CAB-3.3.3 (vi) · (4.7.1) Pilot Incapacitation (4.7.2) Cabin Crew Incapacitation",
+          "119 IOSA-CAB-3.3.3 (vii - ix) · (4.10.2) Emergency Protocol",
+          "120 IOSA-CAB-3.3.4 · (2.2.27.2) No Contact Period",
+          "121 IOSA-CAB-3.3.5 · (4.10) Standard Communication Protocols",
+          "122 IOSA-CAB-3.3.7 (i) · (2.2.12.3) Take off",
+          "123 IOSA-CAB-3.3.7 (ii)& (iii) · (2.2.12.6) Descent",
+          "124 IOSA-CAB-3.4.1 (i) · (2.2.22) Passengers with Reduced Mobility",
+          "125 IOSA-CAB-3.4.1 (ii) · (2.2.22.5) Attendants/ Escorts/ Special Medical Attention (Sick Passenger)",
+          "126 IOSA-CAB-3.4.1 (iii) · (2.2.19) Carriage of Stretcher Patients",
+          "127 IOSA-CAB-3.4.1 (iv) · (2.2.20) Carriage of Infants/(2.2.21) Un- accompanied Minors (UM)/Young Passenger (YP)/Adult Passenger",
+          "128 IOSA-CAB-3.4.1 (v) · (8.4.1) Transport of Inadmissible Passengers, Deportees or Persons in Custody",
+          "129 IOSA-CAB-3.4.2 (i) · (8.5) Disruptive/Unruly Passenger",
+          "130 IOSA-CAB-3.4.2 (ii) · (8.5.1) Intoxication",
+          "131 IOSA-CAB-3.4.2 (iii) · (2.3.2.1.12) Procedures for The Refusal of Embarkation",
+          "132 IOSA-CAB-3.4.2 (iv) · (8.5.3) Procedure for Handling Unruly Passengers On-Board the Aircraft",
+          "133 IOSA-CAB-3.4.4 (i)-(iii) · (2.2.26.3) Use of Seat Belts by Passengers",
+          "134 IOSA-CAB-3.4.5 · (2.2.20.1) Parent with infant briefing",
+          "135 IOSA-CAB-3.4.6 · (2.3.3.2) Exit Row Seating Assignments",
+          "136 IOSA-CAB-3.4.8 · (2.3.10) Portable Electronic Devices",
+          "137 IOSA-CAB-3.4.10 · (2.2.23.2) Manual Demonstration",
+          "138 IOSA-CAB-3.4.11 (i)& (ii) · (2.2.17.1) Passenger Briefing Procedure",
+          "139 IOSA-CAB-3.4.12 (i)- (v) · (2.2.23.2.1) Safety Instructions Card",
+          "140 IOSA-CAB-3.4.13 (i) · (4.8.2.3) Cabin Crew Actions",
+          "141 IOSA-CAB-3.4.13 (ii) · (3.4) Portable Oxygen Equipment (PO)",
+          "142 IOSA-CAB-3.4.14 · (2.3.9) Special Loads in the Cabin",
+          "143 IOSA-CAB-3.4.15 (i) · (8.7.7.1) Located Bomb On-board – Cabin",
+          "144 IOSA-CAB-3.4.15 (ii) · Procedures",
+          "145 IOSA-CAB-4.1.1 (i) · (2.1.2) Pre-Passenger Boarding Checklist",
+          "146 IOSA-CAB-4.1.1 (ii) · (2.1.8) Transit Checklist/Turnaround Flight",
+          "147 IOSA-CAB-4.1.2 · (1.7.3.1) Cabin Log Book",
+          "148 IOSA-CAB-4.2.1 (i)- (vi) · (2.2.23.2.1) Safety Instructions Card",
+          "149 IOSA-CAB-4.2.2 · (6.9.1.2) Emergency Medical Kit",
+          "150 IOSA-CAB-4.2.3(i)-(ii) · (3.8) Universal Precaution Kit"
+         ]
+        }
+       ],
+       "columns": [
+        {
+         "key": "status",
+         "label": "Status",
+         "options": [
+          "Conforms",
+          "Finding",
+          "N/A"
+         ]
+        },
+        {
+         "key": "remarks",
+         "label": "Remarks"
+        }
+       ],
+       "key": "isarps_manual_reference"
+      },
+      {
+       "type": "note",
+       "text": "The full ISARP texts are in the original document (open it)."
+      }
+     ]
+    },
+    {
+     "title": "Remarks",
+     "fields": [
+      {
+       "type": "textarea",
+       "label": "Remarks",
+       "lines": 4,
+       "key": "remarks"
+      }
+     ]
+    }
+   ],
+   "reference": false,
+   "pdf": "APP40_IOSA_CABIN.pdf"
+  }
+ ],
+ "builtin": [
+  {
+   "type": "SECURITY_CHECK",
+   "appendix_no": 13,
+   "pdf": "SECURITY_CHECK.pdf",
+   "pages": [
+    20
+   ]
+  },
+  {
+   "type": "CABIN_SAFETY",
+   "appendix_no": 8,
+   "pdf": "CABIN_SAFETY.pdf",
+   "pages": [
+    15
+   ]
+  },
+  {
+   "type": "VOYAGE_REPORT",
+   "appendix_no": 5,
+   "pdf": "VOYAGE_REPORT.pdf",
+   "pages": [
+    9
+   ]
+  },
+  {
+   "type": "LOST_AND_FOUND",
+   "appendix_no": 12,
+   "pdf": "LOST_AND_FOUND.pdf",
+   "pages": [
+    19
+   ]
+  }
+ ]
+}

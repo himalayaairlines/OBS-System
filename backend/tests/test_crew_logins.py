@@ -803,6 +803,123 @@ class CrewSystemTests(unittest.TestCase):
         self.assertAlmostEqual(prev["prev_usd"], 12600 / 140)
         self.assertEqual(prev["prev_pax"], 100)
 
+    def test_form_library(self):
+        """7.21: the manual's appendices as forms; the administrator switches
+        them on or off, makes them optional or needed, replaces the document,
+        adds and removes forms."""
+        def multipart(path, who, fields, file=None):
+            boundary = "----obsform"
+            body = b""
+            for k, v in fields.items():
+                body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
+            if file:
+                name, content = file
+                body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+                         f"Content-Type: application/pdf\r\n\r\n").encode() + content + b"\r\n"
+            body += f"--{boundary}--\r\n".encode()
+            request = urllib.request.Request(f"{BASE}{path}", data=body, method="POST", headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}", "Authorization": f"Bearer {login(who)}"})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read() or b"{}")
+        self.assertEqual(call("GET", "/report-forms/library", "MGT001")[0], 403)
+        status, lib = call("GET", "/report-forms/library", "ADMIN001")
+        self.assertEqual(status, 200, lib)
+        by = {f["type"]: f for f in lib["forms"]}
+        self.assertGreaterEqual(len([f for f in lib["forms"] if f["type"].startswith("APP")]), 36)
+        meal = by["APP17_MEAL_IRREGULARITY"]
+        self.assertFalse(meal["enabled"])
+        self.assertTrue(meal["has_pdf"])
+        # Switched on, optional: the crew see it; it does not hold the sector up.
+        legs, product, price = self.trip("ONE_WAY", crew=CREW[:1], days=600)
+        self.assertNotIn("APP17_MEAL_IRREGULARITY", [f["type"] for f in call("GET", "/report-forms", CREW[0])[1]])
+        self.assertEqual(call("PUT", "/report-forms/library/APP17_MEAL_IRREGULARITY", "MGT001", {"enabled": True})[0], 403)
+        status, lib = call("PUT", "/report-forms/library/APP17_MEAL_IRREGULARITY", "ADMIN001", {"enabled": True, "required": False})
+        self.assertEqual(status, 200, lib)
+        try:
+            forms = {f["type"]: f for f in call("GET", "/report-forms", CREW[0])[1]}
+            self.assertIn("APP17_MEAL_IRREGULARITY", forms)
+            self.assertNotIn("pdf_file", forms["APP17_MEAL_IRREGULARITY"])
+            sector = call("GET", f"/flights/{legs[0]['id']}/reports", CREW[0])[1]
+            entry = [e for e in sector["reports"] if e["report_type"] == "APP17_MEAL_IRREGULARITY"][0]
+            self.assertFalse(entry["required"])
+            self.assertNotIn("APP17_MEAL_IRREGULARITY", sector["outstanding"])
+            progress = call("GET", f"/flights/{legs[0]['id']}/trip-progress", CREW[0])[1]
+            self.assertEqual(progress["legs"][0]["reports_total"], len(REPORT_TYPES))
+            # Filling it, with its passengers table, is kept as defined.
+            payload = {"flight_no": "H9 1", "passengers": [{"pax_name": "A", "seat_no": "1A"}], "unknown": "x",
+                       "were_suffering_passengers_booked_the_same": "Yes"}
+            status, rep = call("POST", "/flight-reports", CREW[0], {"flight_id": legs[0]["id"],
+                                                                     "report_type": "APP17_MEAL_IRREGULARITY", "payload": payload})
+            self.assertEqual(status, 200, rep)
+            self.assertNotIn("unknown", rep["payload"])
+            self.assertEqual(rep["payload"]["passengers"][0]["pax_name"], "A")
+            # Its document opens for the crew while it is switched on.
+            req = urllib.request.Request(f"{BASE}/report-forms/APP17_MEAL_IRREGULARITY/pdf", headers={"Authorization": f"Bearer {login(CREW[0])}"})
+            with urllib.request.urlopen(req, timeout=30) as response:
+                self.assertTrue(response.read().startswith(b"%PDF"))
+            # A grid form (SAT/UNSAT per item) and its PDF.
+            call("PUT", "/report-forms/library/APP07_ATO_CHECKLIST", "ADMIN001", {"enabled": True})
+            grid = {"items_of_inspection": {"0.0": {"sat_unsat": "SAT", "remarks": "ok"}, "9.9": {"sat_unsat": "SAT"}}}
+            status, rep = call("POST", "/flight-reports", CREW[0], {"flight_id": legs[0]["id"],
+                                                                     "report_type": "APP07_ATO_CHECKLIST", "payload": grid, "submit": True})
+            self.assertEqual(status, 200, rep)
+            self.assertEqual(rep["payload"]["items_of_inspection"], {"0.0": {"sat_unsat": "SAT", "remarks": "ok"}})
+            req = urllib.request.Request(f"{BASE}/flight-reports/{rep['id']}/pdf", headers={"Authorization": f"Bearer {login('MGT001')}"})
+            with urllib.request.urlopen(req, timeout=30) as response:
+                self.assertTrue(response.read().startswith(b"%PDF"))
+            # Needed for every sector: it now counts.
+            call("PUT", "/report-forms/library/APP17_MEAL_IRREGULARITY", "ADMIN001", {"required": True})
+            progress = call("GET", f"/flights/{legs[0]['id']}/trip-progress", CREW[0])[1]
+            self.assertEqual(progress["legs"][0]["reports_total"], len(REPORT_TYPES) + 1)
+        finally:
+            call("PUT", "/report-forms/library/APP17_MEAL_IRREGULARITY", "ADMIN001", {"enabled": False, "required": False})
+            call("PUT", "/report-forms/library/APP07_ATO_CHECKLIST", "ADMIN001", {"enabled": False})
+        # A new form from a PDF (a blank one gives a starting field), then its fields edited.
+        from reportlab.pdfgen import canvas
+        from io import BytesIO
+        buf = BytesIO()
+        c = canvas.Canvas(buf)
+        c.drawString(72, 750, "Galley Check Form")
+        c.drawString(72, 720, "Flight No: ________")
+        c.drawString(72, 700, "Date: ________")
+        c.drawString(72, 680, "Oven condition: ________")
+        c.save()
+        self.assertEqual(multipart("/report-forms/library", "MGT001", {"title": "Galley Check"}, ("g.pdf", buf.getvalue()))[0], 403)
+        self.assertEqual(multipart("/report-forms/library", "ADMIN001", {"title": "Galley Check"}, ("g.pdf", b"not a pdf"))[0], 400)
+        status, lib = multipart("/report-forms/library", "ADMIN001", {"title": "Galley Check", "category": "Flight operations"},
+                                ("g.pdf", buf.getvalue()))
+        self.assertEqual(status, 200, lib)
+        new = [f for f in lib["forms"] if f["type"] == lib["added"]][0]
+        labels = [x["label"] for sct in new["sections"] for x in sct["fields"]]
+        self.assertIn("Flight No", labels)
+        self.assertIn("Oven condition", labels)
+        self.assertEqual([x["type"] for sct in new["sections"] for x in sct["fields"] if x["label"] == "Date"], ["date"])
+        sections = [{"title": "Check", "fields": [{"type": "text", "label": "Flight", "prefill": "flight_number"},
+                                                   {"type": "grid", "label": "Equipment", "groups": [{"title": "", "items": ["Oven", "Boiler"]}],
+                                                    "columns": [{"label": "OK", "options": ["Yes", "No"]}]},
+                                                   {"type": "bogus", "label": "x"}]}]
+        self.assertEqual(call("PUT", f"/report-forms/library/{new['type']}", "ADMIN001", {"sections": sections})[0], 400)
+        sections[0]["fields"].pop()
+        status, lib = call("PUT", f"/report-forms/library/{new['type']}", "ADMIN001", {"sections": sections, "title": "Galley Check (Rev 1)"})
+        self.assertEqual(status, 200, lib)
+        edited = [f for f in lib["forms"] if f["type"] == new["type"]][0]
+        self.assertEqual(edited["title"], "Galley Check (Rev 1)")
+        self.assertEqual(edited["sections"][0]["fields"][1]["columns"][0]["key"], "ok")
+        # Replace the document; remove (never filed: gone) and a seeded form (kept, restorable).
+        status, lib = multipart(f"/report-forms/library/{new['type']}/pdf", "ADMIN001", {"rebuild_fields": "false"}, ("g2.pdf", buf.getvalue()))
+        self.assertEqual(status, 200, lib)
+        self.assertEqual([f for f in lib["forms"] if f["type"] == new["type"]][0]["pdf_name"], "g2.pdf")
+        status, lib = call("DELETE", f"/report-forms/library/{new['type']}", "ADMIN001")
+        self.assertNotIn(new["type"], [f["type"] for f in lib["forms"]])
+        status, lib = call("DELETE", "/report-forms/library/APP07_ATO_CHECKLIST", "ADMIN001")
+        self.assertTrue([f for f in lib["forms"] if f["type"] == "APP07_ATO_CHECKLIST"][0]["archived"])
+        self.assertEqual(call("GET", "/report-forms", "MGT001")[0], 200)
+        status, lib = call("POST", "/report-forms/library/APP07_ATO_CHECKLIST/restore", "ADMIN001")
+        self.assertFalse([f for f in lib["forms"] if f["type"] == "APP07_ATO_CHECKLIST"][0]["archived"])
+
     def test_app_demo_video_upload(self):
         # 7.18: the administrator can upload the video file itself.
         def upload(who, body, filename="demo.mp4", title="How to sell"):

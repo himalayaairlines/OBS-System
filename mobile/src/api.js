@@ -478,9 +478,32 @@ function filenameFrom(response) {
  * Upload a spreadsheet. On web this takes a File from an <input type="file">;
  * on native it takes the object expo-document-picker returns.
  */
+/** 7.21: open a signed-in document (a form's PDF) in a new tab / the share sheet. */
+export async function openDocument(path, FileSystem, Sharing) {
+  if (Platform.OS === 'web') {
+    const win = window.open('', '_blank');
+    const response = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${sessionToken}` } });
+    if (!response.ok) {
+      if (win) win.close();
+      const detail = await response.json().catch(() => ({}));
+      throw new ApiError(detail.detail || `Could not open the document (${response.status})`, response.status);
+    }
+    const href = URL.createObjectURL(await response.blob());
+    if (win) win.location.href = href; else window.open(href, '_blank');
+    setTimeout(() => URL.revokeObjectURL(href), 120000);
+    return;
+  }
+  const target = `${FileSystem.cacheDirectory}form-${Date.now()}.pdf`;
+  const result = await FileSystem.downloadAsync(`${API_BASE}${path}`, target, { headers: { Authorization: `Bearer ${sessionToken}` } });
+  if (result.status !== 200) throw new ApiError(`Could not open the document (${result.status})`, result.status);
+  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri, { mimeType: 'application/pdf' });
+}
+
 export async function uploadFile(endpoint, file, fields = {}) {
   const form = new FormData();
-  if (Platform.OS === 'web') {
+  if (!file) {
+    // 7.21: some uploads are optional (a new form without its PDF).
+  } else if (Platform.OS === 'web') {
     form.append('file', file, file.name);
   } else {
     form.append('file', {

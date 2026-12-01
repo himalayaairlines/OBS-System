@@ -586,10 +586,13 @@ class SalesOverviewAndFormsTests(TripFlowTests.__bases__[0]):
         self.assertEqual(call("PUT", "/report-forms/visibility", "MGT001", {"enabled": REPORT_TYPES[:2]})[0], 403)
         status, out = call("PUT", "/report-forms/visibility", "ADMIN001", {"enabled": REPORT_TYPES[:2]})
         self.assertEqual(status, 200, out)
-        self.assertEqual([f["enabled"] for f in out], [True, True, False, False])
+        builtin = [f for f in out if f["type"] in REPORT_TYPES]
         try:
+            self.assertEqual([f["enabled"] for f in builtin], [True, True, False, False])
+            # 7.21: the manual's appendices are in the library, switched off.
+            self.assertTrue(all(not f["enabled"] for f in out if f["type"] not in REPORT_TYPES))
             self.assertEqual([f["type"] for f in call("GET", "/report-forms", "CREW001")[1]], REPORT_TYPES[:2])
-            self.assertEqual(len(call("GET", "/report-forms", "MGT001")[1]), len(REPORT_TYPES))
+            self.assertGreaterEqual(len(call("GET", "/report-forms", "MGT001")[1]), len(REPORT_TYPES) + 30)
             sector = call("GET", f"/flights/{leg['id']}/reports", "CREW001")[1]
             self.assertEqual([e["report_type"] for e in sector["reports"]], REPORT_TYPES[:2])
             # A switched-off form cannot be filed by the crew, and does not count.

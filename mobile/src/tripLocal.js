@@ -457,12 +457,14 @@ export function buildLocalSector(flight, forms, me) {
     flight_status: legFinished(flight) ? 'FLOWN' : flight.status, merged_status: flight.status,
     trip_type: flight.trip_type, segment: flight.direction === 'RETURN' ? 2 : 1,
     locked: false, devices, offline_built: true,
-    reports: (forms || []).map((form) => ({
+    // 7.21: documents are not filled in; optional forms do not hold the sector up.
+    reports: (forms || []).filter((form) => !form.reference).map((form) => ({
       report_type: form.type, title: form.title, form_code: form.form_code, manual: form.manual, appendix: form.appendix,
       report: null, status: 'NOT_STARTED', deferred_by: [], deferred_by_me: false,
       other_device: devices.find((d) => d !== me) || null,
+      required: form.required !== false, category: form.category, has_pdf: !!form.has_pdf,
     })),
-    outstanding: (forms || []).map((f) => f.type),
+    outstanding: (forms || []).filter((f) => !f.reference && f.required !== false).map((f) => f.type),
     awaiting_other: [],
   };
 }

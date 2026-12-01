@@ -1058,6 +1058,9 @@ def initialize_database():
         initialize_sales_history(connection)
         from routers.history import initialize_history_pax
         initialize_history_pax(connection)
+        # 7.21: the form library (built-in forms, manual appendices, admin's own).
+        from report_forms import initialize_form_library
+        initialize_form_library(connection)
         # 7.17: the inventory supervisor role is folded into "inventory".
         connection.execute("UPDATE users SET role='inventory' WHERE role='inventory_supervisor'")
         connection.commit()

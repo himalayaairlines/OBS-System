@@ -385,14 +385,166 @@ SECURITY_CHECK = {
 }
 
 # Order is the order the crew work through them after a sector.
-REPORT_FORMS = [SECURITY_CHECK, CABIN_SAFETY, VOYAGE_REPORT, LOST_AND_FOUND]
+BUILTIN_FORMS = [SECURITY_CHECK, CABIN_SAFETY, VOYAGE_REPORT, LOST_AND_FOUND]
+# Kept for older imports: the four built-in forms.
+REPORT_FORMS = BUILTIN_FORMS
 
-FORMS_BY_TYPE = {form["type"]: form for form in REPORT_FORMS}
-REPORT_TYPES = [form["type"] for form in REPORT_FORMS]
+
+# --------------------------------------------------------------------------- #
+# 7.21: the form library. Every form the crew may fill is a row in
+# report_form_library: the four built-in forms above, the appendices of the
+# Cabin Crew Manual (Section 13), and forms the administrator adds. The
+# administrator switches each one on or off for the crew, marks whether it is
+# needed for every sector, replaces its document (PDF), edits its fields, or
+# removes it. Reports already filed keep their form.
+# --------------------------------------------------------------------------- #
+import json as _json
+import threading as _threading
+import time as _time
+from pathlib import Path as _Path
+
+LIBRARY_DIR = _Path(__file__).resolve().parent / "form_library"
+FIELD_TYPES = {"text", "textarea", "date", "time", "check", "checks", "choice", "checklist", "rows", "grid", "note"}
+
+LIBRARY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS report_form_library (
+    type TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    form_code TEXT,
+    manual TEXT,
+    appendix TEXT,
+    appendix_no INTEGER,
+    category TEXT NOT NULL DEFAULT 'Other',
+    definition TEXT,
+    builtin INTEGER NOT NULL DEFAULT 0,
+    reference INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    required INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    sort INTEGER NOT NULL DEFAULT 0,
+    pdf_file TEXT,
+    pdf_name TEXT,
+    updated_by TEXT,
+    updated_at TEXT
+);
+"""
+
+_cache = {"at": 0.0, "rows": None}
+_lock = _threading.Lock()
+CACHE_SECONDS = 20
+
+
+def invalidate_forms():
+    with _lock:
+        _cache["rows"] = None
+
+
+def initialize_form_library(connection):
+    """Creates the library and adds what is not there yet: the built-in forms
+    (switched on as before) and the appendices of the manual (switched off)."""
+    connection.executescript(LIBRARY_SCHEMA)
+    have = {r[0] for r in connection.execute("SELECT type FROM report_form_library")}
+    # The built-in forms keep the on/off choice made before 7.21.
+    chosen = None
+    try:
+        row = connection.execute("SELECT value FROM app_settings WHERE key=?", (CREW_FORMS_KEY,)).fetchone()
+        if row and row[0]:
+            chosen = set(_json.loads(row[0]))
+    except Exception:  # noqa: BLE001
+        chosen = None
+    seed = {}
+    try:
+        seed = _json.loads((LIBRARY_DIR / "appendices.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - the library still works without the seed
+        seed = {"forms": [], "builtin": []}
+    pdf_for = {b["type"]: b for b in seed.get("builtin", [])}
+    for i, form in enumerate(BUILTIN_FORMS):
+        if form["type"] in have:
+            continue
+        b = pdf_for.get(form["type"], {})
+        on = 1 if chosen is None or form["type"] in chosen else 0
+        connection.execute(
+            """INSERT INTO report_form_library(type,title,form_code,manual,appendix,appendix_no,category,definition,builtin,
+                   reference,enabled,required,sort,pdf_file,pdf_name) VALUES (?,?,?,?,?,?,?,?,1,0,?,1,?,?,?)""",
+            (form["type"], form["title"], form["form_code"], form.get("manual"), form.get("appendix"), b.get("appendix_no"),
+             "Flight operations", None, on, i, ("seed:" + b["pdf"]) if b.get("pdf") else None,
+             f"{form['title']}.pdf" if b.get("pdf") else None))
+    for i, form in enumerate(seed.get("forms", [])):
+        if form["type"] in have:
+            continue
+        definition = {k: form[k] for k in ("sections", "statement") if k in form}
+        connection.execute(
+            """INSERT INTO report_form_library(type,title,form_code,manual,appendix,appendix_no,category,definition,builtin,
+                   reference,enabled,required,sort,pdf_file,pdf_name) VALUES (?,?,?,?,?,?,?,?,0,?,0,0,?,?,?)""",
+            (form["type"], form["title"], form.get("form_code"), form.get("manual"), form.get("appendix"),
+             form.get("appendix_no"), form.get("category") or "Other", _json.dumps(definition, ensure_ascii=False),
+             1 if form.get("reference") else 0, 100 + int(form.get("appendix_no") or i),
+             ("seed:" + form["pdf"]) if form.get("pdf") else None, f"{form['title']}.pdf" if form.get("pdf") else None))
+    connection.commit()
+    invalidate_forms()
+
+
+def _rows():
+    with _lock:
+        if _cache["rows"] is not None and _time.time() - _cache["at"] < CACHE_SECONDS:
+            return _cache["rows"]
+    from database import get_connection
+    connection = get_connection()
+    try:
+        try:
+            rows = [dict(r) for r in connection.execute("SELECT * FROM report_form_library ORDER BY sort, appendix_no, title")]
+        except Exception:  # noqa: BLE001 - library not created yet (very first start)
+            initialize_form_library(connection)
+            rows = [dict(r) for r in connection.execute("SELECT * FROM report_form_library ORDER BY sort, appendix_no, title")]
+    finally:
+        connection.close()
+    builtin = {f["type"]: f for f in BUILTIN_FORMS}
+    out = []
+    for r in rows:
+        base = builtin.get(r["type"])
+        definition = None
+        if r["definition"]:
+            try:
+                definition = _json.loads(r["definition"])
+            except ValueError:
+                definition = None
+        form = dict(base) if base else {"type": r["type"], "sections": []}
+        if definition:
+            form.update(definition)
+        form.update({
+            "type": r["type"], "title": r["title"], "form_code": r["form_code"] or form.get("form_code") or "",
+            "manual": r["manual"] or form.get("manual") or "", "appendix": r["appendix"] or form.get("appendix") or "",
+            "appendix_no": r["appendix_no"], "category": r["category"], "builtin": bool(r["builtin"]),
+            "reference": bool(r["reference"]), "enabled": bool(r["enabled"]), "required": bool(r["required"]),
+            "archived": bool(r["archived"]), "sort": r["sort"], "has_pdf": bool(r["pdf_file"]), "pdf_name": r["pdf_name"],
+            "pdf_file": r["pdf_file"], "updated_by": r["updated_by"], "updated_at": r["updated_at"],
+        })
+        form.setdefault("sections", [])
+        out.append(form)
+    with _lock:
+        _cache["rows"], _cache["at"] = out, _time.time()
+    return out
+
+
+def public_form(form):
+    return {k: v for k, v in form.items() if k != "pdf_file"}
+
+
+def all_forms(include_archived=False):
+    return [f for f in _rows() if include_archived or not f["archived"]]
+
+
+def all_types():
+    """Every form type a report may have (also removed forms, for old reports)."""
+    return [f["type"] for f in _rows()]
 
 
 def form_for(report_type: str):
-    return FORMS_BY_TYPE.get((report_type or "").strip().upper())
+    wanted = (report_type or "").strip().upper()
+    for f in _rows():
+        if f["type"] == wanted:
+            return f
+    return None
 
 
 def field_index(report_type: str):
@@ -403,43 +555,132 @@ def field_index(report_type: str):
     index = {}
     for section in form["sections"]:
         for field in section["fields"]:
-            if field["type"] != "note":
+            if field["type"] != "note" and field.get("key"):
                 index[field["key"]] = field
     return index
 
 
 # --------------------------------------------------------------------------- #
-# Which forms the crew see (7.13)
+# Which forms the crew see (7.13, 7.21)
 # --------------------------------------------------------------------------- #
-# The administrator can switch a form off for every crew iPad at once; it then
-# neither appears on the Reports page nor counts towards "all forms handled".
-# Management still see every form ever filed. Stored in app_settings as a
-# JSON list under this key; absent = every form on.
 CREW_FORMS_KEY = "crew_report_types"
 
 
-def enabled_report_types(connection) -> list[str]:
-    import json
-    try:
-        row = connection.execute("SELECT value FROM app_settings WHERE key=?", (CREW_FORMS_KEY,)).fetchone()
-    except Exception:  # noqa: BLE001 - table missing on a very old database
-        return list(REPORT_TYPES)
-    if not row or not row["value"]:
-        return list(REPORT_TYPES)
-    try:
-        chosen = json.loads(row["value"])
-    except ValueError:
-        return list(REPORT_TYPES)
-    return [t for t in REPORT_TYPES if t in chosen]
+def enabled_report_types(connection=None) -> list[str]:
+    """The forms switched on for the crew that are filled in (not documents)."""
+    return [f["type"] for f in all_forms() if f["enabled"] and not f["reference"]]
+
+
+def visible_forms(connection=None) -> list[dict]:
+    """Everything switched on for the crew, documents included."""
+    return [f for f in all_forms() if f["enabled"]]
+
+
+def required_report_types(connection=None) -> list[str]:
+    """The forms every sector needs before it counts as "all forms handled"."""
+    return [f["type"] for f in all_forms() if f["enabled"] and f["required"] and not f["reference"]]
 
 
 def set_enabled_report_types(connection, types: list[str], by: str) -> list[str]:
-    import json
     from datetime import datetime
-    chosen = [t for t in REPORT_TYPES if t in types]
-    connection.execute(
-        "INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES (?,?,?,?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at",
-        (CREW_FORMS_KEY, json.dumps(chosen), by, datetime.now().replace(microsecond=0).isoformat()))
+    now = datetime.now().replace(microsecond=0).isoformat()
+    wanted = {t.strip().upper() for t in types}
+    for f in all_forms():
+        on = 1 if f["type"] in wanted else 0
+        if bool(on) != f["enabled"]:
+            connection.execute("UPDATE report_form_library SET enabled=?, updated_by=?, updated_at=? WHERE type=?",
+                               (on, by, now, f["type"]))
     connection.commit()
-    return chosen
+    invalidate_forms()
+    return enabled_report_types()
+
+
+# Built-in type list, kept for older imports.
+REPORT_TYPES = [form["type"] for form in BUILTIN_FORMS]
+FORMS_BY_TYPE = {form["type"]: form for form in BUILTIN_FORMS}
+
+
+def validate_definition(sections) -> list:
+    """An administrator's edited form: known field types, unique keys."""
+    import re
+    if not isinstance(sections, list) or len(sections) > 60:
+        raise ValueError("The form needs a list of sections.")
+    keys = set()
+    out = []
+    for s in sections:
+        if not isinstance(s, dict):
+            raise ValueError("Each section needs a title and fields.")
+        fields = []
+        for f in (s.get("fields") or [])[:200]:
+            kind = str(f.get("type") or "text")
+            if kind not in FIELD_TYPES:
+                raise ValueError(f"Unknown field type: {kind}.")
+            item = {"type": kind}
+            if kind == "note":
+                item["text"] = str(f.get("text") or "")[:2000]
+                fields.append(item)
+                continue
+            label = str(f.get("label") or "").strip()[:300] or "Field"
+            key = re.sub(r"[^a-z0-9_]+", "_", str(f.get("key") or label).lower()).strip("_")[:40] or "field"
+            base, n = key, 2
+            while key in keys:
+                key, n = f"{base}_{n}", n + 1
+            keys.add(key)
+            item.update({"key": key, "label": label})
+            if f.get("prefill"):
+                item["prefill"] = str(f["prefill"])[:40]
+            if kind == "textarea":
+                item["lines"] = max(1, min(20, int(f.get("lines") or 4)))
+            if kind in ("checks", "choice"):
+                item["options"] = [str(o)[:200] for o in (f.get("options") or []) if str(o).strip()][:60] or ["Yes", "No"]
+            if kind == "checklist":
+                item["groups"] = [{"title": str(g.get("title") or "")[:200],
+                                   "items": [str(i)[:400] for i in (g.get("items") or []) if str(i).strip()][:300]}
+                                  for g in (f.get("groups") or [])][:40]
+            if kind in ("rows", "grid"):
+                cols = []
+                for c in (f.get("columns") or [])[:12]:
+                    col = {"key": re.sub(r"[^a-z0-9_]+", "_", str(c.get("key") or c.get("label") or "col").lower()).strip("_")[:30] or "col",
+                           "label": str(c.get("label") or "")[:120]}
+                    if c.get("options"):
+                        col["options"] = [str(o)[:60] for o in c["options"] if str(o).strip()][:20]
+                    cols.append(col)
+                item["columns"] = cols or [{"key": "value", "label": "Value"}]
+            if kind == "rows":
+                item["count"] = max(1, min(60, int(f.get("count") or 5)))
+            if kind == "grid":
+                item["groups"] = [{"title": str(g.get("title") or "")[:200],
+                                   "items": [str(i)[:400] for i in (g.get("items") or []) if str(i).strip()][:300]}
+                                  for g in (f.get("groups") or [])][:40]
+            fields.append(item)
+        out.append({"title": str(s.get("title") or "").strip()[:200] or "Section", "fields": fields,
+                    **({"description": str(s["description"])[:500]} if s.get("description") else {})})
+    return out
+
+
+def draft_from_text(text: str) -> list:
+    """A first set of fields from a form's text (an uploaded PDF): every
+    "Label:" or "Label ____" becomes a field; the administrator then checks it."""
+    import re
+    fields, seen = [], set()
+    for raw in text.splitlines():
+        line = re.sub(r"\s{2,}", "  ", raw.strip())
+        if not line or len(line) > 160:
+            continue
+        for part in re.split(r"\s{2,}", line):
+            m = re.match(r"^([A-Za-z][A-Za-z0-9 ./&'’()#-]{1,60}?)\s*(?::|_{3,}|\.{4,}|…{2,})", part)
+            if not m:
+                continue
+            label = m.group(1).strip(" .-")
+            low = label.lower()
+            if low in seen or low in ("page no", "issue", "rev", "date of issue"):
+                continue
+            seen.add(low)
+            kind = "date" if "date" in low else ("time" if "time" in low else "text")
+            if any(w in low for w in ("details", "description", "remarks", "comments", "action", "facts", "address")):
+                kind = "textarea"
+            fields.append({"type": kind, "label": label})
+    if not fields:
+        fields = [{"type": "textarea", "label": "Details", "lines": 6}]
+    fields.append({"type": "textarea", "label": "Remarks", "lines": 3})
+    return validate_definition([{"title": "Form", "fields": fields}])

@@ -5,7 +5,8 @@ import { Text, TextInput } from '../text';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
-import { api, cached, downloadReport, readCache, writeCache } from '../api';
+import { api, cached, downloadReport, openDocument, readCache, writeCache } from '../api';
+import FormLibraryCard from './FormLibrary';
 import {
   applyJournalToFlights, applyJournalToSector, buildLocalSector, journalLeg, readJournal, tripAction,
 } from '../tripLocal';
@@ -46,6 +47,28 @@ const STATUS_LABEL = {
 /* ------------------------------------------------------------------ */
 /* One field of a form                                                 */
 /* ------------------------------------------------------------------ */
+/** One answer out of a few (SAT / UNSAT, Y / N, B' S" A"'...). */
+function OptionChips({ options, value, onChange, readOnly, label }) {
+  return (
+    <View style={[styles.row, { gap: 4, flexWrap: 'wrap' }]} accessibilityLabel={label}>
+      {options.map((option) => {
+        const on = value === option;
+        return (
+          <Pressable key={option} onPress={() => !readOnly && onChange(on ? '' : option)}
+            accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`${label}: ${option}`}
+            style={{
+              paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1,
+              borderColor: on ? COLORS.primary : COLORS.border, backgroundColor: on ? COLORS.primarySoft : COLORS.surface,
+              opacity: readOnly && !on ? 0.5 : 1,
+            }}>
+            <Text style={{ fontSize: 12, color: on ? COLORS.primary : COLORS.text, fontWeight: on ? '700' : '400' }}>{option}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 function FormField({ field, value, onChange, readOnly, onPickDate }) {
   if (field.type === 'note') {
     return (
@@ -206,7 +229,10 @@ function FormField({ field, value, onChange, readOnly, onPickDate }) {
         {Array.from({ length: field.count }, (_, index) => (
           <View key={index} style={[styles.row, { marginBottom: 8 }]}>
             <Text style={{ width: 28, fontSize: 13, color: COLORS.muted }}>{index + 1}.</Text>
-            {field.columns.map((column) => (
+            {field.columns.map((column) => (column.options ? (
+              <OptionChips key={column.key} options={column.options} value={(rows[index] || {})[column.key] || ''}
+                readOnly={readOnly} onChange={(text) => setCell(index, column.key, text)} label={column.label} />
+            ) : (
               <TextInput
                 key={column.key}
                 value={(rows[index] || {})[column.key] || ''}
@@ -216,7 +242,59 @@ function FormField({ field, value, onChange, readOnly, onPickDate }) {
                 placeholderTextColor={COLORS.faint}
                 style={[styles.input, { flex: 1, marginBottom: 0 }]}
               />
-            ))}
+            )))}
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  if (field.type === 'grid') {
+    // 7.21: listed items with a value per column (SAT/UNSAT, Y/N, marks, remarks...).
+    const grid = value || {};
+    const setCell = (id, columnKey, text) => {
+      if (readOnly) return;
+      onChange({ ...grid, [id]: { ...(grid[id] || {}), [columnKey]: text } });
+    };
+    const total = field.groups.reduce((n, g) => n + g.items.length, 0);
+    const done = Object.values(grid).filter((v) => Object.values(v || {}).some((x) => String(x || '').trim())).length;
+    return (
+      <View style={{ marginBottom: 12 }}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.label}>{field.label}</Text>
+          <Pill label={`${done} of ${total} filled`} tone={done === total ? 'success' : 'muted'} />
+        </View>
+        {field.groups.map((group, gi) => (
+          <View key={`${gi}-${group.title}`} style={{ marginTop: 8 }}>
+            {!!group.title && (
+              <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.text, backgroundColor: COLORS.surfaceAlt, paddingVertical: 5, paddingHorizontal: 8 }}>
+                {group.title}
+              </Text>
+            )}
+            {group.items.map((item, ii) => {
+              const id = `${gi}.${ii}`;
+              return (
+                <View key={id} style={{ paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: COLORS.surfaceAlt }}>
+                  <Text style={{ fontSize: 13, color: COLORS.text, lineHeight: 18, marginBottom: 6 }}>{item}</Text>
+                  <View style={[styles.wrap, { alignItems: 'center' }]}>
+                    {field.columns.map((column) => (column.options ? (
+                      <OptionChips key={column.key} options={column.options} value={(grid[id] || {})[column.key] || ''}
+                        readOnly={readOnly} onChange={(text) => setCell(id, column.key, text)} label={column.label} />
+                    ) : (
+                      <TextInput
+                        key={column.key}
+                        value={(grid[id] || {})[column.key] || ''}
+                        onChangeText={(text) => setCell(id, column.key, text)}
+                        editable={!readOnly}
+                        placeholder={column.label}
+                        placeholderTextColor={COLORS.faint}
+                        style={[styles.input, { flexGrow: 1, flexBasis: 140, minWidth: 120, marginBottom: 0 }]}
+                      />
+                    )))}
+                  </View>
+                </View>
+              );
+            })}
           </View>
         ))}
       </View>
@@ -362,6 +440,8 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
       flight_number: info?.flight_number, flight_date: info?.flight_date, sector: info?.sector
         || (info?.origin ? `${info.origin}-${info.destination}` : undefined),
       origin: info?.origin, destination: info?.destination, aircraft: info?.aircraft, aircraft_type: info?.aircraft_type,
+      // 7.21: the person filling the form.
+      staff_name: isCrew ? user.name : undefined, staff_no: isCrew ? user.employee_id : undefined,
     };
     const seeded = {};
     definition.sections.forEach((section) => section.fields.forEach((field) => {
@@ -551,6 +631,10 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
           right={(
             <View style={[styles.row, styles.gap8]}>
               <Pill label={form.form_code} tone="muted" />
+              {!!form.has_pdf && (
+                <Button title="Original form (PDF)" tone="ghost" small disabled={!online}
+                  onPress={() => openDocument(`/report-forms/${form.type}/pdf`, FileSystem, Sharing).catch((e) => setMessage({ tone: 'danger', text: e.message }))} />
+              )}
               {!!report && report.status === 'SUBMITTED' && !report.local && (
                 <Button title="Download PDF" tone="secondary" small onPress={downloadPdf} disabled={!online} />
               )}
@@ -673,7 +757,9 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
   if (isCrew) {
     const shown = filterDate ? sectors.filter((s) => s.flight_date === filterDate) : sectors;
     const drafts = sectorReports.filter((r) => r.status === 'DRAFT');
-    const open = sectorReports.filter((r) => r.status !== 'SUBMITTED');
+    // 7.21: optional forms do not hold the sector up.
+    const open = sectorReports.filter((r) => r.status !== 'SUBMITTED' && r.required !== false);
+    const documents = forms.filter((f) => f.has_pdf || f.reference);
     const allDone = !!sectorReports.length && !open.length;
     const leftByMe = !!sector?.left_to_others || sectorReports.some((r) => r.deferred_by_me);
     return (
@@ -717,7 +803,8 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
                 <Pressable key={item.report_type} onPress={() => openForm(item.report_type)} style={[styles.listRow, { paddingVertical: 12 }]}>
                   <View style={styles.rowBetween}>
                     <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text, flex: 1 }}>{item.title}</Text>
-                    <Pill label={STATUS_LABEL[status] || status} tone={STATUS_TONE[status] || 'muted'} />
+                    <Pill label={item.required === false && status === 'NOT_STARTED' ? 'OPTIONAL · IF NEEDED' : (STATUS_LABEL[status] || status)}
+                      tone={item.required === false && status === 'NOT_STARTED' ? 'muted' : (STATUS_TONE[status] || 'muted')} />
                   </View>
                   <Text style={styles.mono}>
                     {item.form_code}
@@ -746,6 +833,23 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
           </Card>
         )}
         {!sector && <Text style={styles.empty}>{sectors.length ? 'Select a sector.' : 'No sector has been assigned to you yet.'}</Text>}
+
+        {!!documents.length && (
+          <Card>
+            <SectionTitle title="Documents" description="The original forms and reference pages of the manual. Opening one needs a connection." />
+            {documents.map((d) => (
+              <Pressable key={d.type} disabled={!online || !d.has_pdf}
+                onPress={() => openDocument(`/report-forms/${d.type}/pdf`, FileSystem, Sharing).catch((e) => setMessage({ tone: 'danger', text: e.message }))}
+                style={[styles.listRow, styles.rowBetween, { paddingVertical: 10 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }}>{d.title}</Text>
+                  <Text style={styles.mono}>{[d.form_code, d.category].filter(Boolean).join(' · ')}</Text>
+                </View>
+                <Pill label={d.reference ? 'DOCUMENT' : 'FORM PDF'} tone="info" />
+              </Pressable>
+            ))}
+          </Card>
+        )}
 
         <OptionModal
           visible={sectorPicker}
@@ -780,7 +884,7 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
         : 'Cabin forms trip by trip. Open a form to read or correct it.'} />
       {message && <Notice message={message} />}
 
-      {perms.includes('users') && <FormsVisibilityCard />}
+      {perms.includes('users') && <FormLibraryCard online={online} />}
 
       <Card>
         <SectionTitle title="Forms by trip" description="Each trip with its legs and forms. Pending = not submitted yet." />
@@ -861,63 +965,5 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
         onClose={() => setFilterCalendar(false)}
       />
     </ScrollView>
-  );
-}
-
-
-/* ------------------------------------------------------------------ */
-/* Administrator: which forms the crew see (7.13)                      */
-/* ------------------------------------------------------------------ */
-function FormsVisibilityCard() {
-  const [rows, setRows] = useState([]);
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(() => {
-    api('/report-forms/visibility').then((r) => { setRows(r); setError(null); }).catch((e) => setError(e.message));
-  }, []);
-  useEffect(() => { load(); }, [load]);
-
-  async function toggle(type) {
-    const next = rows.map((r) => (r.type === type ? { ...r, enabled: !r.enabled } : r));
-    const enabled = next.filter((r) => r.enabled).map((r) => r.type);
-    const turningOff = rows.find((r) => r.type === type)?.enabled;
-    if (turningOff) {
-      const sure = await confirm({
-        title: 'Switch this form off for the crew?',
-        message: `${rows.find((r) => r.type === type)?.title} disappears from every crew iPad and no longer counts towards \u201call forms handled\u201d. Forms already filed stay with Management.`,
-        confirmText: 'Switch off',
-        tone: 'danger',
-      });
-      if (!sure) return;
-    }
-    setBusy(true);
-    try {
-      setRows(await api('/report-forms/visibility', { method: 'PUT', body: { enabled } }));
-      setError(null);
-    } catch (e) {
-      setError(e.message);
-    }
-    setBusy(false);
-  }
-
-  return (
-    <Card>
-      <SectionTitle
-        title="Forms shown to the crew"
-        description="A form switched on is on every crew iPad; switched off, it is on none. The change is recorded in the audit log."
-      />
-      {!!error && <Banner tone="danger" message={error} />}
-      {rows.map((r) => (
-        <View key={r.type} style={[styles.listRow, styles.rowBetween, { paddingVertical: 10 }]}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }}>{r.title}</Text>
-            <Text style={styles.mono}>{r.form_code}</Text>
-          </View>
-          <Pill label={r.enabled ? 'ON FOR CREW' : 'OFF'} tone={r.enabled ? 'success' : 'muted'} />
-          <Button title={r.enabled ? 'Switch off' : 'Switch on'} tone={r.enabled ? 'ghost' : 'secondary'} small style={{ marginLeft: 8 }} disabled={busy} onPress={() => toggle(r.type)} />
-        </View>
-      ))}
-      {!rows.length && !error && <Text style={styles.empty}>Loading…</Text>}
-    </Card>
   );
 }

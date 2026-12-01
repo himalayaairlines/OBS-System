@@ -19,13 +19,16 @@ may change it, with remarks, against a preserved history.
 import json
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from database import REPORT_UNSUBMIT_LIMIT, get_connection
 from paging import PageParam, PageSizeParam, paginate_list, paginate_sql
-from report_forms import REPORT_FORMS, REPORT_TYPES, enabled_report_types, field_index, form_for, set_enabled_report_types
+from report_forms import (
+    all_forms, all_types, enabled_report_types, field_index, form_for, public_form, required_report_types,
+    set_enabled_report_types, visible_forms,
+)
 import trip_flow
 from security import (
     current_user, log_action, now_iso, permissions_for, requires, today_iso,
@@ -116,10 +119,18 @@ def _clean_payload(report_type: str, payload: dict) -> dict:
         elif kind == "rows":
             rows = value if isinstance(value, list) else []
             cleaned[key] = [
-                {c["key"]: str(row.get(c["key"], "") or "").strip()
+                {c["key"]: str(row.get(c["key"], "") or "").strip()[:2000]
                  for c in field["columns"]}
-                for row in rows if isinstance(row, dict)
+                for row in rows[:200] if isinstance(row, dict)
             ]
+        elif kind == "grid":
+            # 7.21: one row per listed item, one value per column, keyed "group.item".
+            grid = value if isinstance(value, dict) else {}
+            known = {f"{gi}.{ii}" for gi, g in enumerate(field.get("groups", [])) for ii, _ in enumerate(g.get("items", []))}
+            cleaned[key] = {
+                k: {c["key"]: str((v or {}).get(c["key"], "") or "").strip()[:2000] for c in field["columns"]}
+                for k, v in grid.items() if k in known and isinstance(v, dict)
+            }
         else:
             cleaned[key] = str(value or "").strip()
     return cleaned
@@ -174,25 +185,16 @@ def report_forms(user: dict = Depends(_reader)):
     Management get them all, so a form filed before it was switched off can
     still be read."""
     if not _crew_reader(user):
-        return REPORT_FORMS
-    connection = get_connection()
-    try:
-        enabled = set(enabled_report_types(connection))
-    finally:
-        connection.close()
-    return [f for f in REPORT_FORMS if f["type"] in enabled]
+        return [public_form(f) for f in all_forms(include_archived=True)]
+    return [public_form(f) for f in visible_forms()]
 
 
 @router.get("/report-forms/visibility")
 def report_forms_visibility(user: dict = Depends(requires("reports_review"))):
     """Which forms the crew see, for the administrator's switches."""
-    connection = get_connection()
-    try:
-        enabled = set(enabled_report_types(connection))
-    finally:
-        connection.close()
-    return [{"type": f["type"], "title": f["title"], "form_code": f["form_code"], "enabled": f["type"] in enabled}
-            for f in REPORT_FORMS]
+    return [{"type": f["type"], "title": f["title"], "form_code": f["form_code"], "enabled": f["enabled"],
+             "required": f["required"], "reference": f["reference"], "category": f["category"]}
+            for f in all_forms()]
 
 
 class VisibilityIn(BaseModel):
@@ -219,6 +221,276 @@ def set_report_forms_visibility(data: VisibilityIn, user: dict = Depends(require
                        "off: " + ", ".join(turned_off) if turned_off else ""])) + ".",
                    None, None, metadata={"enabled": chosen})
     return report_forms_visibility(user)
+
+
+# --------------------------------------------------------------------------- #
+# 7.21: the form library (administrator)
+# --------------------------------------------------------------------------- #
+import re as _re
+import secrets as _secrets
+from pathlib import Path as _Path
+
+from database import DB_PATH
+from report_forms import LIBRARY_DIR, draft_from_text, invalidate_forms, validate_definition
+
+FORM_PDF_DIR = _Path(DB_PATH).resolve().parent / "form_pdfs"
+CATEGORIES = ["Flight operations", "Training & assessment", "Medical", "Audit", "Notices", "Reference", "Other"]
+
+
+def _library_row(connection, form_type):
+    row = connection.execute("SELECT * FROM report_form_library WHERE type=?", (form_type.strip().upper(),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Form not found.")
+    return dict(row)
+
+
+def _pdf_path(pdf_file):
+    if not pdf_file:
+        return None
+    if pdf_file.startswith("seed:"):
+        name = pdf_file[5:]
+        path = LIBRARY_DIR / "pdf" / name
+    else:
+        name = pdf_file
+        path = FORM_PDF_DIR / name
+    if not _re.fullmatch(r"[A-Za-z0-9_.-]+\.pdf", name) or not path.is_file():
+        return None
+    return path
+
+
+def _library_view(connection):
+    filed = {r["report_type"]: r["c"] for r in connection.execute(
+        "SELECT report_type, COUNT(*) c FROM flight_reports GROUP BY report_type")}
+    out = []
+    for f in all_forms(include_archived=True):
+        out.append({**public_form(f), "filed": filed.get(f["type"], 0),
+                    "fields": sum(1 for s in f["sections"] for x in s["fields"] if x["type"] != "note")})
+    return {"forms": out, "categories": CATEGORIES}
+
+
+async def _read_pdf(file: UploadFile) -> bytes:
+    if not (file.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Upload a PDF file.")
+    content = await file.read()
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="The PDF is larger than 20 MB.")
+    if not content.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="This file is not a PDF.")
+    return content
+
+
+def _pdf_text(content: bytes) -> str:
+    try:
+        from io import BytesIO
+        from pypdf import PdfReader
+        reader = PdfReader(BytesIO(content))
+        return "\n".join((page.extract_text() or "") for page in reader.pages[:30])
+    except Exception:  # noqa: BLE001 - a scanned PDF has no text; the administrator adds the fields
+        return ""
+
+
+def _store_pdf(form_type, content):
+    FORM_PDF_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"{form_type}-{_secrets.token_hex(6)}.pdf"
+    (FORM_PDF_DIR / name).write_bytes(content)
+    return name
+
+
+def _drop_pdf(pdf_file):
+    if pdf_file and not pdf_file.startswith("seed:"):
+        path = _pdf_path(pdf_file)
+        if path:
+            path.unlink(missing_ok=True)
+
+
+@router.get("/report-forms/library")
+def form_library(user: dict = Depends(requires("users"))):
+    connection = get_connection()
+    try:
+        return _library_view(connection)
+    finally:
+        connection.close()
+
+
+class LibraryEdit(BaseModel):
+    enabled: bool | None = None
+    required: bool | None = None
+    title: str | None = None
+    form_code: str | None = None
+    category: str | None = None
+    appendix: str | None = None
+    reference: bool | None = None
+    sort: int | None = None
+    sections: list | None = None
+    statement: str | None = None
+
+
+@router.put("/report-forms/library/{form_type}")
+def edit_form(form_type: str, data: LibraryEdit, user: dict = Depends(requires("users"))):
+    """Switch a form on or off for the crew, mark it needed for every sector,
+    rename it, or change its fields. Reports already filed keep what they hold."""
+    connection = get_connection()
+    try:
+        row = _library_row(connection, form_type)
+        sets, params, said = [], [], []
+        if data.enabled is not None and bool(data.enabled) != bool(row["enabled"]):
+            sets.append("enabled=?"); params.append(1 if data.enabled else 0)
+            said.append("switched on for the crew" if data.enabled else "switched off for the crew")
+        if data.required is not None and bool(data.required) != bool(row["required"]):
+            sets.append("required=?"); params.append(1 if data.required else 0)
+            said.append("needed for every sector" if data.required else "optional")
+        for key in ("title", "form_code", "appendix"):
+            value = getattr(data, key)
+            if value is not None and value.strip() != (row[key] or ""):
+                if key == "title" and not value.strip():
+                    raise HTTPException(status_code=400, detail="The form needs a title.")
+                sets.append(f"{key}=?"); params.append(value.strip()[:200]); said.append(f"{key.replace('_', ' ')} changed")
+        if data.category is not None and data.category != row["category"]:
+            if data.category not in CATEGORIES:
+                raise HTTPException(status_code=400, detail="Unknown category.")
+            sets.append("category=?"); params.append(data.category); said.append(f"category {data.category}")
+        if data.reference is not None and bool(data.reference) != bool(row["reference"]):
+            sets.append("reference=?"); params.append(1 if data.reference else 0)
+            said.append("document only" if data.reference else "form to fill in")
+        if data.sort is not None:
+            sets.append("sort=?"); params.append(int(data.sort))
+        if data.sections is not None:
+            try:
+                sections = validate_definition(data.sections)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            definition = {"sections": sections}
+            if data.statement:
+                definition["statement"] = data.statement.strip()[:2000]
+            sets.append("definition=?"); params.append(json.dumps(definition, ensure_ascii=False))
+            said.append(f"fields edited ({sum(1 for s in sections for f in s['fields'] if f['type'] != 'note')} fields)")
+        if not sets:
+            return _library_view(connection)
+        sets += ["updated_by=?", "updated_at=?"]
+        params += [user["employee_id"], now_iso(), row["type"]]
+        connection.execute(f"UPDATE report_form_library SET {', '.join(sets)} WHERE type=?", params)
+        connection.commit()
+        invalidate_forms()
+        log_action(user, "CABIN REPORT", "FORM_LIBRARY", f"{row['title']}: {', '.join(said) or 'order changed'}.",
+                   "report_form", row["type"])
+        return _library_view(connection)
+    finally:
+        connection.close()
+
+
+@router.post("/report-forms/library")
+async def add_form(title: str = Form(...), category: str = Form("Other"), form_code: str | None = Form(None),
+                   file: UploadFile | None = File(None), user: dict = Depends(requires("users"))):
+    """A new form. With a PDF, its labels become a first set of fields that
+    the administrator checks; it starts switched off for the crew."""
+    title = (title or "").strip()[:200]
+    if not title:
+        raise HTTPException(status_code=400, detail="The form needs a title.")
+    if category not in CATEGORIES:
+        category = "Other"
+    content = await _read_pdf(file) if file is not None and file.filename else None
+    sections = draft_from_text(_pdf_text(content)) if content else validate_definition(
+        [{"title": "Form", "fields": [{"type": "textarea", "label": "Details", "lines": 6}]}])
+    base = _re.sub(r"[^A-Z0-9]+", "_", title.upper()).strip("_")[:30] or "FORM"
+    connection = get_connection()
+    try:
+        form_type, n = f"CUSTOM_{base}", 2
+        while connection.execute("SELECT 1 FROM report_form_library WHERE type=?", (form_type,)).fetchone():
+            form_type, n = f"CUSTOM_{base}_{n}", n + 1
+        pdf_file = _store_pdf(form_type, content) if content else None
+        sort = (connection.execute("SELECT COALESCE(MAX(sort),0)+1 FROM report_form_library").fetchone()[0])
+        connection.execute(
+            """INSERT INTO report_form_library(type,title,form_code,manual,appendix,category,definition,builtin,reference,
+                   enabled,required,sort,pdf_file,pdf_name,updated_by,updated_at) VALUES (?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?)""",
+            (form_type, title, (form_code or "").strip()[:60] or None, None, None, category,
+             json.dumps({"sections": sections}, ensure_ascii=False), sort, pdf_file,
+             (file.filename or "")[:200] if content else None, user["employee_id"], now_iso()))
+        connection.commit()
+        invalidate_forms()
+        log_action(user, "CABIN REPORT", "FORM_ADDED", f"Form added: {title}" + (f" (from {file.filename})" if content else "") + ".",
+                   "report_form", form_type)
+        return {**_library_view(connection), "added": form_type}
+    finally:
+        connection.close()
+
+
+@router.post("/report-forms/library/{form_type}/pdf")
+async def replace_pdf(form_type: str, file: UploadFile = File(...), rebuild_fields: bool = Form(False),
+                      user: dict = Depends(requires("users"))):
+    """Replace a form's document with a new PDF (a new issue of the form).
+    `rebuild_fields` also makes a new first set of fields from it."""
+    content = await _read_pdf(file)
+    connection = get_connection()
+    try:
+        row = _library_row(connection, form_type)
+        pdf_file = _store_pdf(row["type"], content)
+        sets, params = ["pdf_file=?", "pdf_name=?", "updated_by=?", "updated_at=?"], [pdf_file, (file.filename or "")[:200],
+                                                                                     user["employee_id"], now_iso()]
+        if rebuild_fields:
+            sets.append("definition=?")
+            params.append(json.dumps({"sections": draft_from_text(_pdf_text(content))}, ensure_ascii=False))
+        connection.execute(f"UPDATE report_form_library SET {', '.join(sets)} WHERE type=?", (*params, row["type"]))
+        connection.commit()
+        _drop_pdf(row["pdf_file"])
+        invalidate_forms()
+        log_action(user, "CABIN REPORT", "FORM_PDF_REPLACED",
+                   f"{row['title']}: document replaced with {file.filename}" + (" and fields rebuilt" if rebuild_fields else "") + ".",
+                   "report_form", row["type"])
+        return _library_view(connection)
+    finally:
+        connection.close()
+
+
+@router.delete("/report-forms/library/{form_type}")
+def remove_form(form_type: str, user: dict = Depends(requires("users"))):
+    """Remove a form. One with reports filed (or a built-in form) is only
+    taken out of use, so its reports still open; it can be restored."""
+    connection = get_connection()
+    try:
+        row = _library_row(connection, form_type)
+        filed = connection.execute("SELECT COUNT(*) FROM flight_reports WHERE report_type=?", (row["type"],)).fetchone()[0]
+        if filed or row["builtin"] or row["pdf_file"] and row["pdf_file"].startswith("seed:"):
+            connection.execute("UPDATE report_form_library SET archived=1, enabled=0, updated_by=?, updated_at=? WHERE type=?",
+                               (user["employee_id"], now_iso(), row["type"]))
+            action = "removed (kept for the reports already filed; can be restored)"
+        else:
+            connection.execute("DELETE FROM report_form_library WHERE type=?", (row["type"],))
+            _drop_pdf(row["pdf_file"])
+            action = "deleted"
+        connection.commit()
+        invalidate_forms()
+        log_action(user, "CABIN REPORT", "FORM_REMOVED", f"{row['title']} {action}.", "report_form", row["type"])
+        return _library_view(connection)
+    finally:
+        connection.close()
+
+
+@router.post("/report-forms/library/{form_type}/restore")
+def restore_form(form_type: str, user: dict = Depends(requires("users"))):
+    connection = get_connection()
+    try:
+        row = _library_row(connection, form_type)
+        connection.execute("UPDATE report_form_library SET archived=0, updated_by=?, updated_at=? WHERE type=?",
+                           (user["employee_id"], now_iso(), row["type"]))
+        connection.commit()
+        invalidate_forms()
+        log_action(user, "CABIN REPORT", "FORM_RESTORED", f"{row['title']} restored (switched off).", "report_form", row["type"])
+        return _library_view(connection)
+    finally:
+        connection.close()
+
+
+@router.get("/report-forms/{form_type}/pdf")
+def form_pdf(form_type: str, user: dict = Depends(_reader)):
+    """The form's original document. The crew see it while it is switched on."""
+    form = form_for(form_type)
+    if not form or (_crew_reader(user) and not form["enabled"]):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    path = _pdf_path(form.get("pdf_file"))
+    if not path:
+        raise HTTPException(status_code=404, detail="This form has no document.")
+    name = _re.sub(r"[^A-Za-z0-9 ._-]+", "", form.get("pdf_name") or f"{form['title']}.pdf")[:120] or "form.pdf"
+    return FileResponse(path, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"'})
 
 
 # --------------------------------------------------------------------------- #
@@ -286,7 +558,8 @@ def _leg_forms(connection, flight_id: int, enabled: list[str]) -> list[dict]:
     for r in connection.execute("SELECT report_type, device FROM flight_report_deferrals WHERE flight_id=?", (flight_id,)):
         deferred.setdefault(r["report_type"], []).append(r["device"])
     out = []
-    for report_type in [t for t in REPORT_TYPES if t in enabled or t in filed]:
+    required = set(required_report_types())
+    for report_type in [t for t in all_types() if t in enabled or t in filed]:
         form = form_for(report_type)
         row = filed.get(report_type)
         status = row["status"] if row else ("AWAITING_OTHER" if deferred.get(report_type) else "PENDING")
@@ -299,6 +572,8 @@ def _leg_forms(connection, flight_id: int, enabled: list[str]) -> list[dict]:
             "rev_no": row["rev_no"] if row else None,
             "deferred_by": deferred.get(report_type, []),
             "switched_off": report_type not in enabled,
+            # 7.21: an optional form does not hold the sector up.
+            "required": report_type in required,
         })
     return out
 
@@ -328,8 +603,8 @@ def my_report_sectors(date: str | None = None, user: dict = Depends(requires("fl
             out.append({**dict(r), "sector": f"{r['origin']}-{r['destination']}",
                         "submitted": sum(1 for f in forms if f["status"] == "SUBMITTED"),
                         "drafts": sum(1 for f in forms if f["status"] == "DRAFT"),
-                        "pending": sum(1 for f in forms if f["status"] in ("PENDING", "AWAITING_OTHER")),
-                        "total": len([f for f in forms if not f["switched_off"]]),
+                        "pending": sum(1 for f in forms if f["status"] in ("PENDING", "AWAITING_OTHER") and f["required"]),
+                        "total": len([f for f in forms if not f["switched_off"] and f["required"]]),
                         "left_to_others": bool(mine)})
         return out
     finally:
@@ -374,7 +649,7 @@ def report_trips(date: str | None = None, date_to: str | None = None, flight_num
                     "origin": leg["origin"], "destination": leg["destination"], "direction": leg["direction"],
                     "original_destination": leg.get("original_destination"), "status": leg["status"],
                     "sector": f"{leg['origin']}-{leg['destination']}", "forms": forms,
-                    "pending": sum(1 for f in forms if f["status"] != "SUBMITTED" and not f["switched_off"]),
+                    "pending": sum(1 for f in forms if f["status"] != "SUBMITTED" and not f["switched_off"] and f["required"]),
                 })
             pending = sum(l["pending"] for l in out_legs)
             trips.append({"root_id": root["id"], "flight_date": root["flight_date"],
@@ -448,11 +723,10 @@ def defer_all(data: SectorIn, user: dict = Depends(requires("flight_reports"))):
     try:
         flight = _flight(connection, data.flight_id)
         _assert_device(connection, flight, user)
-        enabled = enabled_report_types(connection)
         done = {r["report_type"] for r in connection.execute(
             "SELECT report_type FROM flight_reports WHERE flight_id=? AND status='SUBMITTED'", (data.flight_id,))}
         now = now_iso()
-        left = [t for t in enabled if t not in done]
+        left = [t for t in required_report_types() if t not in done]
         for report_type in left:
             connection.execute(
                 "INSERT OR IGNORE INTO flight_report_deferrals(flight_id,report_type,device,created_at) VALUES (?,?,?,?)",
@@ -526,7 +800,8 @@ def reports_for_flight(flight_id: int, user: dict = Depends(_reader)):
         # that is on or already filed for this sector.
         visible = enabled_report_types(connection)
         if _may_review(user):
-            visible = [t for t in REPORT_TYPES if t in visible or t in existing]
+            visible = [t for t in all_types() if t in visible or t in existing]
+        required = set(required_report_types())
         for report_type in visible:
             form = form_for(report_type)
             status = existing.get(report_type, {}).get("status", "NOT_STARTED")
@@ -542,6 +817,9 @@ def reports_for_flight(flight_id: int, user: dict = Depends(_reader)):
                 "deferred_by": [m["device"] for m in marks],
                 "deferred_by_me": user["employee_id"] in [m["device"] for m in marks],
                 "other_device": next((d for d in devices if d != user["employee_id"]), None),
+                "required": report_type in required,
+                "category": form.get("category"),
+                "has_pdf": form.get("has_pdf", False),
             }
             entries.append(entry)
 
@@ -576,7 +854,8 @@ def reports_for_flight(flight_id: int, user: dict = Depends(_reader)):
             "devices": devices,
             "reports": entries,
             # Still to handle on this iPad: neither submitted nor marked as the other iPad's.
-            "outstanding": [e["report_type"] for e in entries if e["status"] not in ("SUBMITTED", "AWAITING_OTHER")],
+            "outstanding": [e["report_type"] for e in entries
+                            if e["status"] not in ("SUBMITTED", "AWAITING_OTHER") and e["required"]],
             "awaiting_other": [e["report_type"] for e in entries if e["status"] == "AWAITING_OTHER"],
         }
     finally:
@@ -595,7 +874,7 @@ def defer_report(data: DeferIn, user: dict = Depends(requires("flight_reports"))
     iPad's own submission arrives when it syncs. Management sees it as
     "awaiting the other iPad" until then."""
     report_type = data.report_type.strip().upper()
-    if report_type not in REPORT_TYPES:
+    if report_type not in all_types():
         raise HTTPException(status_code=400, detail="Unknown report type.")
     connection = get_connection()
     try:
@@ -640,7 +919,7 @@ def undefer_report(flight_id: int, report_type: str, user: dict = Depends(requir
 def file_report(data: ReportIn, user: dict = Depends(requires("flight_reports"))):
     """Create or update a sector's report, and file it unless it is kept as a draft."""
     report_type = data.report_type.strip().upper()
-    if report_type not in REPORT_TYPES:
+    if report_type not in all_types():
         raise HTTPException(status_code=400, detail="Unknown report type.")
     form = form_for(report_type)
     payload = _clean_payload(report_type, data.payload)

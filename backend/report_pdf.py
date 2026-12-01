@@ -101,6 +101,25 @@ def build_pdf(report: dict) -> bytes:
                                            ("VALIGN", (0, 0), (-1, -1), "TOP")]))
                 block.append(table)
                 continue
+            if field["type"] == "grid":
+                # 7.21: listed items, one value per column.
+                columns = field.get("columns", [])
+                grid = value or {}
+                data = [[_p("Item", LABEL)] + [_p(c["label"], LABEL) for c in columns]]
+                for gi, group in enumerate(field.get("groups", [])):
+                    if group.get("title"):
+                        data.append([_p(group["title"], LABEL)] + [_p("", SMALL) for _ in columns])
+                    for ii, item in enumerate(group.get("items", [])):
+                        cell = grid.get(f"{gi}.{ii}") or {}
+                        data.append([_p(item, SMALL)] + [_p(cell.get(c["key"]) or "", SMALL) for c in columns])
+                first = width * (0.5 if len(columns) > 2 else 0.6)
+                rest = (width - first) / max(1, len(columns))
+                table = Table(data, colWidths=[first] + [rest] * len(columns), repeatRows=1)
+                table.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINE), ("BACKGROUND", (0, 0), (-1, 0), SOFT),
+                                           ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+                block.append(_p(field.get("label", ""), LABEL))
+                block.append(table)
+                continue
             if field["type"] == "checklist":
                 ticked = set(value or [])
                 for group in field.get("groups", []):
