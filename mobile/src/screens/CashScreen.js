@@ -178,7 +178,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         return waiting.reduce((acc, e) => {
           const blk = acc.blocks.find((x) => x.crew_account === e.body.crew_account)
             || (acc.pending_crew || []).find((x) => x.crew_account === e.body.crew_account) || { crew_account: e.body.crew_account };
-          return applyLocally(acc, blk, e.body.section, e.body.denominations, e.body.fcy, user);
+          return applyLocally(acc, blk, e.body.section, e.body.denominations, e.body.fcy, user, e.body.used);
         }, sheet);
       });
       setSheets(fresh);
@@ -241,18 +241,25 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       // The return sector opens with what was left after the first one:
       // Crew 1's closing balance (this phone's copy when offline).
       let suggestOpen = null;
+      let prevTotals = {};
       if (sheet.flight.direction === 'RETURN') {
         const prev = sheets.slice(0, legIndex).reverse().find((x) => x.flight.direction !== 'RETURN');
         const prevBlock = prev?.blocks?.find((x) => x.saved?.float_close);
         suggestOpen = prevBlock ? prevBlock.float_close : (sheet.opening_from_previous || null);
+        // This phone's copy of Crew 1's floats, until the server's figures arrive.
+        const p1 = (prev?.blocks || []).concat(prev?.pending_crew || []).find((x) => x.saved?.float_open);
+        if (p1) prevTotals = { previous_opening_total: p1.float_open_total, previous_closing_total: p1.saved?.float_close ? p1.float_close_total : null };
       }
       return [...sheet.blocks.map((b) => ({ ...b, id: `${sheet.flight.id}-${b.id}` })), ...pendingBlocks].map((b) => ({
-        ...b, flightId: sheet.flight.id, legIndex, legTitle: legTitle(sheet.flight, legIndex), legSheet: sheet, suggestOpen,
+        ...b,
+        previous_opening_total: b.previous_opening_total ?? prevTotals.previous_opening_total ?? null,
+        previous_closing_total: b.previous_closing_total ?? prevTotals.previous_closing_total ?? null,
+        flightId: sheet.flight.id, legIndex, legTitle: legTitle(sheet.flight, legIndex), legSheet: sheet, suggestOpen,
       }));
     });
   }, [sheets]);
 
-  async function saveBlock(block, section, denominations, fcy, remarks) {
+  async function saveBlock(block, section, denominations, fcy, remarks, used) {
     setBusy(true);
     const legId = block.flightId;
     const leg = sheets.find((x) => x.flight.id === legId);
@@ -260,6 +267,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       const body = {
         crew_account: block.crew_account, section,
         denominations, fcy: section === 'collection' ? fcy : [], remarks: remarks || null,
+        ...(section === 'float_close' && used && Object.keys(used).length ? { used } : {}),
       };
       // Without a connection the entry is kept on this device and uploads
       // with the sales when the connection is back.
@@ -267,7 +275,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         method: 'PUT', endpoint: `/cash/flights/${legId}/blocks`, body,
         label: `Cash sheet ${leg.flight.flight_number} ${leg.flight.origin}-${leg.flight.destination}: ${SECTION_TITLES[section]}`, flightId: legId,
       });
-      const nextLeg = queued ? applyLocally(leg, block, section, denominations, fcy, user) : result;
+      const nextLeg = queued ? applyLocally(leg, block, section, denominations, fcy, user, used) : result;
       const next = sheets.map((x) => (x.flight.id === legId ? nextLeg : x));
       setSheets(next);
       if (queued) {
@@ -444,7 +452,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
                 <DenoSection block={block} section="float_open"
                   values={!block.saved?.float_open && block.suggestOpen ? block.suggestOpen : block.float_open}
                   hint={!block.saved?.float_open && block.legSheet?.flight?.direction === 'RETURN'
-                    ? (block.suggestOpen ? 'Filled in from Crew 1\'s closing balance. Check the notes and save.' : 'Entered by the crew: the cash left after the first sector.')
+                    ? (block.suggestOpen ? 'Started from Crew 1\'s closing notes: add the notes taken from the sales cash, then save.' : 'Entered by the crew: Crew 1\'s remaining float plus sales cash.')
                     : null}
                   busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
                 <DenoSection block={block} section="float_close" values={block.float_close} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
@@ -465,6 +473,9 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
               <Text style={paper.crewTitle}>{block.legTitle}</Text>
               {!!block.pending_upload && <Pill label="Saved on this device · waiting to upload" tone="warning" />}
             </View>
+            {!!block.has_next_leg && (
+              <Text style={styles.mono}>Make up Crew 2's opening float from the remaining float and sales cash first, then count and hand in the rest of the sales cash here.</Text>
+            )}
             <CrewCounts block={block} user={user} busy={busy} isAdmin={data.is_admin} allUploaded={data.all_uploaded} onSave={saveBlock} />
             <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
             {!!block.auto?.transactions && (
@@ -564,19 +575,48 @@ function Cell({ flex = 1, last, children, align = 'left' }) {
   );
 }
 
-function DenoGrid({ values, onChange, editable, label = 'Deno' }) {
+function DenoGrid({ values, onChange, editable, label = 'Deno', used, onUsed, opening }) {
+  // 7.21: on the closing balance, "Used Qty" (notes given out as change) comes
+  // before Qty; typing it makes Qty = opening − used. Qty can still be typed.
+  const showUsed = !!onUsed || (used && Object.keys(used).length > 0);
+  const openQty = (d) => parseInt(opening?.[d] ?? opening?.[String(d)] ?? '', 10);
   return (
     <View style={paper.table}>
       <View style={[paper.tr, paper.head]}>
         <Cell><Text style={paper.th}>{label}</Text></Cell>
+        {showUsed && <Cell align="center"><Text style={paper.th}>Used Qty</Text></Cell>}
         <Cell align="center"><Text style={paper.th}>Qty</Text></Cell>
         <Cell flex={1.4} last align="right"><Text style={paper.th}>Amount</Text></Cell>
       </View>
       {DENOMINATIONS.map((d) => {
         const qty = values[d] ?? values[String(d)] ?? '';
+        const u = used?.[d] ?? used?.[String(d)] ?? '';
         return (
           <View key={d} style={paper.tr}>
             <Cell><Text style={paper.td}>{d}</Text></Cell>
+            {showUsed && (
+              <Cell align="center">
+                {editable && onUsed ? (
+                  <TextInput
+                    value={String(u)}
+                    onChangeText={(v) => {
+                      const clean = v.replace(/[^0-9]/g, '').slice(0, 6);
+                      onUsed({ ...(used || {}), [d]: clean });
+                      const open = openQty(d);
+                      if (!Number.isNaN(open) && clean !== '') onChange({ ...values, [d]: String(Math.max(0, open - parseInt(clean, 10))) });
+                      else if (!Number.isNaN(open) && clean === '') onChange({ ...values, [d]: String(open) });
+                    }}
+                    keyboardType="number-pad"
+                    placeholder="0"
+                    placeholderTextColor={COLORS.faint}
+                    accessibilityLabel={`Number of ${d} notes used as change`}
+                    style={[paper.input, { alignSelf: 'stretch', textAlign: 'center' }]}
+                  />
+                ) : (
+                  <Text style={paper.td}>{u || ''}</Text>
+                )}
+              </Cell>
+            )}
             <Cell align="center">
               {editable ? (
                 <TextInput
@@ -597,9 +637,15 @@ function DenoGrid({ values, onChange, editable, label = 'Deno' }) {
         );
       })}
       <View style={[paper.tr, { borderBottomWidth: 0 }]}>
-        <Cell flex={2}><Text style={[paper.td, { fontWeight: '700', alignSelf: 'flex-end' }]}>Total</Text></Cell>
+        <Cell flex={showUsed ? 3 : 2}><Text style={[paper.td, { fontWeight: '700', alignSelf: 'flex-end' }]}>Total</Text></Cell>
         <Cell flex={1.4} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(denoTotal(values))}</Text></Cell>
       </View>
+      {showUsed && denoTotal(used || {}) > 0 && (
+        <View style={[paper.tr, { borderBottomWidth: 0 }]}>
+          <Cell flex={3}><Text style={[paper.td, { color: COLORS.muted, alignSelf: 'flex-end' }]}>Used as change</Text></Cell>
+          <Cell flex={1.4} last align="right"><Text style={[paper.td, { color: COLORS.muted }]}>{money(denoTotal(used || {}))}</Text></Cell>
+        </View>
+      )}
     </View>
   );
 }
@@ -644,9 +690,18 @@ function SectionFooter({ edit, busy, onSave, onCancel, saveTitle = 'Save' }) {
 
 function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
   const edit = useSectionEdit(block, section, isAdmin);
-  const [draft, setDraft] = useState(values || {});
-  const valuesKey = JSON.stringify(values || {});
-  useEffect(() => { setDraft(values || {}); }, [valuesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closing = section === 'float_close';
+  const opening = closing && block.saved?.float_open ? (block.float_open || {}) : null;
+  // A new closing starts from the opening notes, so Used Qty only has to be typed (7.21).
+  const startFrom = () => (closing && !block.saved?.float_close && opening && !denoTotal(values || {})
+    ? Object.fromEntries(Object.entries(opening).map(([d, q]) => [d, String(q)])) : (values || {}));
+  const [draft, setDraft] = useState(startFrom);
+  const [used, setUsed] = useState(block.float_close_used || {});
+  const valuesKey = JSON.stringify([values || {}, opening || {}]);
+  useEffect(() => { setDraft(startFrom()); setUsed(block.float_close_used || {}); }, [valuesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The return crew makes the float up to what Crew 1 started with (7.21).
+  const target = section === 'float_open' ? block.previous_opening_total : null;
+  const prevClose = section === 'float_open' ? block.previous_closing_total : null;
   const title = section === 'float_open' ? 'Opening Balance' : 'Closing Balance';
 
   async function save() {
@@ -659,8 +714,9 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
       confirmText: 'Save',
     });
     if (!sure) return;
-    if (await onSave(block, section, asCounts(draft), [], edit.remarks.trim())) edit.setEditing(false);
+    if (await onSave(block, section, asCounts(draft), [], edit.remarks.trim(), closing ? asCounts(used) : undefined)) edit.setEditing(false);
   }
+  const entered = denoTotal(draft);
 
   return (
     <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 180 }}>
@@ -668,7 +724,25 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
         <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>{title}</Text>
         {edit.saved ? <Pill label="SAVED" tone="success" /> : null}
       </View>
-      <DenoGrid values={draft} onChange={setDraft} editable={edit.editing} />
+      <DenoGrid values={draft} onChange={setDraft} editable={edit.editing}
+        used={closing ? used : undefined} onUsed={closing && edit.editing ? setUsed : undefined} opening={opening} />
+      {closing && edit.editing && !!opening && (
+        <Text style={[styles.mono, { marginTop: 4 }]}>Qty starts from the opening balance. Used Qty is optional: type the notes given out as change and Qty becomes opening − used, or type Qty directly. Check every row before saving.</Text>
+      )}
+      {target != null && (
+        <View style={{ marginTop: 4 }}>
+          <Text style={styles.mono}>
+            Crew 1 opened with {npr(target)}{prevClose != null ? ` and handed over ${npr(prevClose)}` : ''}.
+            {prevClose != null && target > prevClose ? ` Make the float up to ${npr(target)}: add ${npr(target - prevClose)} from Crew 1's sales cash.` : ''}
+          </Text>
+          {(edit.editing || edit.saved) && entered > 0 && Math.abs(entered - target) > 0.5 && (
+            <Text style={[styles.mono, { color: COLORS.warning }]}>
+              Entered {npr(entered)} · {entered > target ? 'more' : 'less'} than Crew 1's opening by {npr(Math.abs(entered - target))}.
+            </Text>
+          )}
+          {entered > 0 && Math.abs(entered - target) <= 0.5 && <Text style={[styles.mono, { color: COLORS.success }]}>Same as Crew 1's opening.</Text>}
+        </View>
+      )}
       {!!hint && <Text style={[styles.mono, { marginTop: 4 }]}>{hint}</Text>}
       <SavedLine by={block[`${section}_by`]} at={block[`${section}_at`]} />
       <SectionFooter edit={edit} busy={busy} onSave={save} saveTitle={`Save ${title.toLowerCase()}`}
@@ -954,11 +1028,70 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
           </View>
         ) : null;
       })()}
+      <CountBreakdown counts={counts} />
       <View style={{ marginTop: 8, alignSelf: 'flex-end', minWidth: 260 }}>
         <TotalRow label={`Total Cash Collected (NPR)${block.collection_complete ? '' : ' — from sales until every count is in'}`} value={block.total_collected} strong />
         <TotalRow label="Crew Commission (10%)" value={block.commission} />
         <TotalRow label="Net Cash" value={block.net_cash} strong />
       </View>
+    </View>
+  );
+}
+
+/** 7.21: the notes and foreign currency each crew member handed in. */
+function CountBreakdown({ counts }) {
+  if (!counts.length) return null;
+  const qty = (c, d) => parseInt(c.npr_collect?.[d] ?? c.npr_collect?.[String(d)] ?? 0, 10) || 0;
+  const denos = DENOMINATIONS.filter((d) => counts.some((c) => qty(c, d) > 0));
+  const fcyKeys = [];
+  counts.forEach((c) => (c.fcy_collect || []).forEach((x) => {
+    if (Number(x.amount) && !fcyKeys.some((k) => k.currency === x.currency && Number(k.rate) === Number(x.rate))) fcyKeys.push({ currency: x.currency, rate: Number(x.rate) });
+  }));
+  const fcyOf = (c, k) => (c.fcy_collect || []).filter((x) => x.currency === k.currency && Number(x.rate) === k.rate)
+    .reduce((t, x) => t + Number(x.amount || 0), 0);
+  const name = (c) => c.crew_name || c.crew_account;
+  const w = 0.9;
+  return (
+    <View style={{ marginTop: 10 }}>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Notes and currency counted, by crew member</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+        <View style={[paper.table, { flexGrow: 1, minWidth: 260 + counts.length * 90 }]}>
+          <View style={[paper.tr, paper.head]}>
+            <Cell flex={1.2}><Text style={paper.th}>Currency / Deno</Text></Cell>
+            {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={paper.th} numberOfLines={2}>{name(c)}</Text></Cell>)}
+            <Cell flex={w} align="right"><Text style={paper.th}>Total</Text></Cell>
+            <Cell flex={1.2} last align="right"><Text style={paper.th}>NPR value</Text></Cell>
+          </View>
+          {denos.map((d) => {
+            const t = counts.reduce((a, c) => a + qty(c, d), 0);
+            return (
+              <View key={`n${d}`} style={paper.tr}>
+                <Cell flex={1.2}><Text style={paper.td}>NPR {d} × qty</Text></Cell>
+                {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={paper.td}>{qty(c, d) || ''}</Text></Cell>)}
+                <Cell flex={w} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{t}</Text></Cell>
+                <Cell flex={1.2} last align="right"><Text style={paper.td}>{money(t * d)}</Text></Cell>
+              </View>
+            );
+          })}
+          {fcyKeys.map((k) => {
+            const t = counts.reduce((a, c) => a + fcyOf(c, k), 0);
+            return (
+              <View key={`f${k.currency}${k.rate}`} style={paper.tr}>
+                <Cell flex={1.2}><Text style={paper.td}>{k.currency} @ {k.rate}</Text></Cell>
+                {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={paper.td}>{fcyOf(c, k) ? money(fcyOf(c, k)) : ''}</Text></Cell>)}
+                <Cell flex={w} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(t)}</Text></Cell>
+                <Cell flex={1.2} last align="right"><Text style={paper.td}>{money(t * k.rate)}</Text></Cell>
+              </View>
+            );
+          })}
+          <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: COLORS.surfaceAlt }]}>
+            <Cell flex={1.2}><Text style={[paper.td, { fontWeight: '700' }]}>Total in NPR</Text></Cell>
+            {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(c.total)}</Text></Cell>)}
+            <Cell flex={w} align="right"><Text style={paper.td}> </Text></Cell>
+            <Cell flex={1.2} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(counts.reduce((a, c) => a + Number(c.total || 0), 0))}</Text></Cell>
+          </View>
+        </View>
+      </ScrollView>
     </View>
   );
 }
@@ -1027,7 +1160,34 @@ function Flag({ status, small }) {
 }
 
 function CashReconcile({ blocks, totals, seesFloat }) {
+  // 7.21: an accountant's cash statement, one column per sector.
+  //   Expected cash = (Opening − Closing float) + Sales − Moved to next sector's float
+  //   Difference    = Counted − Expected   (+ over, − short)
+  // Over the whole trip the moved amount cancels out:
+  //   Float issued by Inventory − float returned + all sales = all cash collected.
   const show = (v) => (v == null ? '\u2014' : money(v));
+  const signed = (v) => (v == null ? '\u2014' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${money(Math.abs(v))}`);
+  const rs = blocks.map((b) => b.reconcile || {});
+  const lines = [
+    { key: 'opening', label: 'A  Opening float', float: true },
+    { key: 'closing', label: 'B  Closing float (left in the bag)', float: true },
+    { key: 'float_difference', label: 'C  Float paid out as change (A − B)', float: true, strong: true },
+    { key: 'sales_npr', label: 'D  Sales, all currencies in NPR' },
+    { key: 'transfer_out', label: 'E  Sales cash moved into the next sector\'s float', float: true, neg: true },
+    { key: 'expected', label: 'F  Cash that should be handed in (C + D − E)', strong: true },
+    { key: 'collected', label: 'G  Cash counted and handed in', strong: true },
+    { key: 'difference', label: 'H  Over (+) / Short (−)  (G − F)', diff: true },
+  ];
+  const visible = lines.filter((l) => seesFloat || !l.float);
+  const first = blocks[0];
+  const last = blocks[blocks.length - 1];
+  const tripOpen = first?.reconcile?.opening;
+  const tripClose = last?.reconcile?.closing;
+  const allSales = rs.reduce((t, r) => t + Number(r.sales_npr || 0), 0);
+  const allCounted = rs.reduce((t, r) => t + Number(r.collected || 0), 0);
+  const tripReady = seesFloat && blocks.length > 0 && rs.every((r) => r.status !== 'pending') && tripOpen != null && tripClose != null;
+  const tripExpected = tripReady ? Number(tripOpen) - Number(tripClose) + allSales : null;
+  const tripDiff = tripReady ? Math.round((allCounted - tripExpected) * 100) / 100 : null;
   return (
     <Card>
       <View style={[styles.rowBetween, { flexWrap: 'wrap', gap: 8 }]}>
@@ -1035,59 +1195,82 @@ function CashReconcile({ blocks, totals, seesFloat }) {
         {totals && <Flag status={totals.status} />}
       </View>
       <Text style={[styles.mono, { marginBottom: 8 }]}>
-        (1) Opening balance − closing balance of the floating cash  +  (2) sales in any currency, converted to NPR at the finance exchange rate  =  (3), which must equal the Cash Sales Collection in NPR.
+        Cash that should be handed in = float paid out as change + sales − sales cash used to make up the next sector's float.
+        The difference is what was counted minus that figure.
         {seesFloat ? '' : ' The floating cash is shown to Inventory and Management only.'}
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={[paper.table, { flexGrow: 1, minWidth: 760 }]}>
+        <View style={[paper.table, { flexGrow: 1, minWidth: 360 + blocks.length * 150 }]}>
           <View style={[paper.tr, paper.head]}>
-            <Cell flex={1.4}><Text style={paper.th}>Crew</Text></Cell>
-            <Cell flex={1.2} align="right"><Text style={paper.th}>(1) Opening − Closing</Text></Cell>
-            <Cell flex={1.3} align="right"><Text style={paper.th}>(2) Sales in NPR</Text></Cell>
-            <Cell flex={1.2} align="right"><Text style={paper.th}>(3) = (1) + (2)</Text></Cell>
-            <Cell flex={1.3} align="right"><Text style={paper.th}>Cash Sales Collection</Text></Cell>
-            <Cell flex={1.4} last><Text style={paper.th}>Result</Text></Cell>
+            <Cell flex={2.6}><Text style={paper.th}>NPR</Text></Cell>
+            {blocks.map((b, i) => (
+              <Cell key={b.id} flex={1.2} align="right">
+                <Text style={paper.th}>Crew {(b.legIndex ?? i) + 1}</Text>
+                <Text style={[paper.th, { fontWeight: '400' }]} numberOfLines={1}>{b.sector ? `${b.sector.origin}-${b.sector.destination}` : ''}</Text>
+              </Cell>
+            ))}
+            {blocks.length > 1 && <Cell flex={1.2} last align="right"><Text style={paper.th}>Trip total</Text></Cell>}
           </View>
-          {blocks.map((b, i) => {
-            const r = b.reconcile || {};
-            return (
-              <View key={b.id} style={[paper.tr, { backgroundColor: r.status === 'match' ? 'rgba(10,125,59,0.04)' : r.status === 'mismatch' ? 'rgba(176,0,32,0.05)' : undefined }]}>
-                <Cell flex={1.4}><Text style={[paper.td, { fontWeight: '700' }]}>Crew {(b.legIndex ?? i) + 1}</Text><Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 12 }]} numberOfLines={1}>{b.sector ? `${b.sector.origin}-${b.sector.destination}` : b.crew_name}</Text></Cell>
-                <Cell flex={1.2} align="right">
-                  <Text style={paper.td}>{show(r.float_difference)}</Text>
-                  {r.opening != null && <Text style={[paper.td, { paddingTop: 0, fontSize: 11, color: COLORS.muted }]}>{money(r.opening)} − {money(r.closing)}</Text>}
-                </Cell>
-                <Cell flex={1.3} align="right"><Text style={paper.td}>{show(r.sales_npr)}</Text></Cell>
-                <Cell flex={1.2} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{show(r.expected)}</Text></Cell>
-                <Cell flex={1.3} align="right">
-                  <Text style={[paper.td, { fontWeight: '700' }]}>{show(r.collected)}</Text>
-                  {!b.saved?.collection && <Text style={[paper.td, { paddingTop: 0, fontSize: 11, color: COLORS.muted }]}>from sales, not counted yet</Text>}
-                </Cell>
-                <Cell flex={1.4} last>
-                  <View style={{ padding: 4 }}><Flag status={r.status} small /></View>
-                  {r.status === 'mismatch' && r.difference != null && (
-                    <Text style={[paper.td, { paddingTop: 0, color: FLAG.mismatch.color, fontSize: 12 }]}>
-                      {r.difference > 0 ? '+' : '−'}{money(Math.abs(r.difference))} {r.difference > 0 ? 'over' : 'short'}
+          {visible.map((l) => (
+            <View key={l.key} style={[paper.tr, l.strong && { backgroundColor: COLORS.surfaceAlt }]}>
+              <Cell flex={2.6}><Text style={[paper.td, l.strong && { fontWeight: '700' }]}>{l.label}</Text></Cell>
+              {rs.map((r, i) => {
+                let v = r[l.key];
+                if (l.key === 'transfer_out' && v == null && !blocks[i].has_next_leg && r.status !== undefined) v = 0;
+                if (l.key === 'difference' && r.status === 'pending') v = null;
+                const bad = l.diff && r.status === 'mismatch';
+                return (
+                  <Cell key={blocks[i].id} flex={1.2} align="right">
+                    <Text style={[paper.td, l.strong && { fontWeight: '700' }, bad && { color: FLAG.mismatch.color, fontWeight: '800' }]}>
+                      {l.diff ? signed(v) : l.neg && v ? `(${money(v)})` : show(v)}
                     </Text>
-                  )}
-                  {r.status === 'pending' && <Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 11 }]}>{r.reason}</Text>}
+                  </Cell>
+                );
+              })}
+              {blocks.length > 1 && (
+                <Cell flex={1.2} last align="right">
+                  <Text style={[paper.td, { fontWeight: '700' }]}>
+                    {l.key === 'difference' ? signed(totals?.status === 'pending' ? null : totals?.difference)
+                      : l.neg ? (totals?.transfer_out ? `(${money(totals.transfer_out)})` : show(totals?.transfer_out))
+                        : show(totals?.[l.key])}
+                  </Text>
                 </Cell>
-              </View>
-            );
-          })}
-          {!blocks.length && <View style={paper.tr}><Cell last><Text style={[paper.td, { color: COLORS.muted }]}>No crew entered yet.</Text></Cell></View>}
-          {!!totals && (
-            <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: '#EEF1F5' }]}>
-              <Cell flex={1.4}><Text style={[paper.td, { fontWeight: '800' }]}>Total</Text></Cell>
-              <Cell flex={1.2} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.float_difference)}</Text></Cell>
-              <Cell flex={1.3} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.sales_npr)}</Text></Cell>
-              <Cell flex={1.2} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.expected)}</Text></Cell>
-              <Cell flex={1.3} align="right"><Text style={[paper.td, { fontWeight: '800' }]}>{show(totals.collected)}</Text></Cell>
-              <Cell flex={1.4} last><View style={{ padding: 4 }}><Flag status={totals.status} small /></View></Cell>
+              )}
             </View>
-          )}
+          ))}
+          <View style={[paper.tr, { borderBottomWidth: 0 }]}>
+            <Cell flex={2.6}><Text style={[paper.td, { fontWeight: '700' }]}>Result</Text></Cell>
+            {rs.map((r, i) => (
+              <Cell key={blocks[i].id} flex={1.2}>
+                <View style={{ padding: 4, alignSelf: 'flex-end' }}><Flag status={r.status} small /></View>
+                {r.status === 'pending' && <Text style={[paper.td, { paddingTop: 0, color: COLORS.muted, fontSize: 11 }]}>{r.reason}</Text>}
+              </Cell>
+            ))}
+            {blocks.length > 1 && <Cell flex={1.2} last><View style={{ padding: 4, alignSelf: 'flex-end' }}>{totals && <Flag status={totals.status} small />}</View></Cell>}
+          </View>
         </View>
       </ScrollView>
+      {seesFloat && blocks.length > 0 && (
+        <View style={[paper.table, { marginTop: 10 }]}>
+          <View style={[paper.tr, paper.head]}><Cell last><Text style={paper.th}>Trip check (whole round trip)</Text></Cell></View>
+          {[
+            ['Float issued by Inventory (Crew 1 opening)', show(tripOpen)],
+            ['less float returned to Inventory (last closing)', tripClose == null ? '\u2014' : `(${money(tripClose)})`],
+            ['plus all sales, in NPR', money(allSales)],
+            ['= Cash that should be handed in', show(tripExpected)],
+            ['Cash counted and handed in, all sectors', money(allCounted)],
+            ['Over (+) / Short (−)', signed(tripDiff)],
+          ].map(([k, v], i) => (
+            <View key={k} style={[paper.tr, i === 5 && { borderBottomWidth: 0 }]}>
+              <Cell flex={3}><Text style={[paper.td, i >= 3 && { fontWeight: '700' }]}>{k}</Text></Cell>
+              <Cell flex={1.2} last align="right">
+                <Text style={[paper.td, i >= 3 && { fontWeight: '700' }, i === 5 && tripDiff != null && Math.abs(tripDiff) > 0.5 && { color: FLAG.mismatch.color }]}>{v}</Text>
+              </Cell>
+            </View>
+          ))}
+          {!tripReady && <Text style={[styles.mono, { padding: 6 }]}>Shown once every sector has its floats and cash counts saved.</Text>}
+        </View>
+      )}
     </Card>
   );
 }
@@ -1103,20 +1286,24 @@ function localReconcile(b) {
   const closing = Number(b.float_close_total || 0);
   const floatDiff = opening - closing;
   const sales = Number(b.auto?.total_npr || 0);
-  const expected = floatDiff + sales;
+  const transfer = b.transfer_out ?? b.reconcile?.transfer_out ?? null;
+  const expected = floatDiff + sales - Number(transfer || 0);
   const collected = Number(b.total_collected || 0);
   const difference = Math.round((collected - expected) * 100) / 100;
   const counted = !!b.saved?.collection;
   const floats = !!b.saved?.float_open && !!b.saved?.float_close;
-  const status = !counted || !floats ? 'pending' : Math.abs(difference) <= 0.5 ? 'match' : 'mismatch';
+  const waitNext = !!b.has_next_leg && transfer == null;
+  const status = !counted || !floats || waitNext ? 'pending' : Math.abs(difference) <= 0.5 ? 'match' : 'mismatch';
   return {
-    opening, closing, float_difference: floatDiff, sales_npr: sales, expected, collected, difference, status,
+    opening, closing, float_difference: floatDiff, sales_npr: sales, transfer_out: transfer, expected, collected, difference, status,
     reason: !counted ? 'The cash sales collection has not been counted and saved yet.'
-      : !floats ? 'The opening and closing floating cash are not both saved yet.' : status === 'match' ? 'Matches.' : 'Does not match.',
+      : !floats ? 'The opening and closing floating cash are not both saved yet.'
+        : waitNext ? "Waiting for Crew 2's opening balance (the float handed over for the return sector)."
+          : status === 'match' ? 'Matches.' : 'Does not match.',
   };
 }
 
-function applyLocally(data, block, section, denominations, fcy, user) {
+function applyLocally(data, block, section, denominations, fcy, user, used) {
   if (!data) return data;
   const now = new Date().toISOString();
   // One block per sector; a crew member's own count is part of it (7.21).
@@ -1127,6 +1314,7 @@ function applyLocally(data, block, section, denominations, fcy, user) {
   if (section === 'float_open' || section === 'float_close') {
     b[section] = denominations;
     b[`${section}_total`] = DENO_SUM(denominations);
+    if (section === 'float_close') b.float_close_used = used || {};
     b[`${section}_by`] = user.employee_id;
     b[`${section}_at`] = now;
     b.saved[section] = true;
@@ -1208,6 +1396,7 @@ function combineSheets(sheets) {
   const reconcile = {
     float_difference: rsum('float_difference'), sales_npr: rsum('sales_npr'), expected: rsum('expected'),
     collected: rsum('collected'), difference: rsum('difference'),
+    transfer_out: recs.some((r) => r.transfer_out != null) ? Math.round(recs.reduce((t, r) => t + Number(r.transfer_out || 0), 0) * 100) / 100 : null,
     status: recs.some((r) => r.status === 'pending') ? 'pending' : recs.every((r) => r.status === 'match') ? 'match' : 'mismatch',
   };
   const status = sheets.every((x) => x.status === 'APPROVED') ? 'APPROVED' : sheets.some((x) => x.status === 'APPROVED') ? 'PARTLY_APPROVED' : first.status;

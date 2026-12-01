@@ -262,12 +262,24 @@ class CrewSystemTests(unittest.TestCase):
             self.offline_sale(who, back, product, seat="20A")
             self.assertEqual(call("PUT", f"/flights/{back['id']}/finish", who)[0], 200)
         # Final return: 10 - 4 - 4 = 2 expected, A declares 2.
-        status, r1 = call("POST", "/reconciliations", CREW[0], {"flight_id": out["id"], "lines": [{"product_id": product, "declared_remaining": 2}]})
+        # 7.21: Inventory seals the trolley case with the load.
+        self.assertEqual(call("POST", "/inventory/load", "INV001", {"flight_id": out["id"], "lines": [], "seals": ["123123", " "]})[0], 200)
+        status, r1 = call("POST", "/reconciliations", CREW[0], {"flight_id": out["id"], "lines": [{"product_id": product, "declared_remaining": 2}],
+                                                                "seals": {"1": "3123"}})
         self.assertEqual((status, r1["status"]), (200, "PENDING"), r1)
         line = [i for i in r1["items"] if i["product_id"] == product][0]
         self.assertEqual((line["expected_remaining"], line["declared_remaining"], line["variance"]), (2, 2, 0))
         status, r2 = call("POST", "/reconciliations", CREW[1], {"flight_id": out["id"], "lines": [{"product_id": product, "declared_remaining": 3}]})
         self.assertEqual((status, r2.get("conflict")), (200, True), r2)
+        seals = call("GET", f"/seals/{back['id']}", "MGT001")[1]
+        self.assertEqual([(x["case_no"], x["warehouse_seal"], x["crew_seal"], x["crew_by"]) for x in seals["seals"]],
+                         [(1, "123123", "3123", CREW[0])])
+        self.assertEqual(seals["route"], "KTM DXB KTM")
+        listed = call("GET", f"/seals?q={out['flight_number']}", "INV001")[1]
+        self.assertTrue(any(t["flight_id"] == out["id"] and t["crew_sealed"] == 1 for t in listed["items"]), listed)
+        self.assertEqual(call("GET", "/seals", CREW[0])[0], 403)
+        self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", CREW[2], {"seals": {"1": "3124"}})[1]["seals"][0]["crew_seal"], "3124")
+        self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", "FIN001", {"seals": {"1": "9"}})[0], 403)
         self.assertEqual(call("POST", f"/flights/{out['id']}/stock-return-by-other", CREW[2])[0], 200)
         for who in CREW:
             status, done = call("POST", f"/flights/{out['id']}/complete-trip", who)
@@ -544,6 +556,70 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(status, 200, sheet)
         self.assertEqual((sheet["blocks"][0]["float_open_total"], sheet["blocks"][0]["float_open_by"]), (800, CREW[1]))
         self.assertIsNone(call("GET", u_back, "FIN001")[1]["opening_from_previous"])     # Finance: no float
+
+    def test_08d_round_trip_cash_statement(self):
+        """7.21: the closing count with "used" notes; the return crew makes the
+        float up again from the sales cash; the statement accounts for it on
+        each sector and over the whole trip."""
+        (out, back), product, price = self.trip("ROUND_TRIP", crew=CREW[:1], days=410)
+        a = CREW[0]
+        self.open_leg(out)
+        for _ in range(2):
+            self.offline_sale(a, out, product)                  # outbound sales: 2 x price
+        uo, ub = f"/cash/flights/{out['id']}", f"/cash/flights/{back['id']}"
+
+        def blk(url, who="MGT001"):
+            v = call("GET", url, who)[1]
+            return (v["blocks"] + v["pending_crew"])[0]
+        # Inventory: opening 20 x 100. Crew 1 closing: 3 notes of 100 used as change -> 17 left.
+        self.assertEqual(call("PUT", f"{uo}/blocks", "INV001", {"section": "float_open", "denominations": {"100": 20}})[0], 200)
+        status, sheet = call("PUT", f"{uo}/blocks", a, {"section": "float_close", "denominations": {"100": 17}, "used": {"100": 3}})
+        self.assertEqual(status, 200, sheet)
+        b1 = (sheet["blocks"] + sheet["pending_crew"])[0]
+        self.assertEqual((b1["float_close_total"], b1["float_close_used"]), (1700, {"100": 3}))
+        # Crew 1's sales cash: sales + the 300 of change = sales + 300 handed... counted after making up Crew 2's float.
+        r = blk(uo)["reconcile"]
+        self.assertEqual(r["status"], "pending")
+        # Crew 2 makes the float up to Crew 1's opening (2000): 1700 left + 300 from the sales cash.
+        view = blk(ub, a)
+        self.assertEqual((view["previous_opening_total"], view["previous_closing_total"]), (2000, 1700))
+        self.assertEqual(call("PUT", f"{ub}/blocks", a, {"section": "float_open", "denominations": {"100": 20}})[0], 200)
+        self.assertEqual(blk(ub)["transfer_in"], 300)
+        self.assertEqual(blk(uo)["transfer_out"], 300)
+        # Crew 1 counts the sales cash left after giving 300 to the float: sales exactly.
+        sales = int(price * 2)
+        self.assertEqual(call("PUT", f"{uo}/blocks", a, {"section": "collection", "denominations": {"5": sales // 5}})[0], 200)
+        r = blk(uo)["reconcile"]
+        # E = (2000 - 1700) + sales - 300 = sales
+        self.assertEqual((r["float_difference"], r["transfer_out"], r["expected"], r["status"]), (300, 300, sales, "match"))
+        # Finance sees the result, not the float figures.
+        fr = blk(uo, "FIN001")
+        self.assertIsNone(fr["transfer_out"])
+        self.assertIsNone(fr["reconcile"]["transfer_out"])
+        self.assertEqual(fr["reconcile"]["status"], "match")
+
+    def test_08e_fwd_aft_stations(self):
+        """7.21: each crew member is marked FWD or AFT; Management sees it."""
+        (leg,), product, price = self.trip("ONE_WAY", crew=CREW[:2], days=420)
+        group = self.open_leg(leg)
+        ids = [m["id"] for m in group["members"]]
+        url = f"/flights/{leg['id']}/duty-group/stations"
+        self.assertEqual(call("PUT", url, CREW[0], {"stations": {str(ids[0]): "fwd", str(ids[1]): "AFT"}})[0], 200)
+        self.assertEqual(call("PUT", url, CREW[0], {"stations": {str(ids[0]): "MID"}})[0], 400)
+        # Doors: one phone fills them in, another leaves them blank, nothing is lost.
+        self.assertEqual(call("PUT", url, CREW[1], {"sections": {str(ids[0]): "r4c", str(ids[1]): "L1"}})[0], 200)
+        self.assertEqual(call("PUT", url, CREW[0], {"sections": {str(ids[0]): "", str(ids[1]): None}, "stations": {str(ids[0]): ""}})[0], 200)
+        self.assertEqual(call("PUT", url, CREW[0], {"sections": {str(ids[0]): "L9"}})[0], 400)
+        self.assertEqual(call("PUT", url, "FIN001", {"stations": {str(ids[0]): "AFT"}})[0], 403)
+        g = call("GET", f"/flights/{leg['id']}/duty-group", "MGT001")[1]
+        self.assertEqual({m["id"]: (m["station"], m["cabin_section"]) for m in g["members"]}[ids[0]], ("FWD", "R4C"))
+        summary = call("GET", f"/sales/flights/{leg['id']}/summary", "MGT001")
+        if summary[0] == 200:
+            self.assertIn("FWD", [c.get("station") for c in summary[1]["crew"]])
+        # A correction of the list keeps the stations.
+        status, amended = call("PUT", f"/flights/{leg['id']}/duty-group", CREW[0], {"member_ids": ids, "remarks": "check"})
+        self.assertEqual(status, 200, amended)
+        self.assertEqual({m["id"]: (m["station"], m["cabin_section"]) for m in amended["members"]}[ids[1]], ("AFT", "L1"))
 
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year

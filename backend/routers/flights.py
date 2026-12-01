@@ -61,6 +61,22 @@ class DutyGroupIn(BaseModel):
     client_ref: str | None = None
 
 
+DUTY_STATIONS = ("FWD", "AFT")
+CABIN_SECTIONS = ("L1", "R1", "L4", "R4C", "R4", "R4A")
+
+
+class DutyStations(BaseModel):
+    """7.21: where each crew member works, keyed by crew_member_id.
+
+    stations: "FWD" | "AFT"; sections: "L1" | "R1" | "L4" | "R4C" | "R4" | "R4A".
+    An empty value leaves what is saved, so any one phone can fill them in and
+    the others can leave them blank.
+    """
+
+    stations: dict[str, str | None] = {}
+    sections: dict[str, str | None] = {}
+
+
 class DutyGroupAmend(BaseModel):
     member_ids: list[int]
     remarks: str
@@ -953,7 +969,7 @@ def _duty_group_row(connection, flight_id: int):
         return None
     group = dict(row)
     group["members"] = [dict(r) for r in connection.execute(
-        """SELECT m.id, m.crew_code, m.name, m.position
+        """SELECT m.id, m.crew_code, m.name, m.position, dm.station, dm.cabin_section
            FROM duty_group_members dm JOIN crew_members m ON m.id = dm.crew_member_id
            WHERE dm.duty_group_id=?
            ORDER BY CASE m.position WHEN 'Purser' THEN 0
@@ -1104,6 +1120,54 @@ def create_duty_group(flight_id: int, data: DutyGroupIn, user: dict = Depends(re
     return group
 
 
+@router.put("/flights/{flight_id}/duty-group/stations")
+def set_duty_stations(flight_id: int, data: DutyStations, user: dict = Depends(current_user)):
+    """7.21: mark each crew member FWD or AFT. Any crew phone on the sector may
+    set it (the last one saved stands); Management may correct it."""
+    perms = permissions_for(user["role"])
+    if not perms & {"crew", "groups_manage"}:
+        raise HTTPException(status_code=403, detail="You do not have permission to perform this action.")
+    connection = get_connection()
+    try:
+        flight = connection.execute("SELECT * FROM flights WHERE id=?", (flight_id,)).fetchone()
+        if not flight:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        if "groups_manage" not in perms:
+            _assert_device_assigned(connection, flight, user)
+        group = _duty_group_row(connection, flight_id)
+        if not group:
+            raise HTTPException(status_code=404, detail="No duty group has been formed for this sector.")
+        ids = {m["id"] for m in group["members"]}
+        changes = []
+        for field, column, allowed in (("stations", "station", DUTY_STATIONS),
+                                       ("sections", "cabin_section", CABIN_SECTIONS)):
+            for key, value in getattr(data, field).items():
+                try:
+                    member_id = int(key)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail="Unknown crew member.") from None
+                place = (value or "").strip().upper()
+                if not place:
+                    continue  # left empty on this phone: keep what is saved
+                if place not in allowed:
+                    raise HTTPException(status_code=400, detail=f"Choose one of {', '.join(allowed)}.")
+                if member_id not in ids:
+                    continue  # dropped from the group since; nothing to mark
+                connection.execute(f"UPDATE duty_group_members SET {column}=? WHERE duty_group_id=? AND crew_member_id=?",
+                                   (place, group["id"], member_id))
+                changes.append((member_id, place))
+        connection.commit()
+        updated = _duty_group_row(connection, flight_id)
+    finally:
+        connection.close()
+    if changes:
+        names = {m["id"]: m["name"] for m in updated["members"]}
+        log_action(user, "DUTY GROUP", "STATIONS",
+                   f"FWD/AFT on {updated['label']}: " + ", ".join(f"{names.get(i, i)} {s or '-'}" for i, s in changes) + ".",
+                   "duty_group", updated["id"])
+    return updated
+
+
 @router.put("/flights/{flight_id}/duty-group")
 def amend_duty_group(flight_id: int, data: DutyGroupAmend, user: dict = Depends(requires("crew"))):
     """Change who is in the group.
@@ -1153,11 +1217,12 @@ def amend_duty_group(flight_id: int, data: DutyGroupAmend, user: dict = Depends(
             )
 
         before = [m["id"] for m in group["members"]]
+        places = {m["id"]: (m.get("station"), m.get("cabin_section")) for m in group["members"]}
         connection.execute("DELETE FROM duty_group_members WHERE duty_group_id=?", (group["id"],))
         for member_id in data.member_ids:
             connection.execute(
-                "INSERT INTO duty_group_members(duty_group_id,crew_member_id) VALUES (?,?)",
-                (group["id"], member_id),
+                "INSERT INTO duty_group_members(duty_group_id,crew_member_id,station,cabin_section) VALUES (?,?,?,?)",
+                (group["id"], member_id, *places.get(member_id, (None, None))),
             )
         connection.execute(
             """UPDATE duty_groups

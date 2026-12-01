@@ -817,7 +817,7 @@ def flight_sales_summary(flight_id: int, user: dict = Depends(requires("sales_vi
         from routers.flights import _diversions
         diversions = _diversions(connection, flight_id)
         crew = [dict(r) for r in connection.execute(
-            """SELECT m.crew_code, m.name, m.position FROM duty_group_members dm
+            """SELECT m.crew_code, m.name, m.position, dm.station, dm.cabin_section FROM duty_group_members dm
                JOIN duty_groups d ON d.id = dm.duty_group_id JOIN crew_members m ON m.id = dm.crew_member_id
                WHERE d.flight_id=? ORDER BY m.name""", (flight_id,))]
     finally:

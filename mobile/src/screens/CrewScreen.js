@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { confirmFeedback } from './AppTools';
+import CrewPlaces, { placeLabel } from './CrewPlaces';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
 import Icon from '../icons';
@@ -960,9 +961,12 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
           {dutyMembers.length > 0 && (
             <View style={[styles.wrap, { marginBottom: 10 }]}>
               {dutyMembers.map((m) => (
-                <Pill key={m.id} label={m.name} tone={m.id === sellerId ? 'info' : 'muted'} />
+                <Pill key={m.id} label={placeLabel(m) ? `${m.name} · ${placeLabel(m)}` : m.name} tone={m.id === sellerId ? 'info' : 'muted'} />
               ))}
             </View>
+          )}
+          {!!dutyGroup && !amending && (
+            <CrewPlaces flightId={flight.id} group={dutyGroup} members={dutyMembers} onSaved={setDutyGroup} />
           )}
 
           {!dutyGroup && (

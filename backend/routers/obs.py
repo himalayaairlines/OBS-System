@@ -10,6 +10,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+import seals as seal_book
 import trip_flow
 from database import CREW_ROLES, get_connection
 from paging import PageParam, PageSizeParam, paginate_list, paginate_sql
@@ -32,6 +33,8 @@ class LoadRequest(BaseModel):
     flight_id: int
     lines: list[LoadLine]
     remarks: str | None = None
+    # 7.21: the warehouse seal number of each case, case 1 first. None = unchanged.
+    seals: list[str | None] | None = Field(default=None, max_length=seal_book.MAX_CASES)
 
 
 class WastageUpdate(BaseModel):
@@ -55,6 +58,8 @@ class ReconSubmit(BaseModel):
     flight_id: int
     lines: list[ReconLine] = []
     remarks: str | None = None
+    # 7.21: crew closing seal numbers, {case_no: seal}; one crew member types them.
+    seals: dict[str, str | None] = {}
 
 
 class ReconAdjust(BaseModel):
@@ -157,11 +162,19 @@ def load_flight(data: LoadRequest, user: dict = Depends(requires("inventory"))):
                     (root_id, line.product_id, line.loaded_quantity,
                      user["employee_id"], now_iso()),
                 )
+        seals_changed = data.seals is not None and seal_book.save_warehouse(
+            connection, root_id, data.seals, user["employee_id"])
         connection.commit()
         result = _inventory_rows(connection, root_id)
+        seal_text = ", ".join(f"case {r['case_no']} {r['warehouse_seal']}"
+                              for r in seal_book.seals_for(connection, root_id) if r["warehouse_seal"])
     finally:
         connection.close()
 
+    if seals_changed:
+        log_action(user, "OBS INVENTORY", "WAREHOUSE_SEAL",
+                   f"Warehouse seal for {flight['flight_number']} ({flight['flight_date']}): {seal_text or 'cleared'}.",
+                   "flight", root_id)
     if changes:
         summary = ", ".join(f"{name} {delta:+d}" for name, delta in changes)
         log_action(user, "OBS INVENTORY", "LOAD_FLIGHT",
@@ -441,6 +454,7 @@ def _pending_entry(connection, root_id, user):
             "has_variance": False,
         }
 
+    recon["seals"] = seal_book.seals_for(connection, root_id)
     recon["submitted"] = recon["status"] not in ("NOT_SUBMITTED", "WAITING")
     recon["my_submitted"] = user["employee_id"] in recon.get("submitted_devices", [])
     # 7.18: every phone sells from the same trolley. Once their sales are on
@@ -501,6 +515,16 @@ def submit_reconciliation(
             raise HTTPException(
                 status_code=403, detail="This device did not work that trip.",
             )
+
+        # 7.21: the crew closing seal numbers. Whoever types them first is kept
+        # unless they are typed again; an empty box leaves them as they are.
+        sealed = seal_book.save_crew(connection, root_id, data.seals, user["employee_id"])
+        if sealed:
+            connection.commit()
+            log_action(user, "OBS INVENTORY", "CREW_SEAL",
+                       f"Crew closing seal for {legs[0]['flight_number']} ({legs[0]['flight_date']}): "
+                       + ", ".join(f"case {c} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
+                       "flight", root_id)
 
         header = connection.execute(
             "SELECT * FROM reconciliations WHERE flight_id=?", (root_id,)
@@ -919,3 +943,91 @@ def save_stock_plan(station: str, data: PlanIn, user: dict = Depends(requires("i
     log_action(user, "INVENTORY", "STANDARD_LOAD", f"Standard load for {code} saved ({len(data.lines)} line(s)).",
                "stock_plans", None)
     return {"station": code, "saved": len(data.lines)}
+
+
+# --------------------------------------------------------------------------- #
+# 7.21: seal detail — warehouse seal (Inventory) and crew closing seal per case
+# --------------------------------------------------------------------------- #
+def _seal_trip(connection, row):
+    legs = _trip_label(connection, row["id"]) or []
+    seals = seal_book.seals_for(connection, row["id"])
+    return {
+        "flight_id": row["id"],
+        "flight_number": " / ".join(dict.fromkeys(l["flight_number"] for l in legs)) or row["flight_number"],
+        "flight_date": row["flight_date"],
+        "route": " ".join([legs[0]["origin"]] + [l["destination"] for l in legs]) if legs
+        else f"{row['origin']} {row['destination']}",
+        "origin": row["origin"], "destination": row["destination"],
+        "status": row["status"],
+        "cases": len(seals),
+        "warehouse_sealed": sum(1 for s in seals if s["warehouse_seal"]),
+        "crew_sealed": sum(1 for s in seals if s["crew_seal"]),
+        "seals": seals,
+    }
+
+
+@router.get("/seals")
+def list_seals(q: str | None = None, page: int | None = PageParam, page_size: int = PageSizeParam,
+               user: dict = Depends(requires("inventory"))):
+    """Every trip with its seal numbers, newest first."""
+    connection = get_connection()
+    try:
+        seal_book.initialize_seals(connection)
+        sql = ("SELECT f.* FROM flights f WHERE NOT (f.direction='RETURN' AND f.linked_flight_id IS NOT NULL)")
+        params = []
+        text = (q or "").strip()
+        if text:
+            like = f"%{text[:40]}%"
+            sql += (" AND (f.flight_number LIKE ? OR f.origin LIKE ? OR f.destination LIKE ? OR f.flight_date LIKE ?"
+                    " OR f.id IN (SELECT flight_id FROM trip_seals WHERE warehouse_seal LIKE ? OR crew_seal LIKE ?)"
+                    " OR f.id IN (SELECT linked_flight_id FROM flights WHERE flight_number LIKE ?))")
+            params += [like] * 7
+        sql += " ORDER BY f.flight_date DESC, f.id DESC"
+        return paginate_sql(connection, sql, params, page or 1, page_size,
+                            mapper=lambda r: _seal_trip(connection, r))
+    finally:
+        connection.close()
+
+
+@router.get("/seals/{flight_id}")
+def trip_seals(flight_id: int, user: dict = Depends(current_user)):
+    connection = get_connection()
+    try:
+        root_id = trip_root(connection, flight_id)
+        row = connection.execute("SELECT * FROM flights WHERE id=?", (root_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        return _seal_trip(connection, row)
+    finally:
+        connection.close()
+
+
+class CrewSealsIn(BaseModel):
+    seals: dict[str, str | None] = {}
+
+
+@router.put("/seals/{flight_id}/crew")
+def save_crew_seals(flight_id: int, data: CrewSealsIn, user: dict = Depends(current_user)):
+    """7.21: the crew closing seal on its own, e.g. after the stock return was
+    submitted by a colleague. Crew of the trip, Inventory or Management."""
+    perms = permissions_for(user["role"])
+    connection = get_connection()
+    try:
+        root_id = trip_root(connection, flight_id)
+        row = connection.execute("SELECT * FROM flights WHERE id=?", (root_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        if "inventory" not in perms:
+            if "reconcile_submit" not in perms or user["employee_id"] not in _trip_devices(connection, root_id):
+                raise HTTPException(status_code=403, detail="You do not have permission to perform this action.")
+        sealed = seal_book.save_crew(connection, root_id, data.seals, user["employee_id"])
+        connection.commit()
+        result = _seal_trip(connection, row)
+    finally:
+        connection.close()
+    if sealed:
+        log_action(user, "OBS INVENTORY", "CREW_SEAL",
+                   f"Crew closing seal for {row['flight_number']} ({row['flight_date']}): "
+                   + ", ".join(f"case {c} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
+                   "flight", root_id)
+    return result

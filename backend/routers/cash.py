@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS cash_collections (
 
 def initialize_cash(connection):
     connection.executescript(SCHEMA)
+    # 7.21: the notes given out as change, per denomination, on the closing count.
+    cols = {r[1] for r in connection.execute("PRAGMA table_info(cash_sheet_crew)")}
+    if "float_close_used" not in cols:
+        connection.execute("ALTER TABLE cash_sheet_crew ADD COLUMN float_close_used TEXT")
     connection.commit()
 
 
@@ -392,6 +396,7 @@ def _block(row, system, commission, flight_status, sheet_status, user, flight=No
         "float_open": float_open, "float_open_total": _deno_total(float_open),
         "float_open_by": row["float_open_by"], "float_open_at": row["float_open_at"],
         "float_close": float_close, "float_close_total": _deno_total(float_close),
+        "float_close_used": _loads(row["float_close_used"] if "float_close_used" in row.keys() else None, {}),
         "float_close_by": row["float_close_by"], "float_close_at": row["float_close_at"],
         "npr_collect": npr, "npr_total": _deno_total(npr), "fcy_collect": fcy, "fcy_npr_total": fcy_npr,
         "collection_by": row["collection_by"], "collection_at": row["collection_at"],
@@ -424,12 +429,27 @@ def _differences(block):
 
 
 def _reconcile(b) -> dict:
-    """Cash reconcile for one crew: (opening - closing) + sales = collection."""
+    """Cash reconcile of one sector, as an accountant's cash statement (7.21):
+
+        Opening float (O)
+      - Closing float (F)                 = float paid out as change
+      + Sales (S, NPR value of every currency taken)
+      - Moved to the next sector's float (T = next opening - this closing)
+      = Expected cash sales collection (E)
+        Cash sales collection counted (K);  K - E = over (+) / short (-)
+
+    The cash on hand at the end is O + S. It ends up in three places: the
+    float bag (F), the sales cash (K) and, on a round trip, the notes taken
+    from the sales cash to make the return crew's float up again (T).
+    Over the whole trip T cancels out: Inventory's float out (O1) - float
+    back (F2) + all sales = all cash collected."""
     opening = float(b.get("float_open_total") or 0)
     closing = float(b.get("float_close_total") or 0)
     float_difference = round(opening - closing, 2)
     sales_npr = round(float((b.get("auto") or {}).get("total_npr") or 0), 2)
-    expected = round(float_difference + sales_npr, 2)
+    transfer = b.get("transfer_out")
+    transfer_out = round(float(transfer or 0), 2)
+    expected = round(float_difference + sales_npr - transfer_out, 2)
     collected = round(float(b.get("total_collected") or 0), 2)
     difference = round(collected - expected, 2)
     saved = b.get("saved") or {}
@@ -442,14 +462,17 @@ def _reconcile(b) -> dict:
         status, reason = "pending", "The cash sales collection has not been counted and saved yet."
     elif not floats:
         status, reason = "pending", "The opening and closing floating cash are not both saved yet."
+    elif b.get("has_next_leg") and transfer is None:
+        status, reason = "pending", "Waiting for Crew 2's opening balance (the float handed over for the return sector)."
     elif abs(difference) <= TOLERANCE:
         status, reason = "match", "Matches."
     else:
         status = "mismatch"
         reason = (f"The cash collected is NPR {abs(difference):,.2f} "
-                  f"{'more' if difference > 0 else 'less'} than (opening - closing) + sales.")
+                  f"{'more' if difference > 0 else 'less'} than expected.")
     return {"opening": opening, "closing": closing, "float_difference": float_difference, "sales_npr": sales_npr,
-            "expected": expected, "collected": collected, "difference": difference, "status": status, "reason": reason}
+            "transfer_out": transfer_out if transfer is not None else None, "expected": expected,
+            "collected": collected, "difference": difference, "status": status, "reason": reason}
 
 
 def _render(connection, flight, user):
@@ -521,6 +544,38 @@ def _render(connection, flight, user):
         p["total_collected"] = p["auto"]["total_npr"]
         p["net_cash"] = round(p["total_collected"] - p["commission"], 2)
         p["collected_from"] = "sales"
+    # 7.21: the float handed from Crew 1 (outbound) to Crew 2 (return): the
+    # return crew's opening = Crew 1's closing + notes taken from the sales cash.
+    next_leg = None
+    if flight["direction"] != "RETURN":
+        next_leg = connection.execute(
+            "SELECT id FROM flights WHERE linked_flight_id=? AND direction='RETURN' ORDER BY id LIMIT 1", (flight["id"],)).fetchone()
+    next_open = None
+    if next_leg:
+        r2 = connection.execute(
+            """SELECT b.float_open, b.float_open_at FROM cash_sheets c JOIN cash_sheet_crew b ON b.sheet_id=c.id
+               WHERE c.flight_id=? AND b.crew_account=?""", (next_leg["id"], SECTOR)).fetchone()
+        if r2 and r2["float_open_at"]:
+            next_open = _deno_total(_loads(r2["float_open"], {}))
+    prev_open = prev_close = None
+    if flight["direction"] == "RETURN" and flight["linked_flight_id"]:
+        r1 = connection.execute(
+            """SELECT b.float_open, b.float_open_at, b.float_close, b.float_close_at FROM cash_sheets c
+               JOIN cash_sheet_crew b ON b.sheet_id=c.id WHERE c.flight_id=? AND b.crew_account=?""",
+            (flight["linked_flight_id"], SECTOR)).fetchone()
+        if r1 and r1["float_open_at"]:
+            prev_open = _deno_total(_loads(r1["float_open"], {}))
+        if r1 and r1["float_close_at"]:
+            prev_close = _deno_total(_loads(r1["float_close"], {}))
+    for b in blocks + pending:
+        b["has_next_leg"] = bool(next_leg)
+        closing_saved = bool((b.get("saved") or {}).get("float_close"))
+        b["transfer_out"] = (round(next_open - float(b.get("float_close_total") or 0), 2)
+                             if next_leg and next_open is not None and closing_saved else None)
+        b["previous_opening_total"] = prev_open
+        b["previous_closing_total"] = prev_close
+        b["transfer_in"] = (round(float(b.get("float_open_total") or 0) - prev_close, 2)
+                            if prev_close is not None and (b.get("saved") or {}).get("float_open") else None)
     # 7.19: cash reconcile, per crew. (Opening - closing floating cash) is the
     # float paid out as change; add the sales (every currency at the finance
     # rate, in NPR) and the result must equal the cash sales collection.
@@ -532,6 +587,7 @@ def _render(connection, flight, user):
     reconcile_total = {
         "float_difference": round(sum(r["float_difference"] for r in recs), 2),
         "sales_npr": round(sum(r["sales_npr"] for r in recs), 2),
+        "transfer_out": round(sum(r["transfer_out"] or 0 for r in recs), 2),
         "expected": round(sum(r["expected"] for r in recs), 2),
         "collected": round(sum(r["collected"] for r in recs), 2),
     }
@@ -559,11 +615,18 @@ def _render(connection, flight, user):
                 b[key], b[f"{key}_total"], b[f"{key}_by"], b[f"{key}_at"] = {}, 0, None, None
             b["saved"] = {**b["saved"], "float_open": False, "float_close": False}
             # Finance sees whether the cash reconciles, not the float behind it.
-            b["reconcile"] = {**b["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None, "difference": None}
+            b["reconcile"] = {**b["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None,
+                              "difference": None, "transfer_out": None}
+            for key in ("transfer_out", "transfer_in", "previous_opening_total", "previous_closing_total", "float_close_used"):
+                b[key] = None
         for p in pending:
-            p["reconcile"] = {**p["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None, "difference": None}
+            p["reconcile"] = {**p["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None,
+                              "difference": None, "transfer_out": None}
+            for key in ("transfer_out", "transfer_in", "previous_opening_total", "previous_closing_total"):
+                p[key] = None
         totals["float_open"] = totals["float_close"] = 0
-        totals["reconcile"] = {**totals["reconcile"], "float_difference": None, "expected": None, "difference": None}
+        totals["reconcile"] = {**totals["reconcile"], "float_difference": None, "expected": None, "difference": None,
+                               "transfer_out": None}
         events = [e for e in events if not any(f'"section": "{s}"' in (e.get("detail") or "") for s in FLOAT_SECTIONS)]
     alerts = [dict(r) for r in connection.execute(
         "SELECT * FROM cash_alerts WHERE sheet_id=? ORDER BY id DESC", (sheet["id"],))] if sheet else []
@@ -726,7 +789,9 @@ class FcyLine(BaseModel):
 
 
 class BlockIn(BaseModel):
-    crew_account: str = Field(min_length=1, max_length=40)
+    # 7.21: on the closing balance, the notes of each denomination used as change.
+    used: dict[str, int] = {}
+    crew_account: str = Field(default="SECTOR", min_length=1, max_length=40)
     crew_name: str | None = Field(default=None, max_length=80)
     staff_no: str | None = Field(default=None, max_length=20)
     section: str
@@ -829,6 +894,12 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                 f"UPDATE cash_sheet_crew SET {section}=?, {section}_by=?, {section}_at=? WHERE id=?",
                 (json.dumps(values), user["employee_id"], now, row["id"]))
             detail = {"values": values, "total": _deno_total(values)}
+            if section == "float_close":
+                used = {k: int(v) for k, v in _clean_denominations(data.used or {}).items()}
+                connection.execute("UPDATE cash_sheet_crew SET float_close_used=? WHERE id=?",
+                                   (json.dumps(used) if used else None, row["id"]))
+                if used:
+                    detail["used"] = used
         else:
             values = _clean_denominations(data.denominations)
             fcy = []

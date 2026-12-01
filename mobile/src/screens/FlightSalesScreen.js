@@ -288,9 +288,9 @@ function FlightDetail({ flightId, user, canEdit, online, onBack, openCash }) {
 
       {!!summary?.crew?.length && (
         <Card>
-          <SectionTitle title="Crew on this flight" description="As entered on board (duty group)." />
+          <SectionTitle title="Crew on this flight" description="As entered on board (duty group), with FWD/AFT and the cabin section." />
           <View style={styles.wrap}>
-            {summary.crew.map((m) => <Pill key={m.crew_code} label={`${m.name} \u00b7 ${m.position} \u00b7 ${m.crew_code}`} tone="muted" />)}
+            {summary.crew.map((m) => <Pill key={m.crew_code} label={`${m.name} \u00b7 ${m.position} \u00b7 ${m.crew_code}${m.station ? ` \u00b7 ${m.station}` : ''}${m.cabin_section ? ` \u00b7 ${m.cabin_section}` : ''}`} tone={m.station || m.cabin_section ? 'info' : 'muted'} />)}
           </View>
         </Card>
       )}

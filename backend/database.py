@@ -1069,6 +1069,14 @@ def initialize_database():
         sync_crew_logins(connection)
         from routers.cash import initialize_cash
         initialize_cash(connection)
+        from seals import initialize_seals
+        initialize_seals(connection)
+        # 7.21: where each crew member works the cabin (FWD or AFT galley).
+        dgm_cols = {r[1] for r in connection.execute("PRAGMA table_info(duty_group_members)")}
+        if "station" not in dgm_cols:
+            connection.execute("ALTER TABLE duty_group_members ADD COLUMN station TEXT")
+        if "cabin_section" not in dgm_cols:
+            connection.execute("ALTER TABLE duty_group_members ADD COLUMN cabin_section TEXT")
 
         connection.commit()
     finally:
