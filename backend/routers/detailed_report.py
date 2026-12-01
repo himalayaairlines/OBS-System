@@ -166,6 +166,18 @@ def _sector_sort_key(sector):
 # Calculation: the workbook's formulas
 # --------------------------------------------------------------------------- #
 def compute(data: dict) -> dict:
+    """Every derived cell, with the workbook's formula. A cell the
+    administrator typed over (data["overrides"][path]) takes the typed figure,
+    and everything that depends on it uses that figure, as in Excel."""
+    ovr = data.get("overrides") or {}
+    used = set()
+
+    def o(path, value):
+        if path in ovr and ovr[path] not in (None, ""):
+            used.add(path)
+            return _num(ovr[path])
+        return value
+
     rates = data.get("rates") or {}
     r_vc = _num(rates.get("vc"), 0) or 1
     r_pl = _num(rates.get("pl"), 0) or 1
@@ -175,64 +187,73 @@ def compute(data: dict) -> dict:
     # 1. VC report: E=C*D, F=E/rate, H=G*D, I=H/rate, J=I-F, K=(I-F)/I.
     vc_rows = []
     for i, row in enumerate(data.get("vc") or []):
+        name = row.get("item") or ""
+        key = f"vc[{name}]"
         c, d, g = _num(row.get("cost_price")), _num(row.get("qty")), _num(row.get("sales_price"))
-        e = c * d
-        f = e / r_vc
-        h = g * d
-        i_ = h / r_vc
-        j = i_ - f
-        k = (i_ - f) / i_ if i_ else 0.0
-        vc_rows.append({"sl": i + 1, "item": row.get("item") or "", "cost_price": c, "qty": d, "total_cost": e,
+        e = o(f"{key}.total_cost", c * d)
+        f = o(f"{key}.total_cost_usd", e / r_vc)
+        h = o(f"{key}.total_sales", g * d)
+        i_ = o(f"{key}.total_sales_usd", h / r_vc)
+        j = o(f"{key}.cm_usd", i_ - f)
+        k = o(f"{key}.cm_pct", (i_ - f) / i_ if i_ else 0.0)
+        vc_rows.append({"sl": i + 1, "item": name, "cost_price": c, "qty": d, "total_cost": e,
                         "total_cost_usd": f, "sales_price": g, "total_sales": h, "total_sales_usd": i_,
                         "cm_usd": j, "cm_pct": k})
-    vc_total = {k: sum(r[k] for r in vc_rows) for k in ("qty", "total_cost", "total_cost_usd", "total_sales",
-                                                         "total_sales_usd", "cm_usd")}
-    vc_total["cm_pct"] = _div(vc_total["cm_usd"], vc_total["total_sales_usd"])
+    vc_total = {k: o(f"vc.total.{k}", sum(r[k] for r in vc_rows))
+                for k in ("qty", "total_cost", "total_cost_usd", "total_sales", "total_sales_usd", "cm_usd")}
+    vc_total["cm_pct"] = o("vc.total.cm_pct", _div(vc_total["cm_usd"], vc_total["total_sales_usd"]))
 
     # 4. Sales per pax: the sales summary by sector first.
     spp = data.get("spp") or {}
     pivot = []
     for row in spp.get("pivot") or []:
+        sector = row.get("sector") or ""
         total = _num(row.get("total_sales"))
         cc = _num(row.get("cc")) if row.get("cc") not in (None, "") else round(total * COMMISSION_RATE, 2)
-        pivot.append({"sector": row.get("sector") or "", "total_sales": total, "cc": cc, "net_sales": total - cc})
-    pivot_total = {k: sum(r[k] for r in pivot) for k in ("total_sales", "cc", "net_sales")}
+        pivot.append({"sector": sector, "total_sales": total, "cc": cc,
+                      "net_sales": o(f"pivot[{sector}].net_sales", total - cc)})
+    pivot_total = {k: o(f"pivot.total.{k}", sum(r[k] for r in pivot)) for k in ("total_sales", "cc", "net_sales")}
     case_amount = _num(spp.get("case_amount"))
     by_sector = {r["sector"]: r for r in pivot}
     sectors = []
     for row in spp.get("sectors") or []:
         sector = row.get("sector") or ""
+        key = f"spp[{sector}]"
         override = _opt(row.get("net_sales"))
         c = override if override is not None else (by_sector[sector]["net_sales"] if sector in by_sector else 0.0)
         e = _num(row.get("pax"))
         # A row may use its own rate, as the workbook sometimes does (139.3, 143).
-        d = c / (_num(row.get("rate"), 0) or r_spp)
+        d = o(f"{key}.usd", c / (_num(row.get("rate"), 0) or r_spp))
         sectors.append({"region": row.get("region") or region_of(sector), "sector": sector, "net_sales": c,
-                        "net_sales_linked": override is None, "usd": d, "pax": e, "spp": _div(d, e),
-                        "flights": _num(row.get("flights"))})
-    spp_total = {k: sum(r[k] for r in sectors) for k in ("net_sales", "usd", "pax", "spp", "flights")}
-    summary = {"total_sales": pivot_total["total_sales"], "cc": pivot_total["cc"], "net_sales": pivot_total["net_sales"],
-               "case_amount": case_amount, "no_of_case": _num(spp.get("no_of_case")),
-               # F24 = GETPIVOTDATA("Sum of Net Sales") + Case amount
-               "on_board_sales": pivot_total["net_sales"] + case_amount}
+                        "net_sales_linked": override is None, "usd": d, "pax": e,
+                        "spp": o(f"{key}.spp", _div(d, e)), "flights": _num(row.get("flights"))})
+    spp_total = {k: o(f"spp.total.{k}", sum(r[k] for r in sectors)) for k in ("net_sales", "usd", "pax", "spp", "flights")}
+    summary = {"total_sales": o("spp.summary.total_sales", pivot_total["total_sales"]),
+               "cc": o("spp.summary.cc", pivot_total["cc"]),
+               "net_sales": o("spp.summary.net_sales", pivot_total["net_sales"]),
+               "case_amount": case_amount, "no_of_case": _num(spp.get("no_of_case"))}
+    # F24 = GETPIVOTDATA("Sum of Net Sales") + Case amount
+    summary["on_board_sales"] = o("spp.summary.on_board_sales", summary["net_sales"] + case_amount)
     frequency = [{"sector": r.get("sector") or "", "frequency": _num(r.get("frequency")),
                   "uplift_pax": _num(r.get("uplift_pax"))} for r in spp.get("frequency") or []]
-    frequency_total = {"frequency": sum(r["frequency"] for r in frequency),
-                       "uplift_pax": sum(r["uplift_pax"] for r in frequency)}
-    fleet = [{"sector": r.get("sector") or "", "permission": r.get("permission") or "Schedule",
-              "a320": _num(r.get("a320")), "a319": _num(r.get("a319")),
-              "total": _num(r.get("a320")) + _num(r.get("a319")), "type": r.get("type") or "Pax flight"}
-             for r in spp.get("fleet") or []]
-    fleet_total = {k: sum(r[k] for r in fleet) for k in ("total", "a320", "a319")}
+    frequency_total = {k: o(f"frequency.total.{k}", sum(r[k] for r in frequency)) for k in ("frequency", "uplift_pax")}
+    fleet = []
+    for r in spp.get("fleet") or []:
+        sector = r.get("sector") or ""
+        a320, a319 = _num(r.get("a320")), _num(r.get("a319"))
+        fleet.append({"sector": sector, "permission": r.get("permission") or "Schedule", "a320": a320, "a319": a319,
+                      "total": o(f"fleet[{sector}].total", a320 + a319), "type": r.get("type") or "Pax flight"})
+    fleet_total = {k: o(f"fleet.total.{k}", sum(r[k] for r in fleet)) for k in ("total", "a320", "a319")}
 
     # 3. FC to OBS.
     fc_rows = []
     for i, row in enumerate((data.get("fc") or {}).get("items") or []):
         value = eval_formula(row.get("formula")) if row.get("formula") else None
         npr = value if value is not None else _num(row.get("npr"))
-        fc_rows.append({"sn": i + 1, "item": row.get("item") or "", "npr": npr, "usd": npr / r_fc,
+        name = row.get("item") or ""
+        fc_rows.append({"sn": i + 1, "item": name, "npr": npr, "usd": o(f"fc[{name}].usd", npr / r_fc),
                         "formula": row.get("formula") or None, "remark": row.get("remark") or ""})
-    fc_total = {"npr": sum(r["npr"] for r in fc_rows), "usd": sum(r["usd"] for r in fc_rows)}
+    fc_total = {k: o(f"fc.total.{k}", sum(r[k] for r in fc_rows)) for k in ("npr", "usd")}
 
     def fc_item(prefix):
         for r in fc_rows:
@@ -254,11 +275,11 @@ def compute(data: dict) -> dict:
         "rent": b10 if b10 is not None else fc_item("rent"),
         "salary": b11 if b11 is not None else fc_item("salary"),
     }
-    lines["variable_cost"] = lines["raw_materials"] + lines["electricity"] + lines["fuel_burn"]   # B4=B5+B6+B7
-    lines["contribution_margin"] = lines["on_board_sales"] - lines["variable_cost"]                 # B8=B3-B4
-    lines["fixed_cost"] = lines["rent"] + lines["salary"]                                           # B9=B10+B11
-    lines["profit"] = lines["contribution_margin"] - lines["fixed_cost"]                            # B12=B8-B9
-    pl = {k: {"npr": v, "usd": v / r_pl} for k, v in lines.items()}
+    lines["variable_cost"] = o("pl.variable_cost.npr", lines["raw_materials"] + lines["electricity"] + lines["fuel_burn"])  # B4=B5+B6+B7
+    lines["contribution_margin"] = o("pl.contribution_margin.npr", lines["on_board_sales"] - lines["variable_cost"])        # B8=B3-B4
+    lines["fixed_cost"] = o("pl.fixed_cost.npr", lines["rent"] + lines["salary"])                                            # B9=B10+B11
+    lines["profit"] = o("pl.profit.npr", lines["contribution_margin"] - lines["fixed_cost"])                                  # B12=B8-B9
+    pl = {k: {"npr": v, "usd": o(f"pl.{k}.usd", v / r_pl)} for k, v in lines.items()}
     pl["linked"] = {"on_board_sales": b3 is None, "raw_materials": b5 is None, "rent": b10 is None, "salary": b11 is None}
 
     # 5. COMPARISON: previous month against this month, sector by sector.
@@ -266,19 +287,22 @@ def compute(data: dict) -> dict:
     previous = {r.get("sector"): r for r in comp_in.get("previous") or []}
     comp_rows = []
     for s in sectors:
+        key = f"cmp[{s['sector']}]"
         p = previous.get(s["sector"]) or {}
         c, d, f = _num(p.get("usd")), _num(p.get("pax")), _num(p.get("flights"))
-        e = _div(c, d)
-        g, h, j = s["usd"], s["pax"], s["flights"]
-        i_ = _div(g, h)
+        e = o(f"{key}.prev_spp", _div(c, d))
+        g = o(f"{key}.usd", s["usd"])
+        h = o(f"{key}.pax", s["pax"])
+        j = o(f"{key}.flights", s["flights"])
+        i_ = o(f"{key}.spp", _div(g, h))
         comp_rows.append({"region": s["region"], "sector": s["sector"],
                           "prev_usd": c, "prev_pax": d, "prev_spp": e, "prev_flights": f,
                           "usd": g, "pax": h, "spp": i_, "flights": j,
-                          "change_flights": _div(j - f, j),      # K=(J-F)/J
-                          "change_pax": _div(h - d, h),          # L=(H-D)/H
-                          "change_spp": i_ - e})                 # M=I-E
-    comp_total = {k: sum(r[k] for r in comp_rows) for k in ("prev_usd", "prev_pax", "prev_spp", "prev_flights",
-                                                            "usd", "pax", "spp", "flights")}
+                          "change_flights": o(f"{key}.change_flights", _div(j - f, j)),   # K=(J-F)/J
+                          "change_pax": o(f"{key}.change_pax", _div(h - d, h)),           # L=(H-D)/H
+                          "change_spp": o(f"{key}.change_spp", i_ - e)})                  # M=I-E
+    comp_total = {k: o(f"cmp.total.{k}", sum(r[k] for r in comp_rows))
+                  for k in ("prev_usd", "prev_pax", "prev_spp", "prev_flights", "usd", "pax", "spp", "flights")}
 
     # 6. Graph: item-wise contribution margin in USD, Pareto order.
     ranked = sorted(({"item": r["item"], "cm_usd": r["cm_usd"]} for r in vc_rows), key=lambda r: -r["cm_usd"])
@@ -297,6 +321,7 @@ def compute(data: dict) -> dict:
                 "fleet": fleet, "fleet_total": fleet_total},
         "comparison": {"rows": comp_rows, "total": comp_total},
         "graph": {"items": [{"item": r["item"], "cm_usd": r["cm_usd"]} for r in vc_rows], "pareto": ranked},
+        "overridden": sorted(used),
     }
 
 
@@ -468,6 +493,9 @@ def generate(connection, year, month, keep: dict | None = None) -> dict:
                 "note": old_spp.get("note", ""), "frequency": frequency, "fleet": fleet},
         "comparison": {"previous": prev_rows, "previous_label": f"{MONTHS_UPPER[pm - 1]} {py}"},
         "system": {"live": fig["live"], "flights": fig["flights"], "rate_from_finance": bool(usd_rate(connection, year, month))},
+        # The administrator's typed-over formula cells and renamed headings stay.
+        "overrides": base.get("overrides") or {},
+        "labels": base.get("labels") or {},
     }
     return data
 
@@ -705,13 +733,24 @@ def build_workbook(year, month, data) -> Workbook:
     rates = data["rates"]
     r_vc, r_pl, r_fc, r_spp = (_num(rates.get(k), 140) or 140 for k in ("vc", "pl", "fc", "spp"))
     wb = Workbook()
+    ovr = data.get("overrides") or {}
+    labels = data.get("labels") or {}
+
+    def fx(path, formula):
+        """A cell the administrator typed over is written as that figure."""
+        v = ovr.get(path)
+        return _num(v) if v not in (None, "") else formula
+
+    def L(key, default):
+        v = labels.get(key)
+        return v if isinstance(v, str) and v.strip() else default
 
     # 1. VC report
     ws = wb.active
     ws.title = f"VC report {mon} {year}"
     vc_title = ws.title
     last_day = _bounds(year, month)[1][-2:]
-    ws["A1"] = f" Sales Report \n{mon} 1-{int(last_day)}, {year}"
+    ws["A1"] = L("vc.title", f" Sales Report \n{mon} 1-{int(last_day)}, {year}")
     ws.merge_cells("A1:K1")
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws["A1"].font = Font(bold=True, size=13)
@@ -719,8 +758,10 @@ def build_workbook(year, month, data) -> Workbook:
     heads = ["SL.No", "Items Name", "Cost Price\nInclusive Vat", "Total Sold Qty (in pcs.)", "Total Cost Price \n(CP)",
              "Total Cost Price (CP USD)", "Sales Price", "Total Sales \nAmount(SP)", "Total Sales \nAmount (SP USD)",
              "Item Wise Contribution Margin in USD ", "contribution margin %"]
+    vc_keys = ["sl", "item", "cost_price", "qty", "total_cost", "total_cost_usd", "sales_price", "total_sales",
+               "total_sales_usd", "cm_usd", "cm_pct"]
     for i, h in enumerate(heads, 1):
-        ws.cell(2, i, h)
+        ws.cell(2, i, L(f"vc.col.{vc_keys[i - 1]}", h))
     _head(ws, "A2:K2")
     rows = data["vc"]
     for i, row in enumerate(rows):
@@ -729,13 +770,14 @@ def build_workbook(year, month, data) -> Workbook:
         ws.cell(r, 2, row.get("item"))
         ws.cell(r, 3, _num(row.get("cost_price")))
         ws.cell(r, 4, _num(row.get("qty")))
-        ws.cell(r, 5, f"=C{r}*D{r}")
-        ws.cell(r, 6, f"=E{r}/{r_vc:g}")
+        k = f"vc[{row.get('item') or ''}]"
+        ws.cell(r, 5, fx(f"{k}.total_cost", f"=C{r}*D{r}"))
+        ws.cell(r, 6, fx(f"{k}.total_cost_usd", f"=E{r}/{r_vc:g}"))
         ws.cell(r, 7, _num(row.get("sales_price")))
-        ws.cell(r, 8, f"=G{r}*D{r}")
-        ws.cell(r, 9, f"=H{r}/{r_vc:g}")
-        ws.cell(r, 10, f"=I{r}-F{r}")
-        ws.cell(r, 11, f"=IF(I{r}=0,0,(I{r}-F{r})/I{r})")
+        ws.cell(r, 8, fx(f"{k}.total_sales", f"=G{r}*D{r}"))
+        ws.cell(r, 9, fx(f"{k}.total_sales_usd", f"=H{r}/{r_vc:g}"))
+        ws.cell(r, 10, fx(f"{k}.cm_usd", f"=I{r}-F{r}"))
+        ws.cell(r, 11, fx(f"{k}.cm_pct", f"=IF(I{r}=0,0,(I{r}-F{r})/I{r})"))
         for c in (3, 5, 6, 7, 8, 9, 10):
             ws.cell(r, c).number_format = NUM
         ws.cell(r, 11).number_format = PCT
@@ -744,9 +786,9 @@ def build_workbook(year, month, data) -> Workbook:
     ws.cell(tot, 2, "Total").font = BOLD
     for c in (4, 5, 6, 8, 9, 10):
         col = get_column_letter(c)
-        ws.cell(tot, c, f"=SUM({col}3:{col}{last})").font = BOLD
+        ws.cell(tot, c, fx(f"vc.total.{vc_keys[c - 1]}", f"=SUM({col}3:{col}{last})")).font = BOLD
         ws.cell(tot, c).number_format = NUM
-    ws.cell(tot, 11, f"=IF(I{tot}=0,0,J{tot}/I{tot})").number_format = PCT
+    ws.cell(tot, 11, fx("vc.total.cm_pct", f"=IF(I{tot}=0,0,J{tot}/I{tot})")).number_format = PCT
     _box(ws, f"A3:K{tot}")
     for col, w in zip("ABCDEFGHIJK", (7, 30, 13, 13, 15, 15, 11, 15, 15, 17, 13)):
         ws.column_dimensions[col].width = w
@@ -756,13 +798,14 @@ def build_workbook(year, month, data) -> Workbook:
     # 4 (built before PL, which links to it). Sales Per Pax
     sp = wb.create_sheet(f"Sales Per Pax {year} {mon}")
     sp_title = sp.title
-    sp["A1"] = f"Pax Detail for {mon} {year}"
+    sp["A1"] = L("spp.title", f"Pax Detail for {mon} {year}")
     sp.merge_cells("A1:G1")
     sp["A1"].font = Font(bold=True, size=13)
     sp["A1"].alignment = Alignment(horizontal="center")
-    for col, h in zip("ABCDEFG", ("Sector", None, "Amount in NPR", "Amount in USD", "No. Of Pax", "Sales per Pax", "No. Of Flights")):
+    for col, key, h in zip("ABCDEFG", ("sector", None, "net_sales", "usd", "pax", "spp", "flights"),
+                           ("Sector", None, "Amount in NPR", "Amount in USD", "No. Of Pax", "Sales per Pax", "No. Of Flights")):
         if h:
-            sp[f"{col}2"] = h
+            sp[f"{col}2"] = L(f"spp.col.{key}", h)
     sp.merge_cells("A2:B2")
     _head(sp, "A2:G2")
     sectors = calc["spp"]["sectors"]
@@ -783,9 +826,9 @@ def build_workbook(year, month, data) -> Workbook:
         else:
             sp.cell(r, 3, s["net_sales"])
         row_rate = _num((data["spp"]["sectors"][idx] if idx < len(data["spp"]["sectors"]) else {}).get("rate"), 0) or r_spp
-        sp.cell(r, 4, f"=C{r}/{row_rate:g}")
+        sp.cell(r, 4, fx(f"spp[{s['sector']}].usd", f"=C{r}/{row_rate:g}"))
         sp.cell(r, 5, s["pax"])
-        sp.cell(r, 6, f"=IF(E{r}=0,0,D{r}/E{r})")
+        sp.cell(r, 6, fx(f"spp[{s['sector']}].spp", f"=IF(E{r}=0,0,D{r}/E{r})"))
         sp.cell(r, 7, s["flights"])
         for c in (3, 4):
             sp.cell(r, c).number_format = NUM
@@ -802,8 +845,8 @@ def build_workbook(year, month, data) -> Workbook:
         r += 1
     gt = r
     sp.cell(gt, 1, "Grand Total").font = BOLD
-    for c in "CDEFG":
-        sp[f"{c}{gt}"] = f"=SUM({c}{first_row}:{c}{gt - 1})"
+    for c, key in zip("CDEFG", ("net_sales", "usd", "pax", "spp", "flights")):
+        sp[f"{c}{gt}"] = fx(f"spp.total.{key}", f"=SUM({c}{first_row}:{c}{gt - 1})")
         sp[f"{c}{gt}"].font = BOLD
         sp[f"{c}{gt}"].number_format = NUM if c in "CD" else ('0.00' if c == "F" else '0')
     _box(sp, f"A{first_row}:G{gt}")
@@ -811,43 +854,46 @@ def build_workbook(year, month, data) -> Workbook:
         sp.cell(gt + 1, 1, data["spp"]["note"])
     # The sales summary by sector (the pivot of the cart filling sheet).
     p0 = pivot_start
-    for col, h in zip("ABCD", ("Row Labels", "Sum of Total Sales", "Sum of CC(10%)", "Sum of Net Sales")):
-        sp[f"{col}{p0}"] = h
+    for col, key, h in zip("ABCD", ("sector", "total", "cc", "net"), ("Row Labels", "Sum of Total Sales", "Sum of CC(10%)", "Sum of Net Sales")):
+        sp[f"{col}{p0}"] = L(f"spp.pivot.col.{key}", h)
     _head(sp, f"A{p0}:D{p0}")
     for i, p in enumerate(pivot_rows):
         rr = p0 + 1 + i
         sp.cell(rr, 1, p["sector"])
         sp.cell(rr, 2, p["total_sales"])
         sp.cell(rr, 3, p["cc"])
-        sp.cell(rr, 4, f"=B{rr}-C{rr}")
+        sp.cell(rr, 4, fx(f"pivot[{p['sector']}].net_sales", f"=B{rr}-C{rr}"))
         for c in (2, 3, 4):
             sp.cell(rr, c).number_format = NUM
     pg = p0 + 1 + len(pivot_rows)
     sp.cell(pg, 1, "Grand Total").font = BOLD
-    for c in "BCD":
-        sp[f"{c}{pg}"] = f"=SUM({c}{p0 + 1}:{c}{pg - 1})" if pivot_rows else 0
+    for c, key in zip("BCD", ("total_sales", "cc", "net_sales")):
+        sp[f"{c}{pg}"] = fx(f"pivot.total.{key}", f"=SUM({c}{p0 + 1}:{c}{pg - 1})" if pivot_rows else 0)
         sp[f"{c}{pg}"].font = BOLD
         sp[f"{c}{pg}"].number_format = NUM
     _box(sp, f"A{p0 + 1}:D{pg}")
     sp[f"F{p0}"] = f"{mon}'{str(year)[2:]}"
     sp[f"F{p0}"].font = BOLD
-    summary = [("Total Sales", f"=B{pg}"), ("CC(10%)", f"=C{pg}"), ("Net Sales", f"=D{pg}"),
-               ("Case amount", _num(data["spp"].get("case_amount"))), ("No. of Case ", _num(data["spp"].get("no_of_case")))]
+    summary = [(L("spp.summary.total_sales", "Total Sales"), fx("spp.summary.total_sales", f"=B{pg}")),
+               (L("spp.summary.cc", "CC(10%)"), fx("spp.summary.cc", f"=C{pg}")),
+               (L("spp.summary.net_sales", "Net Sales"), fx("spp.summary.net_sales", f"=D{pg}")),
+               (L("spp.summary.case_amount", "Case amount"), _num(data["spp"].get("case_amount"))),
+               (L("spp.summary.no_of_case", "No. of Case "), _num(data["spp"].get("no_of_case")))]
     for i, (label, value) in enumerate(summary):
         sp.cell(p0 + 1 + i, 6, label)
         sp.cell(p0 + 1 + i, 7, value).number_format = NUM if i < 4 else '0'
     _box(sp, f"F{p0 + 1}:G{p0 + 5}")
     obs_row = max(pg, p0 + 5) + 2
-    sp.cell(obs_row, 5, "On Board Sales").font = BOLD
-    sp.cell(obs_row, 6, f"=D{pg}+G{p0 + 4}").number_format = NUM          # Net Sales + Case amount
+    sp.cell(obs_row, 5, L("spp.summary.on_board_sales", "On Board Sales")).font = BOLD
+    sp.cell(obs_row, 6, fx("spp.summary.on_board_sales", f"=G{p0 + 3}+G{p0 + 4}")).number_format = NUM  # Net Sales + Case amount
     sp.cell(obs_row, 6).font = BOLD
     obs_ref = f"'{sp_title}'!F{obs_row}"
     # Frequency / uplift pax
     f0 = obs_row + 2
-    sp.cell(f0, 10, f"Month: {mon} {year}").font = BOLD
+    sp.cell(f0, 10, L("spp.freq.title", f"Month: {mon} {year}")).font = BOLD
     sp.merge_cells(start_row=f0, start_column=10, end_row=f0, end_column=12)
-    for i, h in enumerate(("Sector", "Frequency", "Uplift Pax")):
-        sp.cell(f0 + 1, 10 + i, h)
+    for i, (key, h) in enumerate((("sector", "Sector"), ("f", "Frequency"), ("p", "Uplift Pax"))):
+        sp.cell(f0 + 1, 10 + i, L(f"spp.freq.col.{key}", h))
     _head(sp, f"J{f0 + 1}:L{f0 + 1}")
     freq = calc["spp"]["frequency"]
     for i, fr in enumerate(freq):
@@ -856,20 +902,21 @@ def build_workbook(year, month, data) -> Workbook:
         sp.cell(f0 + 2 + i, 12, fr["uplift_pax"])
     ft = f0 + 2 + len(freq)
     sp.cell(ft, 10, "Total").font = BOLD
-    sp.cell(ft, 11, f"=SUM(K{f0 + 2}:K{ft - 1})" if freq else 0).font = BOLD
-    sp.cell(ft, 12, f"=SUM(L{f0 + 2}:L{ft - 1})" if freq else 0).font = BOLD
+    sp.cell(ft, 11, fx("frequency.total.frequency", f"=SUM(K{f0 + 2}:K{ft - 1})" if freq else 0)).font = BOLD
+    sp.cell(ft, 12, fx("frequency.total.uplift_pax", f"=SUM(L{f0 + 2}:L{ft - 1})" if freq else 0)).font = BOLD
     _box(sp, f"J{f0 + 2}:L{ft}")
     # Flights by aircraft
     fl = calc["spp"]["fleet"]
     if fl:
         a0 = f0
-        for i, h in enumerate(("Period", "Sector", "Flight Permission", "Total", "A320", "A319", "Flight Type")):
-            sp.cell(a0 + 1, 1 + i, h)
+        for i, (key, h) in enumerate((("period", "Period"), ("sector", "Sector"), ("perm", "Flight Permission"), ("total", "Total"),
+                                      ("a320", "A320"), ("a319", "A319"), ("type", "Flight Type"))):
+            sp.cell(a0 + 1, 1 + i, L(f"spp.fleet.col.{key}", h))
         _head(sp, f"A{a0 + 1}:G{a0 + 1}")
         for i, x in enumerate(fl):
             rr = a0 + 2 + i
             sp.cell(rr, 2, x["sector"]); sp.cell(rr, 3, x["permission"])
-            sp.cell(rr, 5, x["a320"]); sp.cell(rr, 6, x["a319"]); sp.cell(rr, 4, f"=E{rr}+F{rr}")
+            sp.cell(rr, 5, x["a320"]); sp.cell(rr, 6, x["a319"]); sp.cell(rr, 4, fx(f"fleet[{x['sector']}].total", f"=E{rr}+F{rr}"))
             sp.cell(rr, 7, x["type"])
         end = a0 + 1 + len(fl)
         sp.cell(a0 + 2, 1, f"{mon} 1-{int(last_day)}, {year}")
@@ -877,8 +924,8 @@ def build_workbook(year, month, data) -> Workbook:
             sp.merge_cells(f"A{a0 + 2}:A{end}")
         sp.cell(a0 + 2, 1).alignment = Alignment(vertical="center", wrap_text=True)
         sp.cell(end + 1, 3, "Total").font = BOLD
-        for c in "DEF":
-            sp[f"{c}{end + 1}"] = f"=SUM({c}{a0 + 2}:{c}{end})"
+        for c, key in zip("DEF", ("total", "a320", "a319")):
+            sp[f"{c}{end + 1}"] = fx(f"fleet.total.{key}", f"=SUM({c}{a0 + 2}:{c}{end})")
             sp[f"{c}{end + 1}"].font = BOLD
         _box(sp, f"A{a0 + 2}:G{end + 1}")
     for col, w in zip("ABCDEFGHIJKL", (16, 16, 16, 14, 12, 13, 14, 3, 3, 16, 11, 11)):
@@ -886,12 +933,12 @@ def build_workbook(year, month, data) -> Workbook:
 
     # 3. FC to OBS
     fc = wb.create_sheet(f"FC to OBS {mon} {year}", 1)
-    fc["A1"] = "Estimated Fixed Cost"
+    fc["A1"] = L("fc.title", "Estimated Fixed Cost")
     fc.merge_cells("A1:E1")
     fc["A1"].font = Font(bold=True, size=13)
     fc["A1"].alignment = Alignment(horizontal="center")
-    for col, h in zip("ABCDE", ("SN", "项目ITEM", "NPR", "USD", "备注Remark")):
-        fc[f"{col}2"] = h
+    for col, key, h in zip("ABCDE", ("sn", "item", "npr", "usd", "remark"), ("SN", "项目ITEM", "NPR", "USD", "备注Remark")):
+        fc[f"{col}2"] = L(f"fc.col.{key}", h)
     _head(fc, "A2:E2")
     fc_rows = data["fc"].get("items") or []
     fc_ref = {}
@@ -901,7 +948,7 @@ def build_workbook(year, month, data) -> Workbook:
         fc.cell(rr, 2, item.get("item"))
         formula = item.get("formula")
         fc.cell(rr, 3, f"={formula}" if formula and eval_formula(formula) is not None else _num(item.get("npr")))
-        fc.cell(rr, 4, f"=C{rr}/{r_fc:g}")
+        fc.cell(rr, 4, fx(f"fc[{item.get('item') or ''}].usd", f"=C{rr}/{r_fc:g}"))
         fc.cell(rr, 5, item.get("remark") or "")
         fc.cell(rr, 3).number_format = NUM
         fc.cell(rr, 4).number_format = NUM
@@ -911,8 +958,8 @@ def build_workbook(year, month, data) -> Workbook:
                 fc_ref[prefix] = f"'{fc.title}'!C{rr}"
     ftot = 3 + len(fc_rows)
     fc.cell(ftot, 2, "TOTAL合计").font = BOLD
-    fc.cell(ftot, 3, f"=SUM(C3:C{ftot - 1})").number_format = NUM
-    fc.cell(ftot, 4, f"=SUM(D3:D{ftot - 1})").number_format = NUM
+    fc.cell(ftot, 3, fx("fc.total.npr", f"=SUM(C3:C{ftot - 1})")).number_format = NUM
+    fc.cell(ftot, 4, fx("fc.total.usd", f"=SUM(D3:D{ftot - 1})")).number_format = NUM
     _box(fc, f"A3:E{ftot}")
     for i, line in enumerate(str(data["fc"].get("notes") or "").splitlines()):
         fc.cell(ftot + 3 + i, 1, line)
@@ -921,12 +968,12 @@ def build_workbook(year, month, data) -> Workbook:
 
     # 2. PL Report
     pl = wb.create_sheet(f"PL Report {year}", 1)
-    pl["A1"] = f"OBS PL Report of {mon} {year}"
+    pl["A1"] = L("pl.title", f"OBS PL Report of {mon} {year}")
     pl.merge_cells("A1:C1")
     pl["A1"].font = Font(bold=True, size=13)
     pl["A1"].alignment = Alignment(horizontal="center")
-    for col, h in zip("ABC", ("Item", "Amount in NPR", "Amount in USD")):
-        pl[f"{col}2"] = h
+    for col, key, h in zip("ABC", ("item", "npr", "usd"), ("Item", "Amount in NPR", "Amount in USD")):
+        pl[f"{col}2"] = L(f"pl.col.{key}", h)
     _head(pl, "A2:C2")
     pin = data.get("pl") or {}
 
@@ -935,23 +982,23 @@ def build_workbook(year, month, data) -> Workbook:
         return v if v is not None else formula
 
     lines = [
-        ("On Board Sales ", linked("on_board_sales", f"={obs_ref}")),
-        ("Variable Cost ( Goods cost)", "=B5+B6+B7"),
-        ("Raw Materials", linked("raw_materials", f"={vc_cp_total}")),
-        ("ELECTRICITY", _num(pin.get("electricity"))),
-        ("Fuel burn by extra two carts(50kg)", _num(pin.get("fuel_burn"))),
-        ("Contribution Margin", "=B3-B4"),
-        ("Fixed Cost:", "=B10+B11"),
-        ("Rent", linked("rent", f"={fc_ref['rent']}" if "rent" in fc_ref else 0)),
-        ("SALARY for 2 OBS coordinator", linked("salary", f"={fc_ref['salary']}" if "salary" in fc_ref else 0)),
-        ("Profit ", "=B8-B9"),
+        ("on_board_sales", "On Board Sales ", linked("on_board_sales", f"={obs_ref}")),
+        ("variable_cost", "Variable Cost ( Goods cost)", fx("pl.variable_cost.npr", "=B5+B6+B7")),
+        ("raw_materials", "Raw Materials", linked("raw_materials", f"={vc_cp_total}")),
+        ("electricity", "ELECTRICITY", _num(pin.get("electricity"))),
+        ("fuel_burn", "Fuel burn by extra two carts(50kg)", _num(pin.get("fuel_burn"))),
+        ("contribution_margin", "Contribution Margin", fx("pl.contribution_margin.npr", "=B3-B4")),
+        ("fixed_cost", "Fixed Cost:", fx("pl.fixed_cost.npr", "=B10+B11")),
+        ("rent", "Rent", linked("rent", f"={fc_ref['rent']}" if "rent" in fc_ref else 0)),
+        ("salary", "SALARY for 2 OBS coordinator", linked("salary", f"={fc_ref['salary']}" if "salary" in fc_ref else 0)),
+        ("profit", "Profit ", fx("pl.profit.npr", "=B8-B9")),
     ]
-    for i, (label, value) in enumerate(lines):
+    for i, (key, label, value) in enumerate(lines):
         rr = 3 + i
-        pl.cell(rr, 1, label)
+        pl.cell(rr, 1, L(f"pl.line.{key}", label))
         pl.cell(rr, 2, value).number_format = NUM
-        pl.cell(rr, 3, f"=B{rr}/{r_pl:g}").number_format = NUM
-        if label.strip() in ("On Board Sales", "Variable Cost ( Goods cost)", "Contribution Margin", "Fixed Cost:", "Profit"):
+        pl.cell(rr, 3, fx(f"pl.{key}.usd", f"=B{rr}/{r_pl:g}")).number_format = NUM
+        if key in ("on_board_sales", "variable_cost", "contribution_margin", "fixed_cost", "profit"):
             for c in (1, 2, 3):
                 pl.cell(rr, c).font = BOLD
     _box(pl, "A3:C12")
@@ -961,20 +1008,21 @@ def build_workbook(year, month, data) -> Workbook:
     # 5. COMPARISON
     cp = wb.create_sheet(f"COMPARISON {MONTHS[pm - 1]} {py}-{mon} {year}"[:31])
     prev_label = (data.get("comparison") or {}).get("previous_label") or f"{MONTHS_UPPER[pm - 1]} {py}"
-    cp["A1"] = "Sector"
+    cp["A1"] = L("cmp.col.sector", "Sector")
     cp.merge_cells("A1:B2")
     cp["C1"] = f"Pax Detail for {prev_label}"
     cp.merge_cells("C1:F1")
-    cp["G1"] = f"Pax Detail for {MON} {year}"
+    cp["G1"] = L("cmp.current_label", f"Pax Detail for {MON} {year}")
     cp.merge_cells("G1:J1")
-    cp["K1"] = "Change in No. of Flight "
+    cp["K1"] = L("cmp.col.cf", "Change in No. of Flight ")
     cp.merge_cells("K1:K2")
-    cp["L1"] = "Change in No. of Pax"
+    cp["L1"] = L("cmp.col.cp", "Change in No. of Pax")
     cp.merge_cells("L1:L2")
-    cp["M1"] = "Change in Sales per pax"
+    cp["M1"] = L("cmp.col.cs", "Change in Sales per pax")
     cp.merge_cells("M1:M2")
-    for col, h in zip("CDEFGHIJ", ("Amount in USD", "No. Of Pax", "Sales per Pax ", "No. of Flight") * 2):
-        cp[f"{col}2"] = h
+    for col, key, h in zip("CDEFGHIJ", ("pu", "pp", "ps", "pf", "u", "p", "s", "f"),
+                           ("Amount in USD", "No. Of Pax", "Sales per Pax ", "No. of Flight") * 2):
+        cp[f"{col}2"] = L(f"cmp.col.{key}", h)
     _head(cp, "A1:M2")
     comp = calc["comparison"]["rows"]
     r = 3
@@ -982,16 +1030,17 @@ def build_workbook(year, month, data) -> Workbook:
     for idx, c in enumerate(comp):
         cp.cell(r, 2, c["sector"])
         cp.cell(r, 3, c["prev_usd"]); cp.cell(r, 4, c["prev_pax"])
-        cp.cell(r, 5, f"=IF(D{r}=0,0,C{r}/D{r})")
+        k = f"cmp[{c['sector']}]"
+        cp.cell(r, 5, fx(f"{k}.prev_spp", f"=IF(D{r}=0,0,C{r}/D{r})"))
         cp.cell(r, 6, c["prev_flights"])
         sr = sector_row.get(c["sector"])
-        cp.cell(r, 7, f"=+'{sp_title}'!D{sr}")
-        cp.cell(r, 8, f"=+'{sp_title}'!E{sr}")
-        cp.cell(r, 9, f"=IF(H{r}=0,0,G{r}/H{r})")
-        cp.cell(r, 10, f"=+'{sp_title}'!G{sr}")
-        cp.cell(r, 11, f"=IF(J{r}=0,0,(J{r}-F{r})/J{r})")
-        cp.cell(r, 12, f"=IF(H{r}=0,0,(H{r}-D{r})/H{r})")
-        cp.cell(r, 13, f"=I{r}-E{r}")
+        cp.cell(r, 7, fx(f"{k}.usd", f"=+'{sp_title}'!D{sr}"))
+        cp.cell(r, 8, fx(f"{k}.pax", f"=+'{sp_title}'!E{sr}"))
+        cp.cell(r, 9, fx(f"{k}.spp", f"=IF(H{r}=0,0,G{r}/H{r})"))
+        cp.cell(r, 10, fx(f"{k}.flights", f"=+'{sp_title}'!G{sr}"))
+        cp.cell(r, 11, fx(f"{k}.change_flights", f"=IF(J{r}=0,0,(J{r}-F{r})/J{r})"))
+        cp.cell(r, 12, fx(f"{k}.change_pax", f"=IF(H{r}=0,0,(H{r}-D{r})/H{r})"))
+        cp.cell(r, 13, fx(f"{k}.change_spp", f"=I{r}-E{r}"))
         for col in (3, 7):
             cp.cell(r, col).number_format = NUM
         for col in (5, 9, 13):
@@ -1009,8 +1058,8 @@ def build_workbook(year, month, data) -> Workbook:
         r += 1
     cp.cell(r, 1, "Grand Total").font = BOLD
     cp.merge_cells(f"A{r}:B{r}")
-    for col in "CDEFGHIJ":
-        cp[f"{col}{r}"] = f"=SUM({col}3:{col}{r - 1})"
+    for col, key in zip("CDEFGHIJ", ("prev_usd", "prev_pax", "prev_spp", "prev_flights", "usd", "pax", "spp", "flights")):
+        cp[f"{col}{r}"] = fx(f"cmp.total.{key}", f"=SUM({col}3:{col}{r - 1})")
         cp[f"{col}{r}"].font = BOLD
         cp[f"{col}{r}"].number_format = NUM if col in "CG" else '0.00'
     _box(cp, f"A3:M{r}")
@@ -1019,8 +1068,8 @@ def build_workbook(year, month, data) -> Workbook:
 
     # 6. Graph
     g = wb.create_sheet(f"Graph {MON} {year}")
-    for col, h in zip("ABC", ("SL.No", "Items Name", "Item Wise Contribution Margin in USD ")):
-        g[f"{col}1"] = h
+    for col, key, h in zip("ABC", ("sl", "item", "cm"), ("SL.No", "Items Name", "Item Wise Contribution Margin in USD ")):
+        g[f"{col}1"] = L(f"graph.col.{key}", h)
     _head(g, "A1:C1")
     for i, row in enumerate(rows):
         g.cell(2 + i, 1, i + 1)
@@ -1037,7 +1086,7 @@ def build_workbook(year, month, data) -> Workbook:
     if pareto:
         n = len(pareto)
         bar = BarChart()
-        bar.title = "Item Wise Contribution Margin in USD"
+        bar.title = L("graph.title", "Item Wise Contribution Margin in USD")
         bar.y_axis.title = "USD"
         bar.add_data(Reference(g, min_col=6, min_row=1, max_row=1 + n), titles_from_data=True)
         bar.set_categories(Reference(g, min_col=5, min_row=2, max_row=1 + n))
@@ -1185,6 +1234,23 @@ def _validate(data, year, month):
     for item in (data.get("fc") or {}).get("items") or []:
         if item.get("formula") and eval_formula(item["formula"]) is None:
             raise HTTPException(status_code=400, detail=f"FC to OBS, {item.get('item')}: the formula may use numbers and + - * / ( ) only.")
+    overrides = data.get("overrides") or {}
+    labels = data.get("labels") or {}
+    if not isinstance(overrides, dict) or not isinstance(labels, dict) or len(overrides) > 3000 or len(labels) > 500:
+        raise HTTPException(status_code=400, detail="The report is incomplete.")
+    clean = {}
+    for k, v in overrides.items():
+        if v in (None, ""):
+            continue
+        try:
+            value = float(str(v).replace(",", ""))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"{k}: type a number.")
+        if not math.isfinite(value):
+            raise HTTPException(status_code=400, detail=f"{k}: type a number.")
+        clean[str(k)[:200]] = value
+    data["overrides"] = clean
+    data["labels"] = {str(k)[:100]: str(v)[:300] for k, v in labels.items() if isinstance(v, str) and v.strip()}
     data["period"] = {"year": year, "month": month}
     return data
 
@@ -1201,6 +1267,11 @@ def save_report(year: int, month: int, body: DataIn, user: dict = Depends(SALES_
         initialize_detailed_reports(connection)
         stored = _stored(connection, year, month)
         old = json.loads(stored["data"]) if stored else generate(connection, year, month)
+        # Typing over a worked-out (formula) cell or renaming a heading: the administrator only.
+        if user["role"] != "admin" and (
+                (old.get("overrides") or {}) != data["overrides"] or (old.get("labels") or {}) != data["labels"]):
+            raise HTTPException(status_code=403, detail=(
+                "Only the administrator can type over a worked-out figure or rename a heading."))
         changes = _diff(old, data)
         now = _now()
         if stored:

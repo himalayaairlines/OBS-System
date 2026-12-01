@@ -58,6 +58,10 @@ function cleanData(d) {
   out.spp.frequency = (out.spp.frequency || []).map((r) => ({ ...r, frequency: toNum(r.frequency), uplift_pax: toNum(r.uplift_pax) }));
   out.spp.fleet = (out.spp.fleet || []).map((r) => ({ ...r, a320: toNum(r.a320), a319: toNum(r.a319) }));
   out.comparison.previous = (out.comparison.previous || []).map((r) => ({ ...r, usd: toNum(r.usd), pax: toNum(r.pax), flights: toNum(r.flights) }));
+  const ov = {};
+  Object.entries(out.overrides || {}).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined && !Number.isNaN(toNum(v))) ov[k] = toNum(v); });
+  out.overrides = ov;
+  out.labels = Object.fromEntries(Object.entries(out.labels || {}).filter(([, v]) => String(v || '').trim()));
   return out;
 }
 
@@ -265,7 +269,10 @@ export default function DetailedReportScreen({ user, online }) {
 
       {!rep && !error && <Text style={styles.empty}>Loading…</Text>}
       {rep && calc && data && (
-        <>
+        <ReportCtx.Provider value={{ admin: editing && user.role === 'admin', data, calc, change }}>
+        {editing && user.role === 'admin' && (
+          <Banner tone="info" message="Administrator: every cell can be typed over, including totals and worked-out figures (shown as the formula's figure until you type). Titles and column headings can be renamed. Empty a cell to go back to the formula." />
+        )}
           {sheet === 'vc' && <VcSheet data={data} calc={calc} editing={editing} change={change} period={period} />}
           {sheet === 'pl' && <PlSheet data={data} calc={calc} editing={editing} change={change} period={period} />}
           {sheet === 'fc' && <FcSheet data={data} calc={calc} editing={editing} change={change} />}
@@ -273,7 +280,7 @@ export default function DetailedReportScreen({ user, online }) {
           {sheet === 'comparison' && <ComparisonSheet data={data} calc={calc} editing={editing} change={change} period={period} />}
           {sheet === 'graph' && <GraphSheet calc={calc} period={period} />}
           <HistoryCard history={rep.history || []} />
-        </>
+        </ReportCtx.Provider>
       )}
 
       <OptionModal visible={picker === 'year'} title="Year" options={years.map((y) => ({ value: y, label: String(y) }))}
@@ -334,19 +341,63 @@ function Input({ value, onChange, align = 'right', placeholder, width, numeric =
   );
 }
 
+/* 7.20: the administrator can type over any worked-out cell and rename any
+   title or heading. The rest of the report then uses the typed figure. */
+const ReportCtx = React.createContext({ admin: false, data: null, calc: null, change: () => {} });
+
+/** A worked-out cell: the formula's figure, or the administrator's typed figure. */
+function Fx({ path, value, f = fmt, scale = 1, align = 'right' }) {
+  const { admin, data, calc, change } = React.useContext(ReportCtx);
+  const typed = data?.overrides?.[path];
+  if (admin) {
+    const shown = typed === undefined || typed === null || typed === '' ? ''
+      : (scale === 1 ? typed : String(Number(typed) * scale));
+    return (
+      <Input value={shown} placeholder={f(value)}
+        onChange={(v) => change((d) => {
+          d.overrides = d.overrides || {};
+          if (v === '' || v === null) delete d.overrides[path];
+          else d.overrides[path] = scale === 1 ? v : String(Number(String(v).replace(/,/g, '')) / scale);
+        })} />
+    );
+  }
+  const over = (calc?.overridden || []).includes(path);
+  return (
+    <Text style={[cellText, { textAlign: align }, over && { color: COLORS.warning, fontWeight: '700' }]}
+      accessibilityLabel={over ? `${f(value)}, typed over the formula` : undefined}>
+      {over ? '✎ ' : ''}{f(value)}
+    </Text>
+  );
+}
+
+/** A title or heading the administrator may rename. */
+function Label({ k, children, style, align = 'center' }) {
+  const { admin, data, change } = React.useContext(ReportCtx);
+  const custom = k ? data?.labels?.[k] : null;
+  if (admin && k) {
+    return (
+      <Input value={custom || ''} placeholder={String(children)} align={align} numeric={false}
+        onChange={(v) => change((d) => { d.labels = d.labels || {}; if (v) d.labels[k] = v; else delete d.labels[k]; })} />
+    );
+  }
+  return <Text style={[style, { textAlign: align }]}>{custom || children}</Text>;
+}
+
 /** A spreadsheet-like table: header, rows and a total row, scrolling sideways. */
-function Sheet({ columns, rows, total, title, subtitle }) {
+function Sheet({ columns, rows, total, title, subtitle, titleKey, prefix }) {
   const width = columns.reduce((a, c) => a + c.w, 0);
   return (
     <Card>
-      {!!title && <Text style={[styles.sectionTitle, { textAlign: 'center' }]}>{title}</Text>}
+      {!!title && <Label k={titleKey} style={styles.sectionTitle}>{title}</Label>}
       {!!subtitle && <Text style={[styles.mono, { textAlign: 'center', marginBottom: 6 }]}>{subtitle}</Text>}
       <ScrollView horizontal>
         <View style={{ width, borderWidth: 1, borderColor: COLORS.borderStrong }}>
           <View style={{ flexDirection: 'row', backgroundColor: '#DDEBF7', borderBottomWidth: 1, borderBottomColor: COLORS.borderStrong }}>
             {columns.map((c, i) => (
               <Cell key={c.key} w={c.w} last={i === columns.length - 1}>
-                <Text style={[head, { textAlign: c.align === 'left' ? 'left' : 'center' }]}>{c.label}</Text>
+                {prefix && c.label && c.key !== 'x' && c.key !== 'how'
+                  ? <Label k={`${prefix}.col.${c.key}`} style={head} align={c.align === 'left' ? 'left' : 'center'}>{c.label}</Label>
+                  : <Text style={[head, { textAlign: c.align === 'left' ? 'left' : 'center' }]}>{c.label}</Text>}
               </Cell>
             ))}
           </View>
@@ -436,6 +487,7 @@ function VcSheet({ data, calc, editing, change, period }) {
       </Card>
       <Sheet
         title={`Sales Report — ${MONTHS[period.month - 1].slice(0, 3)} 1-${last}, ${period.year}`}
+        titleKey="vc.title" prefix="vc"
         columns={columns}
         rows={rows.map((r) => ({
           key: r.index,
@@ -445,15 +497,19 @@ function VcSheet({ data, calc, editing, change, period }) {
             item: editing ? <Input value={data.vc[r.index].item} onChange={(v) => set(r.index, 'item', v)} align="left" numeric={false} /> : r.item,
             cost_price: editing ? <Input value={data.vc[r.index].cost_price} onChange={(v) => set(r.index, 'cost_price', v)} /> : fmt(r.cost_price),
             qty: editing ? <Input value={data.vc[r.index].qty} onChange={(v) => set(r.index, 'qty', v)} /> : int(r.qty),
-            total_cost: fmt(r.total_cost), total_cost_usd: fmt(r.total_cost_usd),
+            total_cost: <Fx path={`vc[${r.item}].total_cost`} value={r.total_cost} />,
+            total_cost_usd: <Fx path={`vc[${r.item}].total_cost_usd`} value={r.total_cost_usd} />,
             sales_price: editing ? <Input value={data.vc[r.index].sales_price} onChange={(v) => set(r.index, 'sales_price', v)} /> : fmt(r.sales_price),
-            total_sales: fmt(r.total_sales), total_sales_usd: fmt(r.total_sales_usd),
-            cm_usd: fmt(r.cm_usd), cm_pct: pct(r.cm_pct),
+            total_sales: <Fx path={`vc[${r.item}].total_sales`} value={r.total_sales} />,
+            total_sales_usd: <Fx path={`vc[${r.item}].total_sales_usd`} value={r.total_sales_usd} />,
+            cm_usd: <Fx path={`vc[${r.item}].cm_usd`} value={r.cm_usd} />,
+            cm_pct: <Fx path={`vc[${r.item}].cm_pct`} value={r.cm_pct} f={pct} scale={100} />,
             x: editing ? <Pressable onPress={() => change((d) => { d.vc.splice(r.index, 1); })} accessibilityLabel={`Remove ${r.item}`}><Text style={{ color: COLORS.danger, fontWeight: '700', textAlign: 'center' }}>✕</Text></Pressable> : '',
           },
         }))}
-        total={{ item: 'Total', qty: int(t.qty), total_cost: fmt(t.total_cost), total_cost_usd: fmt(t.total_cost_usd),
-          total_sales: fmt(t.total_sales), total_sales_usd: fmt(t.total_sales_usd), cm_usd: fmt(t.cm_usd), cm_pct: pct(t.cm_pct) }}
+        total={{ item: 'Total', qty: <Fx path="vc.total.qty" value={t.qty} f={int} />,
+          ...Object.fromEntries(['total_cost', 'total_cost_usd', 'total_sales', 'total_sales_usd', 'cm_usd'].map((k) => [k, <Fx key={k} path={`vc.total.${k}`} value={t[k]} />])),
+          cm_pct: <Fx path="vc.total.cm_pct" value={t.cm_pct} f={pct} scale={100} /> }}
       />
       <OptionModal visible={sortPicker} title="Sort" options={VC_SORTS} selectedValue={sort}
         onSelect={(v) => { setSort(v); setSortPicker(false); }} onClose={() => setSortPicker(false)} />
@@ -489,11 +545,12 @@ function PlSheet({ data, calc, editing, change, period }) {
     <>
       <Sheet
         title={`OBS PL Report of ${MONTHS[period.month - 1].slice(0, 3)} ${period.year}`}
+        titleKey="pl.title" prefix="pl"
         columns={columns}
         rows={PL_LINES.map((l) => {
           const v = calc.pl[l.key];
           const isLinked = l.linked && calc.pl.linked?.[l.key];
-          let npr = fmt(v.npr);
+          let npr = l.formula ? <Fx path={`pl.${l.key}.npr`} value={v.npr} /> : fmt(v.npr);
           if (editing && (l.linked || l.typed)) {
             npr = <Input value={data.pl[l.key]} onChange={(x) => change((d) => { d.pl[l.key] = x; })}
               placeholder={l.linked ? `linked: ${fmt(v.npr)}` : '0'} />;
@@ -502,8 +559,9 @@ function PlSheet({ data, calc, editing, change, period }) {
             key: l.key, bold: l.bold,
             bg: l.key === 'profit' ? (profit >= 0 ? COLORS.successSoft : COLORS.dangerSoft) : undefined,
             cells: {
-              item: l.label, npr, usd: fmt(v.usd),
-              how: l.formula ? `= ${l.formula}` : l.linked ? (isLinked ? `= ${l.linked}` : 'Typed in (empty it to link again)') : 'Typed in',
+              item: <Label k={`pl.line.${l.key}`} style={[cellText, l.bold && { fontWeight: '700' }]} align="left">{l.label}</Label>,
+              npr, usd: <Fx path={`pl.${l.key}.usd`} value={v.usd} />,
+              how: l.formula ? ((calc.overridden || []).includes(`pl.${l.key}.npr`) ? `Typed over (formula: ${l.formula})` : `= ${l.formula}`) : l.linked ? (isLinked ? `= ${l.linked}` : 'Typed in (empty it to link again)') : 'Typed in',
             },
           };
         })}
@@ -530,6 +588,7 @@ function FcSheet({ data, calc, editing, change }) {
     <>
       <Sheet
         title="Estimated Fixed Cost"
+        titleKey="fc.title" prefix="fc"
         columns={columns}
         rows={calc.fc.rows.map((r, i) => ({
           key: i,
@@ -545,12 +604,12 @@ function FcSheet({ data, calc, editing, change }) {
                 {!!data.fc.items[i].formula && <Text style={[styles.mono, { fontSize: 11 }]}>= {fmt(r.npr)}</Text>}
               </View>
             ) : (r.formula ? `${fmt(r.npr)}  (=${r.formula})` : fmt(r.npr)),
-            usd: fmt(r.usd),
+            usd: <Fx path={`fc[${r.item}].usd`} value={r.usd} />,
             remark: editing ? <Input value={data.fc.items[i].remark} onChange={(v) => set(i, 'remark', v)} align="left" numeric={false} /> : r.remark,
             x: editing ? <Pressable onPress={() => change((d) => { d.fc.items.splice(i, 1); })}><Text style={{ color: COLORS.danger, fontWeight: '700', textAlign: 'center' }}>✕</Text></Pressable> : '',
           },
         }))}
-        total={{ item: 'TOTAL合计', npr: fmt(calc.fc.total.npr), usd: fmt(calc.fc.total.usd) }}
+        total={{ item: 'TOTAL合计', npr: <Fx path="fc.total.npr" value={calc.fc.total.npr} />, usd: <Fx path="fc.total.usd" value={calc.fc.total.usd} /> }}
       />
       <Card>
         {editing ? (
@@ -585,18 +644,27 @@ function useRegionFilter(rows) {
   return { region, hideZero, bar };
 }
 
+const Remove = ({ onPress, label }) => (
+  <Pressable onPress={onPress} accessibilityLabel={label || 'Remove this row'}>
+    <Text style={{ color: COLORS.danger, fontWeight: '700', textAlign: 'center' }}>✕</Text>
+  </Pressable>
+);
+const TextIn = ({ value, onChange }) => <Input value={value} onChange={onChange} align="left" numeric={false} />;
+
 function SppSheet({ data, calc, editing, change, period }) {
   const s = calc.spp;
   const { region, hideZero, bar } = useRegionFilter(s.sectors);
   const mon = MONTHS[period.month - 1].slice(0, 3);
+  const yy = String(period.year).slice(2);
   const rows = s.sectors.map((r, i) => ({ ...r, i }))
     .filter((r) => (!region || r.region === region) && (!hideZero || nonZero(r.net_sales, r.pax, r.flights)));
   const setS = (i, k, v) => change((d) => { d.spp.sectors[i][k] = v; });
+  const x = editing ? [{ key: 'x', label: '', w: 44 }] : [];
   return (
     <>
       {bar}
       <Sheet
-        title={`Pax Detail for ${mon} ${period.year}`}
+        title={`Pax Detail for ${mon} ${period.year}`} titleKey="spp.title" prefix="spp"
         subtitle="Amount in NPR = Net Sales of the sector (Total Sales − CC 10%) · USD = NPR ÷ Rate · Sales per Pax = USD ÷ Pax"
         columns={[
           { key: 'region', label: 'Region', w: 120, align: 'left' },
@@ -607,50 +675,56 @@ function SppSheet({ data, calc, editing, change, period }) {
           { key: 'pax', label: 'No. Of Pax', w: 100 },
           { key: 'spp', label: 'Sales per Pax', w: 100 },
           { key: 'flights', label: 'No. Of Flights', w: 100 },
+          ...x,
         ]}
         rows={rows.map((r) => ({
-          key: r.sector,
+          key: `${r.i}`,
           cells: {
-            region: r.region, sector: r.sector,
+            region: editing ? <TextIn value={data.spp.sectors[r.i].region || r.region} onChange={(v) => setS(r.i, 'region', v)} /> : r.region,
+            sector: editing ? <TextIn value={data.spp.sectors[r.i].sector} onChange={(v) => setS(r.i, 'sector', v)} /> : r.sector,
             net_sales: editing ? <Input value={data.spp.sectors[r.i].net_sales} onChange={(v) => setS(r.i, 'net_sales', v)} placeholder={`linked: ${fmt(r.net_sales)}`} /> : fmt(r.net_sales),
             rate: editing ? <Input value={data.spp.sectors[r.i].rate ?? ''} onChange={(v) => setS(r.i, 'rate', v)} placeholder={fmt(data.rates.spp)} />
               : fmt(data.spp.sectors[r.i]?.rate || data.rates.spp),
-            usd: fmt(r.usd),
+            usd: <Fx path={`spp[${r.sector}].usd`} value={r.usd} />,
             pax: editing ? <Input value={data.spp.sectors[r.i].pax} onChange={(v) => setS(r.i, 'pax', v)} /> : int(r.pax),
-            spp: fmt(r.spp),
+            spp: <Fx path={`spp[${r.sector}].spp`} value={r.spp} />,
             flights: editing ? <Input value={data.spp.sectors[r.i].flights} onChange={(v) => setS(r.i, 'flights', v)} /> : int(r.flights),
+            x: editing ? <Remove onPress={() => change((d) => { d.spp.sectors.splice(r.i, 1); })} label={`Remove ${r.sector}`} /> : '',
           },
         }))}
-        total={{ region: 'Grand Total', net_sales: fmt(s.total.net_sales), usd: fmt(s.total.usd), pax: int(s.total.pax), spp: fmt(s.total.spp), flights: int(s.total.flights) }}
+        total={{ region: 'Grand Total',
+          ...Object.fromEntries(['net_sales', 'usd', 'spp'].map((k) => [k, <Fx key={k} path={`spp.total.${k}`} value={s.total[k]} />])),
+          pax: <Fx path="spp.total.pax" value={s.total.pax} f={int} />, flights: <Fx path="spp.total.flights" value={s.total.flights} f={int} /> }}
       />
       {editing && (
         <Card>
           <Button title="Add a sector" small tone="secondary" style={{ alignSelf: 'flex-start' }}
             onPress={() => change((d) => { d.spp.sectors.push({ region: 'Other', sector: 'KTM-XXX-KTM', net_sales: null, pax: 0, flights: 0 }); })} />
-          <Text style={[styles.mono, { marginTop: 6 }]}>Amount in NPR follows the sales summary below; type a figure to override it.</Text>
+          <Text style={[styles.mono, { marginTop: 6 }]}>Amount in NPR follows the sales summary below; type a figure to override it. Empty Rate = the sheet's rate.</Text>
         </Card>
       )}
 
       <Sheet
-        title={`Sales summary by sector — ${mon}'${String(period.year).slice(2)}`}
+        title={`Sales summary by sector — ${mon}'${yy}`} titleKey="spp.pivot.title" prefix="spp.pivot"
         columns={[
           { key: 'sector', label: 'Row Labels', w: 150, align: 'left' },
           { key: 'total', label: 'Sum of Total Sales', w: 150 },
           { key: 'cc', label: 'Sum of CC(10%)', w: 130 },
           { key: 'net', label: 'Sum of Net Sales', w: 150 },
-          ...(editing ? [{ key: 'x', label: '', w: 44 }] : []),
+          ...x,
         ]}
         rows={s.pivot.map((p, i) => ({
           key: i,
           cells: {
-            sector: editing ? <Input value={data.spp.pivot[i].sector} onChange={(v) => change((d) => { d.spp.pivot[i].sector = v; })} align="left" numeric={false} /> : p.sector,
+            sector: editing ? <TextIn value={data.spp.pivot[i].sector} onChange={(v) => change((d) => { d.spp.pivot[i].sector = v; })} /> : p.sector,
             total: editing ? <Input value={data.spp.pivot[i].total_sales} onChange={(v) => change((d) => { d.spp.pivot[i].total_sales = v; })} /> : fmt(p.total_sales),
             cc: editing ? <Input value={data.spp.pivot[i].cc} onChange={(v) => change((d) => { d.spp.pivot[i].cc = v; })} /> : fmt(p.cc),
-            net: fmt(p.net_sales),
-            x: editing ? <Pressable onPress={() => change((d) => { d.spp.pivot.splice(i, 1); })}><Text style={{ color: COLORS.danger, fontWeight: '700', textAlign: 'center' }}>✕</Text></Pressable> : '',
+            net: <Fx path={`pivot[${p.sector}].net_sales`} value={p.net_sales} />,
+            x: editing ? <Remove onPress={() => change((d) => { d.spp.pivot.splice(i, 1); })} /> : '',
           },
         }))}
-        total={{ sector: 'Grand Total', total: fmt(s.pivot_total.total_sales), cc: fmt(s.pivot_total.cc), net: fmt(s.pivot_total.net_sales) }}
+        total={{ sector: 'Grand Total', total: <Fx path="pivot.total.total_sales" value={s.pivot_total.total_sales} />,
+          cc: <Fx path="pivot.total.cc" value={s.pivot_total.cc} />, net: <Fx path="pivot.total.net_sales" value={s.pivot_total.net_sales} /> }}
       />
       {editing && (
         <Card>
@@ -660,51 +734,70 @@ function SppSheet({ data, calc, editing, change, period }) {
       )}
 
       <Sheet
-        title={`${mon}'${String(period.year).slice(2)}`}
+        title={`${mon}'${yy}`} titleKey="spp.summary.title"
         columns={[{ key: 'k', label: 'Item', w: 200, align: 'left' }, { key: 'v', label: 'Amount', w: 170 }, { key: 'how', label: '', w: 260, align: 'left' }]}
         rows={[
-          { key: 't', cells: { k: 'Total Sales', v: fmt(s.summary.total_sales), how: 'Sum of Total Sales' } },
-          { key: 'c', cells: { k: 'CC(10%)', v: fmt(s.summary.cc), how: 'Crew commission, 10%' } },
-          { key: 'n', cells: { k: 'Net Sales', v: fmt(s.summary.net_sales), how: 'Total Sales − CC' } },
-          { key: 'a', cells: { k: 'Case amount', v: editing ? <Input value={data.spp.case_amount} onChange={(v) => change((d) => { d.spp.case_amount = v; })} /> : fmt(s.summary.case_amount), how: 'Typed in' } },
-          { key: 'nc', cells: { k: 'No. of Case', v: editing ? <Input value={data.spp.no_of_case} onChange={(v) => change((d) => { d.spp.no_of_case = v; })} /> : int(s.summary.no_of_case), how: 'Typed in' } },
-          { key: 'o', bold: true, bg: COLORS.primarySoft, cells: { k: 'On Board Sales', v: fmt(s.summary.on_board_sales), how: 'Net Sales + Case amount (→ PL Report)' } },
+          { key: 't', cells: { k: <Label k="spp.summary.total_sales" style={cellText} align="left">Total Sales</Label>, v: <Fx path="spp.summary.total_sales" value={s.summary.total_sales} />, how: 'Sum of Total Sales' } },
+          { key: 'c', cells: { k: <Label k="spp.summary.cc" style={cellText} align="left">CC(10%)</Label>, v: <Fx path="spp.summary.cc" value={s.summary.cc} />, how: 'Crew commission, 10%' } },
+          { key: 'n', cells: { k: <Label k="spp.summary.net_sales" style={cellText} align="left">Net Sales</Label>, v: <Fx path="spp.summary.net_sales" value={s.summary.net_sales} />, how: 'Total Sales − CC' } },
+          { key: 'a', cells: { k: <Label k="spp.summary.case_amount" style={cellText} align="left">Case amount</Label>, v: editing ? <Input value={data.spp.case_amount} onChange={(v) => change((d) => { d.spp.case_amount = v; })} /> : fmt(s.summary.case_amount), how: 'Typed in' } },
+          { key: 'nc', cells: { k: <Label k="spp.summary.no_of_case" style={cellText} align="left">No. of Case</Label>, v: editing ? <Input value={data.spp.no_of_case} onChange={(v) => change((d) => { d.spp.no_of_case = v; })} /> : int(s.summary.no_of_case), how: 'Typed in' } },
+          { key: 'o', bold: true, bg: COLORS.primarySoft, cells: { k: <Label k="spp.summary.on_board_sales" style={[cellText, { fontWeight: '700' }]} align="left">On Board Sales</Label>, v: <Fx path="spp.summary.on_board_sales" value={s.summary.on_board_sales} />, how: 'Net Sales + Case amount (→ PL Report)' } },
         ]}
       />
 
       <Sheet
-        title={`Month: ${mon} ${period.year} — frequency and uplift pax`}
-        columns={[{ key: 'sector', label: 'Sector', w: 150, align: 'left' }, { key: 'f', label: 'Frequency', w: 110 }, { key: 'p', label: 'Uplift Pax', w: 120 }]}
+        title={`Month: ${mon} ${period.year}`} titleKey="spp.freq.title" prefix="spp.freq"
+        subtitle="Frequency and uplift pax"
+        columns={[{ key: 'sector', label: 'Sector', w: 150, align: 'left' }, { key: 'f', label: 'Frequency', w: 110 }, { key: 'p', label: 'Uplift Pax', w: 120 }, ...x]}
         rows={s.frequency.map((f, i) => ({
           key: i,
           cells: {
-            sector: editing ? <Input value={data.spp.frequency[i].sector} onChange={(v) => change((d) => { d.spp.frequency[i].sector = v; })} align="left" numeric={false} /> : f.sector,
+            sector: editing ? <TextIn value={data.spp.frequency[i].sector} onChange={(v) => change((d) => { d.spp.frequency[i].sector = v; })} /> : f.sector,
             f: editing ? <Input value={data.spp.frequency[i].frequency} onChange={(v) => change((d) => { d.spp.frequency[i].frequency = v; })} /> : int(f.frequency),
             p: editing ? <Input value={data.spp.frequency[i].uplift_pax} onChange={(v) => change((d) => { d.spp.frequency[i].uplift_pax = v; })} /> : int(f.uplift_pax),
+            x: editing ? <Remove onPress={() => change((d) => { d.spp.frequency.splice(i, 1); })} /> : '',
           },
         }))}
-        total={{ sector: 'Total', f: int(s.frequency_total.frequency), p: int(s.frequency_total.uplift_pax) }}
+        total={{ sector: 'Total', f: <Fx path="frequency.total.frequency" value={s.frequency_total.frequency} f={int} />,
+          p: <Fx path="frequency.total.uplift_pax" value={s.frequency_total.uplift_pax} f={int} /> }}
       />
+      {editing && (
+        <Card>
+          <Button title="Add a frequency line" small tone="secondary" style={{ alignSelf: 'flex-start' }}
+            onPress={() => change((d) => { d.spp.frequency = d.spp.frequency || []; d.spp.frequency.push({ sector: 'KTM-XXX-KTM', frequency: 0, uplift_pax: 0 }); })} />
+        </Card>
+      )}
 
       {(!!s.fleet.length || editing) && (
         <Sheet
-          title="Flights by aircraft"
+          title="Flights by aircraft" titleKey="spp.fleet.title" prefix="spp.fleet"
           columns={[
             { key: 'sector', label: 'Sector', w: 150, align: 'left' }, { key: 'perm', label: 'Flight Permission', w: 130, align: 'left' },
-            { key: 'total', label: 'Total', w: 80 }, { key: 'a320', label: 'A320', w: 80 }, { key: 'a319', label: 'A319', w: 80 },
-            { key: 'type', label: 'Flight Type', w: 120, align: 'left' },
+            { key: 'total', label: 'Total', w: 90 }, { key: 'a320', label: 'A320', w: 80 }, { key: 'a319', label: 'A319', w: 80 },
+            { key: 'type', label: 'Flight Type', w: 120, align: 'left' }, ...x,
           ]}
           rows={s.fleet.map((f, i) => ({
             key: i,
             cells: {
-              sector: f.sector, perm: f.permission, total: int(f.total),
+              sector: editing ? <TextIn value={data.spp.fleet[i].sector} onChange={(v) => change((d) => { d.spp.fleet[i].sector = v; })} /> : f.sector,
+              perm: editing ? <TextIn value={data.spp.fleet[i].permission ?? f.permission} onChange={(v) => change((d) => { d.spp.fleet[i].permission = v; })} /> : f.permission,
+              total: <Fx path={`fleet[${f.sector}].total`} value={f.total} f={int} />,
               a320: editing ? <Input value={data.spp.fleet[i].a320} onChange={(v) => change((d) => { d.spp.fleet[i].a320 = v; })} /> : int(f.a320),
               a319: editing ? <Input value={data.spp.fleet[i].a319} onChange={(v) => change((d) => { d.spp.fleet[i].a319 = v; })} /> : int(f.a319),
-              type: f.type,
+              type: editing ? <TextIn value={data.spp.fleet[i].type ?? f.type} onChange={(v) => change((d) => { d.spp.fleet[i].type = v; })} /> : f.type,
+              x: editing ? <Remove onPress={() => change((d) => { d.spp.fleet.splice(i, 1); })} /> : '',
             },
           }))}
-          total={{ sector: 'Total', total: int(s.fleet_total.total), a320: int(s.fleet_total.a320), a319: int(s.fleet_total.a319) }}
+          total={{ sector: 'Total', total: <Fx path="fleet.total.total" value={s.fleet_total.total} f={int} />,
+            a320: <Fx path="fleet.total.a320" value={s.fleet_total.a320} f={int} />, a319: <Fx path="fleet.total.a319" value={s.fleet_total.a319} f={int} /> }}
         />
+      )}
+      {editing && (
+        <Card>
+          <Button title="Add an aircraft line" small tone="secondary" style={{ alignSelf: 'flex-start' }}
+            onPress={() => change((d) => { d.spp.fleet = d.spp.fleet || []; d.spp.fleet.push({ sector: 'KTM-XXX-KTM', permission: 'Schedule', a320: 0, a319: 0, type: 'Pax flight' }); })} />
+        </Card>
       )}
       <Card>
         {editing
@@ -719,6 +812,7 @@ function SppSheet({ data, calc, editing, change, period }) {
 /* 5. Comparison                                                       */
 /* ------------------------------------------------------------------ */
 function ComparisonSheet({ data, calc, editing, change, period }) {
+  const { admin } = React.useContext(ReportCtx);
   const rowsAll = calc.comparison.rows;
   const { region, hideZero, bar } = useRegionFilter(rowsAll);
   const prevLabel = data.comparison.previous_label || '';
@@ -748,7 +842,7 @@ function ComparisonSheet({ data, calc, editing, change, period }) {
         </Card>
       )}
       <Sheet
-        title={`Pax Detail for ${prevLabel} → ${mon} ${period.year}`}
+        title={`Pax Detail for ${prevLabel} → ${mon} ${period.year}`} titleKey="cmp.title" prefix="cmp"
         subtitle="Sales per Pax = USD ÷ Pax · Change in flights = (this − previous) ÷ this · Change in pax = (this − previous) ÷ this · Change in sales per pax = this − previous"
         columns={[
           { key: 'region', label: 'Region', w: 110, align: 'left' },
@@ -771,16 +865,21 @@ function ComparisonSheet({ data, calc, editing, change, period }) {
             region: r.region, sector: r.sector,
             pu: editing ? <Input value={prevValue(r.sector, 'usd', r.prev_usd)} onChange={(v) => setPrev(r.sector, 'usd', v)} /> : fmt(r.prev_usd),
             pp: editing ? <Input value={prevValue(r.sector, 'pax', r.prev_pax)} onChange={(v) => setPrev(r.sector, 'pax', v)} /> : int(r.prev_pax),
-            ps: fmt(r.prev_spp),
+            ps: <Fx path={`cmp[${r.sector}].prev_spp`} value={r.prev_spp} />,
             pf: editing ? <Input value={prevValue(r.sector, 'flights', r.prev_flights)} onChange={(v) => setPrev(r.sector, 'flights', v)} /> : int(r.prev_flights),
-            u: fmt(r.usd), p: int(r.pax), s: fmt(r.spp), f: int(r.flights),
-            cf: colored(r.change_flights, pct(r.change_flights)),
-            cp: colored(r.change_pax, pct(r.change_pax)),
-            cs: colored(r.change_spp, fmt(r.change_spp)),
+            u: <Fx path={`cmp[${r.sector}].usd`} value={r.usd} />,
+            p: <Fx path={`cmp[${r.sector}].pax`} value={r.pax} f={int} />,
+            s: <Fx path={`cmp[${r.sector}].spp`} value={r.spp} />,
+            f: <Fx path={`cmp[${r.sector}].flights`} value={r.flights} f={int} />,
+            cf: admin ? <Fx path={`cmp[${r.sector}].change_flights`} value={r.change_flights} f={pct} scale={100} /> : colored(r.change_flights, pct(r.change_flights)),
+            cp: admin ? <Fx path={`cmp[${r.sector}].change_pax`} value={r.change_pax} f={pct} scale={100} /> : colored(r.change_pax, pct(r.change_pax)),
+            cs: admin ? <Fx path={`cmp[${r.sector}].change_spp`} value={r.change_spp} /> : colored(r.change_spp, fmt(r.change_spp)),
           },
         }))}
-        total={{ region: 'Grand Total', pu: fmt(t.prev_usd), pp: int(t.prev_pax), ps: fmt(t.prev_spp), pf: int(t.prev_flights),
-          u: fmt(t.usd), p: int(t.pax), s: fmt(t.spp), f: int(t.flights) }}
+        total={{ region: 'Grand Total',
+          ...Object.fromEntries([['pu', 'prev_usd', fmt], ['pp', 'prev_pax', int], ['ps', 'prev_spp', fmt], ['pf', 'prev_flights', int],
+            ['u', 'usd', fmt], ['p', 'pax', int], ['s', 'spp', fmt], ['f', 'flights', int]]
+            .map(([c, k, f]) => [c, <Fx key={c} path={`cmp.total.${k}`} value={t[k]} f={f} />])) }}
       />
     </>
   );
@@ -802,7 +901,7 @@ function GraphSheet({ calc, period }) {
   return (
     <>
       <Card>
-        <Text style={[styles.sectionTitle, { textAlign: 'center' }]}>Item Wise Contribution Margin in USD — {MONTHS[period.month - 1]} {period.year}</Text>
+        <Label k="graph.title" style={styles.sectionTitle}>{`Item Wise Contribution Margin in USD — ${MONTHS[period.month - 1]} ${period.year}`}</Label>
         <Text style={[styles.mono, { textAlign: 'center', marginBottom: 8 }]}>Pareto: items by margin, largest first; the line is the cumulative share.</Text>
         <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
           {data.length ? (
@@ -829,7 +928,7 @@ function GraphSheet({ calc, period }) {
           ) : <Text style={styles.empty}>No margin to chart for this month.</Text>}
         </View>
       </Card>
-      <Sheet
+      <Sheet prefix="graph"
         columns={[{ key: 'sl', label: 'SL.No', w: 60 }, { key: 'item', label: 'Items Name', w: 230, align: 'left' }, { key: 'cm', label: 'Item Wise Contribution Margin in USD', w: 200 }]}
         rows={calc.graph.items.map((g, i) => ({ key: i, cells: { sl: String(i + 1), item: g.item, cm: fmt(g.cm_usd) } }))}
       />

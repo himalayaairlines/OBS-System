@@ -772,6 +772,31 @@ class CrewSystemTests(unittest.TestCase):
         dxb = [s for s in c["spp"]["sectors"] if s["sector"] == "KTM-DXB-KTM"][0]
         self.assertAlmostEqual(dxb["spp"], 12600 / 140 / 100)
         self.assertEqual(compute(up["data"])["pl"]["profit"]["npr"], c["pl"]["profit"]["npr"])
+        # The administrator can type over any worked-out cell and rename headings;
+        # what depends on it uses the typed figure. Management cannot.
+        pdata = up["data"]
+        pdata["overrides"] = {"vc[Test Juice].total_cost": 600, "pl.fixed_cost.npr": 5000}
+        pdata["labels"] = {"pl.line.profit": "Net Profit", "vc.col.item": "Item"}
+        self.assertEqual(call("PUT", f"/detailed-reports/{py}/{pm}", "MGT001", {"data": pdata, "remarks": "override"})[0], 403)
+        status, ov = call("PUT", f"/detailed-reports/{py}/{pm}", "ADMIN001", {"data": pdata, "remarks": "Agreed with finance"})
+        self.assertEqual(status, 200, ov)
+        oc = ov["computed"]
+        self.assertEqual(oc["vc"]["rows"][0]["total_cost"], 600)
+        self.assertAlmostEqual(oc["vc"]["rows"][0]["total_cost_usd"], 600 / 140)          # F follows the typed E
+        self.assertAlmostEqual(oc["pl"]["raw_materials"]["npr"], 600)
+        self.assertAlmostEqual(oc["pl"]["profit"]["npr"], (12740 - (600 + 1000 + 2000)) - 5000)
+        self.assertIn("pl.fixed_cost.npr", oc["overridden"])
+        req = urllib.request.Request(f"{BASE}/detailed-reports/{py}/{pm}/xlsx", headers={"Authorization": f"Bearer {login('ADMIN001')}"})
+        with urllib.request.urlopen(req, timeout=30) as response:
+            wb2 = load_workbook(BytesIO(response.read()))
+        self.assertEqual(wb2.worksheets[1]["B9"].value, 5000)                 # typed over: a figure
+        self.assertEqual(wb2.worksheets[1]["B12"].value, "=B8-B9")           # still a formula
+        self.assertEqual(wb2.worksheets[1]["A12"].value, "Net Profit")
+        self.assertEqual(wb2.worksheets[0]["E3"].value, 600)
+        self.assertEqual(wb2.worksheets[0]["B2"].value, "Item")
+        # Management can still change the typed-in figures (overrides kept as they are).
+        pdata["pl"]["electricity"] = 1500
+        self.assertEqual(call("PUT", f"/detailed-reports/{py}/{pm}", "MGT001", {"data": pdata, "remarks": "bill"})[0], 200)
         # This month compares against the uploaded month.
         status, now = call("POST", f"{url}/refresh", "MGT001")
         prev = [r for r in now["computed"]["comparison"]["rows"] if r["sector"] == "KTM-DXB-KTM"][0]
