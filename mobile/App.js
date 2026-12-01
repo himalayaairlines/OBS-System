@@ -327,9 +327,11 @@ function AppContent() {
   // without NetInfo firing.
   const autoSync = useCallback(async () => {
     if (autoSyncBusy.current || !user) return;
-    const [queue, reconQueue, steps] = await Promise.all([readQueue(), readReconQueue(), outboxCount()]);
-    if (!queue.length && !reconQueue.length && !steps) return;
+    // Taken before anything is awaited, so two triggers at once (back online
+    // and the timer) never send the same queued step twice.
     autoSyncBusy.current = true;
+    const [queue, reconQueue, steps] = await Promise.all([readQueue(), readReconQueue(), outboxCount()]).catch(() => [[], [], 0]);
+    if (!queue.length && !reconQueue.length && !steps) { autoSyncBusy.current = false; return; }
     try {
       const result = await flushAll();
       // The trip steps (finish, remaining stock, forms, start second, stock

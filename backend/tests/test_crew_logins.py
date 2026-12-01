@@ -425,12 +425,30 @@ class CrewSystemTests(unittest.TestCase):
         blk = sector(call("GET", url, "MGT001")[1])
         self.assertAlmostEqual(blk["auto"]["total_npr"], price * 5)
         self.assertEqual((blk["collected_from"], blk["total_collected"]), ("sales", price * 5))
-        # Any crew member on the sector counts the cash: NPR 100 short.
-        short = int(price * 5) - 100
-        notes = {"100": short // 100} if short % 100 == 0 else {"5": short // 5}
-        status, sheet = call("PUT", f"{url}/blocks", b, {"crew_account": b, "section": "collection", "denominations": notes})
+        # 7.21: every crew member counts the cash of their own sales (B: 2, A: 3);
+        # the sector adds the counts up. A is NPR 100 short.
+        b_notes = {"5": int(price * 2) // 5}
+        status, sheet = call("PUT", f"{url}/blocks", b, {"crew_account": a, "section": "collection", "denominations": b_notes})
         self.assertEqual(status, 200, sheet)
-        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})[0], 400)
+        blk = sector(sheet)
+        self.assertEqual([c["crew_account"] for c in blk["contributions"]], [b])      # counted as B's own, whatever was named
+        self.assertFalse(blk["collection_complete"])
+        self.assertEqual([w["crew_account"] for w in blk["waiting_count_from"]], [a])
+        self.assertEqual(blk["reconcile"]["status"], "pending")
+        self.assertIn("Waiting for the cash count", blk["reconcile"]["reason"])
+        self.assertEqual(call("POST", f"{url}/approve", "INV001", {"remarks": "x"})[0], 400)  # not complete
+        short = int(price * 3) - 100
+        notes = {"5": short // 5}
+        status, sheet = call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})
+        self.assertEqual(status, 200, sheet)
+        blk = sector(sheet)
+        self.assertTrue(blk["collection_complete"])
+        self.assertEqual(blk["total_collected"], price * 5 - 100)
+        self.assertEqual({c["crew_account"]: c["difference"] for c in blk["contributions"]}, {a: -100.0, b: 0.0})
+        # The same count replayed from the phone's offline queue is accepted; a different one is not.
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": notes})[0], 200)
+        self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": {"5": 1}})[0], 400)
+        short = int(price * 5) - 100
         # No notice until every rostered phone has uploaded (finished the sector).
         self.assertFalse([x for x in call("GET", "/cash/alerts", "MGT001")[1] if x["flight_id"] == leg["id"]])
         for who in (a, b):
@@ -442,8 +460,8 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("POST", f"/cash/alerts/{alerts[0]['id']}/fix", "MGT001", {"remarks": "system"})[0], 403)
         self.assertEqual(call("POST", f"{url}/approve", "INV001", {})[0], 400)       # open difference: remarks needed
         # The administrator corrects it with remarks; the notice closes by itself.
-        full = int(price * 5)
-        fixed_notes = {"100": full // 100} if full % 100 == 0 else {"5": full // 5}
+        full = int(price * 3)
+        fixed_notes = {"5": full // 5}
         self.assertEqual(call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection", "denominations": fixed_notes})[0], 400)
         status, sheet = call("PUT", f"{url}/blocks", "ADMIN001", {"crew_account": a, "section": "collection",
                                                                  "denominations": fixed_notes, "remarks": "Recounted the bag"})
@@ -490,7 +508,11 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((r["status"], r["float_difference"], r["expected"]), ("pending", 100, price * 2 + 100))
         total = int(price * 2 + 100)
         self.assertEqual(total % 5, 0)
+        # A hands in the whole bag; the other phone sold too, so it still waits for that count.
         self.assertEqual(call("PUT", f"{url}/blocks", a, {"crew_account": a, "section": "collection", "denominations": {"5": total // 5}})[0], 200)
+        r, _ = rec()
+        self.assertEqual(r["status"], "pending")
+        self.assertEqual(call("PUT", f"{url}/blocks", CREW[1], {"section": "collection", "crew_account": CREW[1], "denominations": {}})[0], 200)
         r, view = rec()
         self.assertEqual((r["status"], r["difference"], r["collected"]), ("match", 0, total))
         fr, fview = rec("FIN001")

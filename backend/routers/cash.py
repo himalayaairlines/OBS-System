@@ -90,6 +90,17 @@ CREATE TABLE IF NOT EXISTS cash_alerts (
     closed_at TEXT, closed_by TEXT, close_reason TEXT, close_remarks TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cash_alerts_open ON cash_alerts(closed_at);
+-- 7.21: every crew member counts the cash of their own sales on their own
+-- phone (also offline); the sector's collection is the sum of these counts.
+CREATE TABLE IF NOT EXISTS cash_collections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sheet_id INTEGER NOT NULL REFERENCES cash_sheets(id) ON DELETE CASCADE,
+    crew_account TEXT NOT NULL,
+    crew_name TEXT,
+    npr_collect TEXT, fcy_collect TEXT,
+    saved_by TEXT, saved_at TEXT, remarks TEXT,
+    UNIQUE(sheet_id, crew_account)
+);
 """
 
 
@@ -253,6 +264,79 @@ def _auto_collection(connection, flight_id):
 EMPTY_AUTO = {"lines": [], "total_npr": 0.0, "transactions": 0}
 
 
+def _auto_by_crew(connection, flight_id):
+    """7.21: the cash each crew login took on the sector, from its own sales."""
+    out = {}
+    for r in connection.execute(
+            """SELECT crew_id, COALESCE(transaction_currency, 'NPR') AS currency,
+                      ROUND(COALESCE(exchange_rate_to_npr, 1), 6) AS rate,
+                      ROUND(SUM(transaction_currency_amount), 2) AS amount,
+                      COUNT(DISTINCT order_ref) AS transactions
+               FROM sales WHERE flight_id=? AND sale_type='NORMAL'
+               GROUP BY crew_id, currency, rate
+               ORDER BY crew_id, CASE currency WHEN 'NPR' THEN 0 ELSE 1 END, currency""", (flight_id,)):
+        crew = out.setdefault(r["crew_id"], {"lines": [], "total_npr": 0.0, "transactions": 0})
+        rate = 1.0 if r["currency"] == "NPR" else float(r["rate"] or 1)
+        amount = float(r["amount"] or 0)
+        crew["lines"].append({"currency": r["currency"], "amount": amount, "rate": rate, "npr": round(amount * rate, 2),
+                              "transactions": int(r["transactions"] or 0)})
+        crew["total_npr"] = round(crew["total_npr"] + amount * rate, 2)
+        crew["transactions"] += int(r["transactions"] or 0)
+    return out
+
+
+def _counted(npr_text, fcy_text):
+    npr = _loads(npr_text, {})
+    fcy = _loads(fcy_text, [])
+    npr_total = _deno_total(npr)
+    fcy_npr = round(sum(float(x.get("amount") or 0) * float(x.get("rate") or 0) for x in fcy), 2)
+    return npr, fcy, npr_total, fcy_npr
+
+
+def _collection_state(connection, sheet, flight_id):
+    """The crew's counts, who sold on the sector, and whether every one who
+    sold has counted (only then is the sector's cash compared with the sales)."""
+    rows = [dict(r) for r in connection.execute(
+        "SELECT * FROM cash_collections WHERE sheet_id=? ORDER BY id", (sheet["id"],))] if sheet else []
+    sellers = [r["crew_id"] for r in connection.execute(
+        "SELECT DISTINCT crew_id FROM sales WHERE flight_id=? AND sale_type='NORMAL' ORDER BY crew_id", (flight_id,))]
+    counted = {r["crew_account"] for r in rows}
+    waiting = [a for a in sellers if a not in counted]
+    return rows, sellers, waiting, bool(rows) and not waiting
+
+
+def _names(connection, accounts):
+    if not accounts:
+        return {}
+    marks = ",".join("?" * len(accounts))
+    return {r["employee_id"]: r["name"] for r in connection.execute(
+        f"SELECT employee_id, name FROM users WHERE employee_id IN ({marks})", list(accounts))}
+
+
+def _aggregate(connection, sheet, flight):
+    """The sector's collection = the sum of every crew member's count."""
+    rows = [dict(r) for r in connection.execute("SELECT * FROM cash_collections WHERE sheet_id=? ORDER BY id", (sheet["id"],))]
+    notes, fcy = {}, {}
+    for r in rows:
+        for d, q in _loads(r["npr_collect"], {}).items():
+            notes[d] = notes.get(d, 0) + int(q or 0)
+        for x in _loads(r["fcy_collect"], []):
+            key = (x.get("currency"), round(float(x.get("rate") or 0), 6))
+            line = fcy.setdefault(key, {"currency": key[0], "deno": None, "qty": None, "amount": 0.0, "rate": key[1], "npr": 0.0})
+            line["amount"] = round(line["amount"] + float(x.get("amount") or 0), 2)
+            line["npr"] = round(line["amount"] * key[1], 2)
+    latest = max((r["saved_at"] or "" for r in rows), default=None) or None
+    by = ", ".join(dict.fromkeys(r["crew_account"] for r in rows)) or None
+    row = connection.execute("SELECT id FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?", (sheet["id"], SECTOR)).fetchone()
+    if not row:
+        connection.execute("INSERT INTO cash_sheet_crew(sheet_id,crew_account,crew_name,staff_no) VALUES (?,?,?,?)",
+                           (sheet["id"], SECTOR, _sector_label(flight)[:80], SECTOR))
+    connection.execute(
+        "UPDATE cash_sheet_crew SET npr_collect=?, fcy_collect=?, collection_by=?, collection_at=? WHERE sheet_id=? AND crew_account=?",
+        (json.dumps(notes) if rows else None, json.dumps(list(fcy.values())) if rows else None, by, latest if rows else None,
+         sheet["id"], SECTOR))
+
+
 def _commission_by_account(connection, flight_id):
     """7.19: the sector's commission (pool + combos), under the one SECTOR block."""
     from routers.analytics import sector_commission
@@ -351,7 +435,10 @@ def _reconcile(b) -> dict:
     saved = b.get("saved") or {}
     counted = bool(saved.get("collection"))
     floats = bool(saved.get("float_open")) and bool(saved.get("float_close"))
-    if not counted:
+    if not counted and b.get("waiting_count_from"):
+        status, reason = "pending", ("Waiting for the cash count of: "
+                                     + ", ".join(w["crew_name"] for w in b["waiting_count_from"]) + ".")
+    elif not counted:
         status, reason = "pending", "The cash sales collection has not been counted and saved yet."
     elif not floats:
         status, reason = "pending", "The opening and closing floating cash are not both saved yet."
@@ -384,11 +471,44 @@ def _render(connection, flight, user):
         b["crew_text"] = crew_text
         b["sector"] = {"flight_id": flight["id"], "direction": flight["direction"], "origin": flight["origin"],
                        "destination": flight["destination"]}
+    # 7.21: every crew member's own count; the sector adds them up.
+    contrib_rows, sellers, waiting, complete = _collection_state(connection, sheet, flight["id"])
+    by_crew = _auto_by_crew(connection, flight["id"])
+    names = _names(connection, set(sellers) | {r["crew_account"] for r in contrib_rows} | set(_rostered(connection, flight["id"])))
+    contributions = []
+    for r in contrib_rows:
+        npr, fcy, npr_total, fcy_npr = _counted(r["npr_collect"], r["fcy_collect"])
+        mine_auto = by_crew.get(r["crew_account"], EMPTY_AUTO)
+        contributions.append({
+            "crew_account": r["crew_account"], "crew_name": r["crew_name"] or names.get(r["crew_account"]) or r["crew_account"],
+            "npr_collect": npr, "npr_total": npr_total, "fcy_collect": fcy, "fcy_npr_total": fcy_npr,
+            "total": round(npr_total + fcy_npr, 2), "auto": mine_auto,
+            "difference": round(npr_total + fcy_npr - mine_auto["total_npr"], 2),
+            "saved_by": r["saved_by"], "saved_at": r["saved_at"], "remarks": r["remarks"],
+        })
+    approved_sheet = status == "APPROVED"
+    me = user["employee_id"]
+    crew_view = user["role"] in CREW_ROLES
+    expected = []
+    for a in dict.fromkeys(list(sellers) + [c["crew_account"] for c in contributions]
+                           + ([me] if crew_view else [])):
+        expected.append({"crew_account": a, "crew_name": names.get(a) or a, "auto": by_crew.get(a, EMPTY_AUTO),
+                         "counted": any(c["crew_account"] == a for c in contributions)})
+    for b in blocks + pending:
+        b["contributions"] = contributions
+        b["expected_counts"] = expected
+        b["waiting_count_from"] = [{"crew_account": a, "crew_name": names.get(a) or a} for a in waiting]
+        b["collection_complete"] = complete
+        b["my_count"] = next((c for c in contributions if c["crew_account"] == me), None)
+        b["may_count"] = bool(_may_section(user, "collection", flight)) and (not approved_sheet or _is_admin(user))
     uploaded = _all_uploaded(connection, flight)
     auto = _auto_collection(connection, flight["id"])
     for b in blocks:
-        b["differences"] = _differences(b) if uploaded else []
         b["auto"] = auto.get(b["crew_account"], EMPTY_AUTO)
+        # Until every crew member who sold has counted, the sector is not compared.
+        if not complete:
+            b["saved"] = {**b["saved"], "collection": False}
+        b["differences"] = _differences(b) if uploaded and complete else []
         # Until the cash is counted and saved, the collection is what the
         # sales say, and it keeps growing as the phones sync.
         b["collected_from"] = "counted" if b["saved"]["collection"] else "sales"
@@ -493,10 +613,11 @@ def reconcile(connection, flight, by="system"):
     system = _system_collection(connection, flight["id"])
     commission, _ = _commission_by_account(connection, flight["id"])
     fake_user = {"role": "admin", "employee_id": by}
+    complete = _collection_state(connection, sheet, flight["id"])[3]
     for row in connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
                                   (sheet["id"], SECTOR)).fetchall():
         block = _block(row, system, commission, flight["status"], sheet["status"], fake_user)
-        diffs = _differences(block)
+        diffs = _differences(block) if complete else []
         open_alert = connection.execute(
             "SELECT * FROM cash_alerts WHERE sheet_id=? AND crew_account=? AND closed_at IS NULL",
             (sheet["id"], row["crew_account"])).fetchone()
@@ -658,9 +779,40 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                 (sheet["id"], account, _sector_label(flight)[:80], SECTOR))
             row = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
                                      (sheet["id"], account)).fetchone()
+        # 7.21: the collection is counted by each crew member for their own
+        # sales; the sector's figure is the sum. The crew count their own;
+        # the office may enter (or the administrator correct) anyone's.
+        contributor = None
+        contrib = None
+        if section == "collection":
+            if user["role"] in CREW_ROLES:
+                contributor = user["employee_id"]
+            else:
+                contributor = (data.crew_account or "").strip()[:40]
+                if not contributor or contributor == SECTOR:
+                    contributor = "OFFICE"
+            # A collection saved for the whole sector before 7.21 becomes one count.
+            if row["collection_at"] and not connection.execute(
+                    "SELECT 1 FROM cash_collections WHERE sheet_id=?", (sheet["id"],)).fetchone():
+                connection.execute(
+                    "INSERT OR IGNORE INTO cash_collections(sheet_id,crew_account,crew_name,npr_collect,fcy_collect,saved_by,saved_at,remarks) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (sheet["id"], row["collection_by"] or "OFFICE", None, row["npr_collect"], row["fcy_collect"],
+                     row["collection_by"], row["collection_at"], "Counted for the whole sector"))
+            contrib = connection.execute("SELECT * FROM cash_collections WHERE sheet_id=? AND crew_account=?",
+                                         (sheet["id"], contributor)).fetchone()
         saved_at = {"float_open": row["float_open_at"], "float_close": row["float_close_at"],
-                    "collection": row["collection_at"]}[section]
+                    "collection": contrib["saved_at"] if contrib else None}[section]
         correcting = bool(saved_at) or sheet["status"] == "APPROVED"
+        # The same count sent again (a phone replaying its offline queue) is not a change.
+        if section == "collection" and contrib and not remarks:
+            same_notes = _loads(contrib["npr_collect"], {}) == _clean_denominations(data.denominations)
+            same_fcy = [(x.get("currency"), round(float(x.get("amount") or 0), 2), round(float(x.get("rate") or 0), 6))
+                        for x in _loads(contrib["fcy_collect"], [])] == [
+                (l.currency.strip().upper(), round(l.amount or (l.deno or 0) * (l.qty or 0), 2), round(l.rate, 6))
+                for l in data.fcy if (l.amount or (l.deno or 0) * (l.qty or 0))]
+            if same_notes and same_fcy:
+                return _render(connection, flight, user)
         if correcting:
             if not _is_admin(user):
                 raise HTTPException(status_code=400,
@@ -669,7 +821,8 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                 raise HTTPException(status_code=400, detail="Remarks are mandatory when changing a saved part.")
         now = _now()
         before = {"float_open": row["float_open"], "float_close": row["float_close"],
-                  "npr_collect": row["npr_collect"], "fcy_collect": row["fcy_collect"]}
+                  "npr_collect": contrib["npr_collect"] if contrib else None,
+                  "fcy_collect": contrib["fcy_collect"] if contrib else None}
         if section in ("float_open", "float_close"):
             values = _clean_denominations(data.denominations)
             connection.execute(
@@ -688,15 +841,21 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                     fcy.append({"currency": code, "deno": line.deno, "qty": line.qty,
                                 "amount": round(amount, 2), "rate": round(line.rate, 6),
                                 "npr": round(amount * line.rate, 2)})
+            name = _names(connection, [contributor]).get(contributor)
             connection.execute(
-                "UPDATE cash_sheet_crew SET npr_collect=?, fcy_collect=?, collection_by=?, collection_at=? WHERE id=?",
-                (json.dumps(values), json.dumps(fcy), user["employee_id"], now, row["id"]))
-            detail = {"npr": values, "npr_total": _deno_total(values), "fcy": fcy}
-        if remarks:
+                """INSERT INTO cash_collections(sheet_id,crew_account,crew_name,npr_collect,fcy_collect,saved_by,saved_at,remarks)
+                   VALUES (?,?,?,?,?,?,?,?)
+                   ON CONFLICT(sheet_id,crew_account) DO UPDATE SET npr_collect=excluded.npr_collect,
+                     fcy_collect=excluded.fcy_collect, saved_by=excluded.saved_by, saved_at=excluded.saved_at,
+                     remarks=COALESCE(excluded.remarks, cash_collections.remarks)""",
+                (sheet["id"], contributor, name, json.dumps(values), json.dumps(fcy), user["employee_id"], now, remarks))
+            _aggregate(connection, sheet, flight)
+            detail = {"npr": values, "npr_total": _deno_total(values), "fcy": fcy, "counted_for": contributor}
+        if remarks and section != "collection":
             connection.execute("UPDATE cash_sheet_crew SET remarks=? WHERE id=?", (remarks, row["id"]))
         if correcting:
             detail["before"] = before
-        _event(connection, sheet["id"], user["employee_id"], "CORRECTED" if correcting else "SAVED", account,
+        _event(connection, sheet["id"], user["employee_id"], "CORRECTED" if correcting else "SAVED", contributor or account,
                {"section": section, **detail}, remarks)
         connection.commit()
         reconcile(connection, flight, by=user["employee_id"])
@@ -724,11 +883,10 @@ def approve_sheet(flight_id: int, data: ApproveIn, user: dict = Depends(requires
             raise HTTPException(status_code=400, detail="Nothing has been entered on this cash sheet yet.")
         if sheet["status"] == "APPROVED":
             raise HTTPException(status_code=400, detail="This cash sheet is already approved.")
-        unsaved = connection.execute(
-            "SELECT COUNT(*) c FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=? AND collection_at IS NOT NULL",
-            (sheet["id"], SECTOR)).fetchone()["c"] == 0
-        if unsaved:
-            raise HTTPException(status_code=400, detail="The cash sales collection of this sector has not been saved yet.")
+        _rows, _sellers, waiting, complete = _collection_state(connection, sheet, flight_id)
+        if not complete:
+            who = ", ".join(waiting) if waiting else "nobody yet"
+            raise HTTPException(status_code=400, detail=f"The cash sales collection is not complete: still to count: {who}.")
         open_alerts = connection.execute(
             "SELECT COUNT(*) c FROM cash_alerts WHERE sheet_id=? AND closed_at IS NULL", (sheet["id"],)).fetchone()["c"]
         remarks = (data.remarks or "").strip() or None

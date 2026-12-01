@@ -465,7 +465,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
               <Text style={paper.crewTitle}>{block.legTitle}</Text>
               {!!block.pending_upload && <Pill label="Saved on this device · waiting to upload" tone="warning" />}
             </View>
-            <CollectionSection block={block} busy={busy} isAdmin={data.is_admin} allUploaded={data.all_uploaded} onSave={saveBlock} />
+            <CrewCounts block={block} user={user} busy={busy} isAdmin={data.is_admin} allUploaded={data.all_uploaded} onSave={saveBlock} />
             <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
             {!!block.auto?.transactions && (
               <Text style={styles.mono}>The phones recorded {block.auto.transactions} sale(s) on this sector, worth {npr(block.auto.total_npr)} (every crew login together).</Text>
@@ -834,9 +834,9 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
               const total = counting ? collected : Number(block.auto?.total_npr || 0);
               return (
                 <>
-                  <TotalRow label={`Total Cash Collected (NPR)${counting ? '' : ' — from sales'}`} value={total} strong />
-                  <TotalRow label="Crew Commission (10%)" value={commission} />
-                  <TotalRow label="Net Cash" value={total - commission} strong />
+                  <TotalRow label={`${block.countFor ? 'Cash counted (NPR)' : 'Total Cash Collected (NPR)'}${counting ? '' : ' — from sales'}`} value={total} strong />
+                  {!block.countFor && <TotalRow label="Crew Commission (10%)" value={commission} />}
+                  {!block.countFor && <TotalRow label="Net Cash" value={total - commission} strong />}
                   {counting && Math.abs(collected - Number(block.auto?.total_npr || 0)) > 0.5 && (
                     <Text style={[styles.mono, { color: COLORS.warning, textAlign: 'right' }]}>
                       Sales recorded {money(block.auto?.total_npr)} · counted {money(collected)}
@@ -854,6 +854,111 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
       )}
       <SectionFooter edit={edit} busy={busy} onSave={save} saveTitle="Save cash sales collection"
         onCancel={() => { setNotes(block.npr_collect || {}); setFcy(initialFcy()); edit.setEditing(false); }} />
+    </View>
+  );
+}
+
+/*
+ * 7.21: every crew member counts the cash of their own sales on their own
+ * phone (also with no signal). When the phones are back online the counts
+ * upload by themselves and the sector's collection is their sum, which is
+ * what Management and the administrator see and approve.
+ */
+function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
+  const [open, setOpen] = useState(null);
+  const isCrew = ['crew', 'crew_supervisor'].includes(user.role);
+  const counts = block.contributions || [];
+  const expected = block.expected_counts || [];
+  const countOf = (a) => counts.find((c) => c.crew_account === a);
+  const pseudo = (account, name, auto) => {
+    const c = countOf(account);
+    const lines = auto?.lines || [];
+    return {
+      id: `${block.id}-count-${account}`, crew_account: account, countFor: account, crew_name: name,
+      legTitle: `${block.legTitle} · ${name}`, flightId: block.flightId, legIndex: block.legIndex, legSheet: block.legSheet,
+      npr_collect: c?.npr_collect || {}, fcy_collect: c?.fcy_collect || [],
+      saved: { collection: !!c }, editable: { collection: !!block.may_count && (!c || isAdmin) },
+      auto: auto || { lines: [], total_npr: 0, transactions: 0 },
+      system_suggestion: {
+        fcy: lines.filter((l) => l.currency !== 'NPR').map((l) => ({ currency: l.currency, amount: l.amount, rate: l.rate })),
+        npr_total: lines.filter((l) => l.currency === 'NPR').reduce((t, l) => t + Number(l.amount || 0), 0),
+      },
+      commission: 0, collection_by: c?.saved_by, collection_at: c?.saved_at, pending_upload: c?.pending_upload,
+    };
+  };
+  const totalSales = expected.reduce((t, e) => t + Number(e.auto?.total_npr || 0), 0);
+  const totalCounted = counts.reduce((t, c) => t + Number(c.total || 0), 0);
+  const me = isCrew ? expected.find((e) => e.crew_account === user.employee_id) || { crew_account: user.employee_id, crew_name: user.name, auto: null } : null;
+  return (
+    <View>
+      <View style={[paper.table, { marginTop: 6 }]}>
+        <View style={[paper.tr, paper.head]}>
+          <Cell flex={2}><Text style={paper.th}>Crew member</Text></Cell>
+          <Cell align="right"><Text style={paper.th}>Sales (phones)</Text></Cell>
+          <Cell align="right"><Text style={paper.th}>Cash counted</Text></Cell>
+          <Cell align="right" last><Text style={paper.th}>Difference</Text></Cell>
+        </View>
+        {expected.map((e) => {
+          const c = countOf(e.crew_account);
+          return (
+            <View key={e.crew_account} style={paper.tr}>
+              <Cell flex={2}>
+                <Text style={paper.td}>{e.crew_name}{e.crew_name !== e.crew_account ? ` (${e.crew_account})` : ''}</Text>
+                {!!c?.pending_upload && <Text style={[styles.mono, { color: COLORS.warning }]}>saved on this phone · waiting to upload</Text>}
+              </Cell>
+              <Cell align="right"><Text style={paper.td}>{money(e.auto?.total_npr)}</Text></Cell>
+              <Cell align="right"><Text style={[paper.td, !c && { color: COLORS.muted }]}>{c ? money(c.total) : 'not counted yet'}</Text></Cell>
+              <Cell align="right" last>
+                <Text style={[paper.td, c && Math.abs(c.difference) > 0.5 && { color: COLORS.danger, fontWeight: '700' }]}>
+                  {c ? `${c.difference > 0 ? '+' : ''}${money(c.difference)}` : ''}
+                </Text>
+              </Cell>
+            </View>
+          );
+        })}
+        {!expected.length && <View style={paper.tr}><Cell last><Text style={[paper.td, { color: COLORS.muted }]}>No sales on this sector yet.</Text></Cell></View>}
+        <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: COLORS.surfaceAlt }]}>
+          <Cell flex={2}><Text style={[paper.td, { fontWeight: '700' }]}>Sector total</Text></Cell>
+          <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(totalSales)}</Text></Cell>
+          <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(totalCounted)}</Text></Cell>
+          <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{counts.length ? money(totalCounted - totalSales) : ''}</Text></Cell>
+        </View>
+      </View>
+      {block.collection_complete
+        ? <Pill label="Every crew member has counted · the sector total is the sum" tone="success" />
+        : !!(block.waiting_count_from || []).length && (
+          <Text style={[styles.mono, { marginTop: 4 }]}>Waiting for the cash count of: {(block.waiting_count_from || []).map((w) => w.crew_name).join(', ')}. Each count uploads by itself when that phone is online.</Text>
+        )}
+
+      {isCrew && block.may_count && (
+        <View style={{ marginTop: 10 }}>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>Your cash count · your own sales</Text>
+          <CollectionSection block={pseudo(me.crew_account, me.crew_name || user.name, me.auto)} busy={busy} isAdmin={isAdmin} allUploaded={allUploaded} onSave={onSave} />
+        </View>
+      )}
+      {!isCrew && block.may_count && (
+        <View style={[styles.wrap, { marginTop: 8 }]}>
+          {expected.filter((e) => !countOf(e.crew_account) || isAdmin).map((e) => (
+            <Button key={e.crew_account} small tone={open === e.crew_account ? 'secondary' : 'ghost'}
+              title={`${countOf(e.crew_account) ? 'Correct' : 'Enter'} the count of ${e.crew_name}`}
+              onPress={() => setOpen((o) => (o === e.crew_account ? null : e.crew_account))} />
+          ))}
+        </View>
+      )}
+      {!isCrew && !!open && (() => {
+        const e = expected.find((x) => x.crew_account === open);
+        return e ? (
+          <View style={{ marginTop: 8 }}>
+            <CollectionSection block={pseudo(e.crew_account, e.crew_name, e.auto)} busy={busy} isAdmin={isAdmin} allUploaded={allUploaded}
+              onSave={async (...args) => { const ok = await onSave(...args); if (ok) setOpen(null); return ok; }} />
+          </View>
+        ) : null;
+      })()}
+      <View style={{ marginTop: 8, alignSelf: 'flex-end', minWidth: 260 }}>
+        <TotalRow label={`Total Cash Collected (NPR)${block.collection_complete ? '' : ' — from sales until every count is in'}`} value={block.total_collected} strong />
+        <TotalRow label="Crew Commission (10%)" value={block.commission} />
+        <TotalRow label="Net Cash" value={block.net_cash} strong />
+      </View>
     </View>
   );
 }
@@ -1014,28 +1119,54 @@ function localReconcile(b) {
 function applyLocally(data, block, section, denominations, fcy, user) {
   if (!data) return data;
   const now = new Date().toISOString();
-  const existing = data.blocks.find((b) => b.crew_account === block.crew_account);
-  const pending = (data.pending_crew || []).find((p) => p.crew_account === block.crew_account);
-  const base = existing || { ...block, id: `local-${block.crew_account}` };
+  // One block per sector; a crew member's own count is part of it (7.21).
+  const existing = data.blocks.find((b) => b.crew_account === 'SECTOR');
+  const pending = (data.pending_crew || []).find((p) => p.crew_account === 'SECTOR');
+  const base = existing || { ...(pending || block), crew_account: 'SECTOR', id: 'local-SECTOR' };
   const b = { ...base, saved: { ...(base.saved || {}) }, editable: { ...(base.editable || {}) }, pending_upload: true };
   if (section === 'float_open' || section === 'float_close') {
     b[section] = denominations;
     b[`${section}_total`] = DENO_SUM(denominations);
     b[`${section}_by`] = user.employee_id;
     b[`${section}_at`] = now;
+    b.saved[section] = true;
+    b.editable[section] = false;
   } else {
-    b.npr_collect = denominations;
-    b.npr_total = DENO_SUM(denominations);
-    b.fcy_collect = fcy || [];
-    b.fcy_npr_total = Math.round((fcy || []).reduce((t, x) => t + Number(x.amount || 0) * Number(x.rate || 0), 0) * 100) / 100;
-    b.total_collected = Math.round((b.npr_total + b.fcy_npr_total) * 100) / 100;
-    b.net_cash = Math.round((b.total_collected - Number(b.commission || 0)) * 100) / 100;
-    b.collected_from = 'counted';
-    b.collection_by = user.employee_id;
+    const who = ['crew', 'crew_supervisor'].includes(user.role) ? user.employee_id : (block.countFor || block.crew_account || 'OFFICE');
+    const nprTotal = DENO_SUM(denominations);
+    const fcyNpr = Math.round((fcy || []).reduce((t, x) => t + Number(x.amount || 0) * Number(x.rate || 0), 0) * 100) / 100;
+    const expected = [...(b.expected_counts || [])];
+    if (!expected.some((e) => e.crew_account === who)) expected.push({ crew_account: who, crew_name: block.crew_name || who, auto: null });
+    const auto = expected.find((e) => e.crew_account === who)?.auto || { lines: [], total_npr: 0, transactions: 0 };
+    const total = Math.round((nprTotal + fcyNpr) * 100) / 100;
+    const mine = {
+      crew_account: who, crew_name: block.crew_name || who, npr_collect: denominations, npr_total: nprTotal,
+      fcy_collect: fcy || [], fcy_npr_total: fcyNpr, total, auto, difference: Math.round((total - Number(auto.total_npr || 0)) * 100) / 100,
+      saved_by: user.employee_id, saved_at: now, pending_upload: true,
+    };
+    const counts = [...(b.contributions || []).filter((c) => c.crew_account !== who), mine];
+    b.contributions = counts;
+    b.expected_counts = expected.map((e) => ({ ...e, counted: counts.some((c) => c.crew_account === e.crew_account) }));
+    b.waiting_count_from = b.expected_counts.filter((e) => !e.counted && Number(e.auto?.total_npr || 0) > 0)
+      .map((e) => ({ crew_account: e.crew_account, crew_name: e.crew_name }));
+    b.collection_complete = !b.waiting_count_from.length;
+    if (who === user.employee_id) b.my_count = mine;
+    // The sector's collection is the sum of the counts.
+    const notes = {};
+    counts.forEach((c) => Object.entries(c.npr_collect || {}).forEach(([d, q]) => { notes[d] = (notes[d] || 0) + Number(q || 0); }));
+    b.npr_collect = notes;
+    b.npr_total = DENO_SUM(notes);
+    b.fcy_collect = counts.flatMap((c) => c.fcy_collect || []);
+    b.fcy_npr_total = Math.round(counts.reduce((t, c) => t + Number(c.fcy_npr_total || 0), 0) * 100) / 100;
+    if (b.collection_complete) {
+      b.total_collected = Math.round((b.npr_total + b.fcy_npr_total) * 100) / 100;
+      b.collected_from = 'counted';
+      b.saved.collection = true;
+    }
+    b.net_cash = Math.round((Number(b.total_collected || 0) - Number(b.commission || 0)) * 100) / 100;
+    b.collection_by = counts.map((c) => c.crew_account).join(', ');
     b.collection_at = now;
   }
-  b.saved[section] = true;
-  b.editable[section] = false;
   b.reconcile = localReconcile(b);
   const blocks = existing ? data.blocks.map((x) => (x.crew_account === b.crew_account ? b : x)) : [...data.blocks, b];
   const pendingCrew = (data.pending_crew || []).filter((p) => p !== pending);
