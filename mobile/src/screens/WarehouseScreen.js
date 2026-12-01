@@ -1002,7 +1002,7 @@ function ReturnDetail({ recon, canAdjust, onChanged, onMessage }) {
   return (
     <View style={{ marginTop: 8, backgroundColor: COLORS.surfaceAlt, padding: 12, borderRadius: 10 }}>
       <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>
-        Stock return \u00b7 {recon.flight_number} \u00b7 {recon.flight_date} \u00b7 {recon.status}
+        Stock return · {recon.flight_number} · {recon.flight_date} · {recon.status}
       </Text>
       <Text style={[styles.mono, { marginTop: 2 }]}>
         {(recon.legs || []).map((l) => `${l.flight_number} ${l.origin}\u2192${l.destination}`).join('  |  ')}

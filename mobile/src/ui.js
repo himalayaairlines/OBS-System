@@ -335,7 +335,7 @@ const sheet = {
 
 export function OptionModal({
   visible, title, options, selectedValue, onSelect, onClose, multi,
-  searchable, searchPlaceholder = 'Search…',
+  searchable, searchPlaceholder = 'Search…', doneTitle,
 }) {
   const [term, setTerm] = useState('');
   React.useEffect(() => { if (!visible) setTerm(''); }, [visible]);
@@ -363,6 +363,8 @@ export function OptionModal({
               <Text style={styles.sectionTitle} accessibilityRole="header">{title}</Text>
               {multi && <Pill label={`${(selectedValue || []).length} selected`} tone="info" />}
             </View>
+            {/* Multi-pick lists are long: the confirm button sits on top. */}
+            {multi && <Button title={doneTitle || 'Done'} onPress={onClose} style={{ marginTop: SPACE.md }} />}
             {showSearch && (
               <TextInput
                 value={term}
@@ -409,9 +411,11 @@ export function OptionModal({
               );
             })}
           </ScrollView>
-          <View style={{ padding: SPACE.md, borderTopWidth: 1, borderTopColor: COLORS.border }}>
-            <Button title={multi ? 'Done' : 'Close'} tone={multi ? 'primary' : 'ghost'} onPress={onClose} />
-          </View>
+          {!multi && (
+            <View style={{ padding: SPACE.md, borderTopWidth: 1, borderTopColor: COLORS.border }}>
+              <Button title="Close" tone="ghost" onPress={onClose} />
+            </View>
+          )}
         </Pressable>
       </Pressable>
     </Modal>

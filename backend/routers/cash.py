@@ -118,13 +118,21 @@ def _may_float(user):
     return "cash_float" in permissions_for(user["role"])
 
 
-def _may_section(user, section):
-    """7.19: Inventory enters the opening balance before the flight; the crew
-    enter the closing balance after it. The administrator can do both."""
+def _crew_fills(user):
+    return _is_admin(user) or (user["role"] in CREW_ROLES and _may_fill(user))
+
+
+def _may_section(user, section, flight=None):
+    """7.19: Inventory enters the opening balance of the first sector before
+    departure; the crew enter the closing balance after each sector. On the
+    return sector the opening balance is what the crew have left from the
+    first sector, so the crew enter it (Inventory may too). The administrator
+    can do everything."""
+    returning = bool(flight is not None and flight["direction"] == "RETURN")
     if section == "float_open":
-        return _may_float(user)
+        return _may_float(user) or (returning and _crew_fills(user))
     if section == "float_close":
-        return _is_admin(user) or (user["role"] in CREW_ROLES and _may_fill(user))
+        return _crew_fills(user)
     return _may_fill(user)
 
 
@@ -277,7 +285,7 @@ def _all_uploaded(connection, flight):
     return all(a in done for a in rostered)
 
 
-def _block(row, system, commission, flight_status, sheet_status, user):
+def _block(row, system, commission, flight_status, sheet_status, user, flight=None):
     float_open = _loads(row["float_open"], {})
     float_close = _loads(row["float_close"], {})
     npr = _loads(row["npr_collect"], {})
@@ -293,7 +301,7 @@ def _block(row, system, commission, flight_status, sheet_status, user):
     editable = {s: (admin or (not saved[s] and not approved)) and _may_fill(user) for s in SECTIONS}
     # Opening balance: Inventory; closing balance: the crew (7.19).
     for s in FLOAT_SECTIONS:
-        editable[s] = editable[s] and _may_section(user, s)
+        editable[s] = editable[s] and _may_section(user, s, flight)
     return {
         "id": row["id"], "crew_account": row["crew_account"], "crew_name": row["crew_name"],
         "staff_no": row["staff_no"], "remarks": row["remarks"],
@@ -364,7 +372,7 @@ def _render(connection, flight, user):
     rows = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=? ORDER BY id",
                               (sheet["id"], SECTOR)).fetchall() if sheet else []
     status = sheet["status"] if sheet else "OPEN"
-    blocks = [_block(r, system, commission, flight["status"], status, user) for r in rows]
+    blocks = [_block(r, system, commission, flight["status"], status, user, flight) for r in rows]
     # 7.19: one block for the sector; until something is saved it is offered empty.
     have = {b["crew_account"] for b in blocks}
     crew = _crew_list(connection, flight["id"])
@@ -439,6 +447,14 @@ def _render(connection, flight, user):
         events = [e for e in events if not any(f'"section": "{s}"' in (e.get("detail") or "") for s in FLOAT_SECTIONS)]
     alerts = [dict(r) for r in connection.execute(
         "SELECT * FROM cash_alerts WHERE sheet_id=? ORDER BY id DESC", (sheet["id"],))] if sheet else []
+    # 7.19: the return sector opens with what was left after the first one.
+    opening_from_previous = None
+    if flight["direction"] == "RETURN" and flight["linked_flight_id"] and sees_float:
+        prev = connection.execute(
+            """SELECT b.float_close, b.float_close_at FROM cash_sheets c JOIN cash_sheet_crew b ON b.sheet_id=c.id
+               WHERE c.flight_id=? AND b.crew_account=?""", (flight["linked_flight_id"], SECTOR)).fetchone()
+        if prev and prev["float_close_at"]:
+            opening_from_previous = _loads(prev["float_close"], {})
     perms = permissions_for(user["role"])
     # 7.19: a return trip is one cash sheet on screen: Crew 1 = outbound leg,
     # Crew 2 = return leg. Each leg keeps its own record.
@@ -462,7 +478,8 @@ def _render(connection, flight, user):
                 "SELECT device FROM trip_device_state WHERE flight_id=? AND finished_at IS NOT NULL", (flight["id"],))}],
         "totals": totals, "events": events, "alerts": alerts,
         "may_fill": _may_fill(user), "may_float": _may_float(user),
-        "may_section": {x: _may_section(user, x) for x in SECTIONS}, "sees_float": sees_float,
+        "may_section": {x: _may_section(user, x, flight) for x in SECTIONS},
+        "opening_from_previous": opening_from_previous, "sees_float": sees_float,
         "may_approve": "cash_approve" in perms and status != "APPROVED",
         "is_admin": _is_admin(user),
     }
@@ -618,17 +635,17 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
     section = data.section.strip().lower()
     if section not in SECTIONS:
         raise HTTPException(status_code=400, detail="Unknown part of the cash sheet.")
-    if not _may_section(user, section):
-        raise HTTPException(status_code=403, detail=(
-            "The opening balance is entered by Inventory." if section == "float_open"
-            else "The closing balance is entered by the crew on the sector." if section == "float_close"
-            else "You cannot fill this cash sheet."))
     # 7.19: one block per sector, whatever account the client names.
     account = SECTOR
     remarks = (data.remarks or "").strip() or None
     connection = get_connection()
     try:
         flight = _flight(connection, flight_id)
+        if not _may_section(user, section, flight):
+            raise HTTPException(status_code=403, detail=(
+                "The opening balance of the first sector is entered by Inventory." if section == "float_open"
+                else "The closing balance is entered by the crew on the sector." if section == "float_close"
+                else "You cannot fill this cash sheet."))
         _assert_access(connection, flight, user, write=True)
         sheet = _sheet(connection, flight_id, create_by=user["employee_id"])
         if sheet["status"] == "APPROVED" and not _is_admin(user):

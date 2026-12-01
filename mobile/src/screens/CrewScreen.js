@@ -1176,6 +1176,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
         multi
         searchable
         searchPlaceholder="Search the crew roster…"
+        doneTitle={dutyMode === 'amend' ? `Done (${dutyDraft.length} selected)` : `Submit crew (${dutyDraft.length} selected)`}
         options={roster.map((m) => ({
           value: m.id,
           label: m.name,

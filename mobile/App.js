@@ -10,6 +10,7 @@ import {
   readReconQueue, setSessionEndedHandler, setToken,
 } from './src/api';
 import { flushTripActions, outboxCount } from './src/tripLocal';
+import { prefetchCrew } from './src/crewPrefetch';
 import { notify } from './src/dialog';
 import { COLORS, CONTENT_MAX_WIDTH, ROLE_LABELS, initials, styles } from './src/theme';
 import { Banner, Button, Card, DialogHost, Field, Pill } from './src/ui';
@@ -360,6 +361,18 @@ function AppContent() {
   // Upload the moment the connection comes back rather than waiting for a tick.
   useEffect(() => {
     if (online && user) autoSync();
+  }, [online, user, autoSync]);
+
+  // 7.19: a crew login keeps a copy of everything it needs on board (sectors,
+  // stock, cabin forms, cash sheets): right after signing in, whenever the
+  // connection comes back, and every few minutes while online. Pages then
+  // open with no signal even if they were never opened before.
+  useEffect(() => {
+    if (!online || !user || user.must_change_password || !['crew', 'crew_supervisor'].includes(user.role)) return undefined;
+    const run = () => autoSync().catch(() => {}).finally(() => prefetchCrew(user).catch(() => {}));
+    run();
+    const timer = setInterval(run, 5 * 60 * 1000);
+    return () => clearInterval(timer);
   }, [online, user, autoSync]);
 
   async function logout() {

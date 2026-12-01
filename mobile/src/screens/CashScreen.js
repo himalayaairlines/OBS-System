@@ -7,6 +7,7 @@ import * as Sharing from 'expo-sharing';
 
 import { api, apiText, readCacheEntry, writeCache } from '../api';
 import { readOutbox, tripAction } from '../tripLocal';
+import { fetchCashTrip } from '../crewPrefetch';
 import { usePaged } from '../paging';
 import { confirm, notify } from '../dialog';
 import { COLORS, npr, styles, todayString } from '../theme';
@@ -167,10 +168,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
   const cacheKey = `cashTrip.${flightId}`;
   const load = useCallback(async () => {
     try {
-      const first = await api(`/cash/flights/${flightId}`);
-      const legs = first.trip_legs?.length ? first.trip_legs : [{ id: first.flight.id }];
-      const got = await Promise.all(legs.map((leg) => (leg.id === first.flight.id ? first
-        : api(`/cash/flights/${leg.id}`).catch(() => null))));     // a leg this login is not on is left out
+      const got = await fetchCashTrip(flightId);
       const outbox = await readOutbox().catch(() => []);
       let waitingAny = false;
       const fresh = got.filter(Boolean).map((sheet) => {
@@ -240,8 +238,16 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
           },
         };
       });
+      // The return sector opens with what was left after the first one:
+      // Crew 1's closing balance (this phone's copy when offline).
+      let suggestOpen = null;
+      if (sheet.flight.direction === 'RETURN') {
+        const prev = sheets.slice(0, legIndex).reverse().find((x) => x.flight.direction !== 'RETURN');
+        const prevBlock = prev?.blocks?.find((x) => x.saved?.float_close);
+        suggestOpen = prevBlock ? prevBlock.float_close : (sheet.opening_from_previous || null);
+      }
       return [...sheet.blocks.map((b) => ({ ...b, id: `${sheet.flight.id}-${b.id}` })), ...pendingBlocks].map((b) => ({
-        ...b, flightId: sheet.flight.id, legIndex, legTitle: legTitle(sheet.flight, legIndex), legSheet: sheet,
+        ...b, flightId: sheet.flight.id, legIndex, legTitle: legTitle(sheet.flight, legIndex), legSheet: sheet, suggestOpen,
       }));
     });
   }, [sheets]);
@@ -426,8 +432,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       <Card>
         <Text style={paper.heading}>FLOATING CASH BALANCE (NPR)</Text>
         <Text style={[styles.mono, { marginBottom: 8 }]}>
-          Opening balance: entered by Inventory before the flight. Closing balance: entered by the crew after
-          the flight. Each is saved on its own and can be changed until it is saved; after that only the
+          Crew 1 opening balance: entered by Inventory before departure. Crew 2 opening balance: entered by the
+          crew, the cash left after the first sector. Closing balances: entered by the crew after each sector. Each is saved on its own and can be changed until it is saved; after that only the
           administrator can correct it, with remarks.
         </Text>
         <View style={paper.wrapRow}>
@@ -435,7 +441,12 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             <View key={block.id} style={paper.crewFloat}>
               <Text style={paper.crewTitle}>{block.legTitle}</Text>
               <View style={paper.wrapRow}>
-                <DenoSection block={block} section="float_open" values={block.float_open} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
+                <DenoSection block={block} section="float_open"
+                  values={!block.saved?.float_open && block.suggestOpen ? block.suggestOpen : block.float_open}
+                  hint={!block.saved?.float_open && block.legSheet?.flight?.direction === 'RETURN'
+                    ? (block.suggestOpen ? 'Filled in from Crew 1\'s closing balance. Check the notes and save.' : 'Entered by the crew: the cash left after the first sector.')
+                    : null}
+                  busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
                 <DenoSection block={block} section="float_close" values={block.float_close} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
               </View>
               <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
@@ -631,7 +642,7 @@ function SectionFooter({ edit, busy, onSave, onCancel, saveTitle = 'Save' }) {
   return null;
 }
 
-function DenoSection({ block, section, values, busy, isAdmin, onSave }) {
+function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
   const edit = useSectionEdit(block, section, isAdmin);
   const [draft, setDraft] = useState(values || {});
   const valuesKey = JSON.stringify(values || {});
@@ -658,6 +669,7 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave }) {
         {edit.saved ? <Pill label="SAVED" tone="success" /> : null}
       </View>
       <DenoGrid values={draft} onChange={setDraft} editable={edit.editing} />
+      {!!hint && <Text style={[styles.mono, { marginTop: 4 }]}>{hint}</Text>}
       <SavedLine by={block[`${section}_by`]} at={block[`${section}_at`]} />
       <SectionFooter edit={edit} busy={busy} onSave={save} saveTitle={`Save ${title.toLowerCase()}`}
         onCancel={() => { setDraft(values || {}); edit.setEditing(false); }} />

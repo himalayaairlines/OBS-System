@@ -509,6 +509,12 @@ function GroupsTab({ notify, user }) {
               Selected ({assign.crew.length}/{MAX_CREW}): {assign.crew.length
                 ? assign.crew.map((c) => `${c} ${nameOf(c)}`.trim()).join(', ') : 'nobody yet'}
             </Text>
+            <Button
+              title={busy ? 'Saving…' : `Assign ${assign.crew.length || ''} crew to this trip`.replace('  ', ' ')}
+              onPress={saveAssignment}
+              disabled={busy || !assign.crew.length}
+              style={{ marginTop: 4, marginBottom: 10 }}
+            />
             <Field label="Find crew" value={search} onChangeText={setSearch} placeholder="Crew code or name" />
             {listed.map((a) => {
               const on = assign.crew.includes(a.employee_id);
@@ -527,12 +533,6 @@ function GroupsTab({ notify, user }) {
             })}
             {!listed.length && <Text style={styles.empty}>No crew login matches. Crew logins are created from the crew list in Admin.</Text>}
 
-            <Button
-              title={busy ? 'Saving…' : `Assign ${assign.crew.length || ''} crew to this trip`.replace('  ', ' ')}
-              onPress={saveAssignment}
-              disabled={busy || !assign.crew.length}
-              style={{ marginTop: 8 }}
-            />
             <Text style={[styles.mono, { marginTop: 6 }]}>
               The assignment covers every sector of the trip. A crew member may be rostered on more than one trip on a day.
             </Text>

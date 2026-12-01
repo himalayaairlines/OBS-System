@@ -917,7 +917,7 @@ function FormsVisibilityCard() {
           <Button title={r.enabled ? 'Switch off' : 'Switch on'} tone={r.enabled ? 'ghost' : 'secondary'} small style={{ marginLeft: 8 }} disabled={busy} onPress={() => toggle(r.type)} />
         </View>
       ))}
-      {!rows.length && !error && <Text style={styles.empty}>Loading\u2026</Text>}
+      {!rows.length && !error && <Text style={styles.empty}>Loading…</Text>}
     </Card>
   );
 }

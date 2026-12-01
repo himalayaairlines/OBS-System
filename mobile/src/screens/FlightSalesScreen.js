@@ -533,7 +533,7 @@ function DifferencesCard({ diff, canEdit, onChanged, onMessage }) {
       {open.map((c) => (
         <View key={c.id} style={[styles.listRow, { backgroundColor: COLORS.warningSoft, borderRadius: 8, paddingHorizontal: 8 }]}>
           <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.warning }}>{fieldLabel[c.field] || c.field}</Text>
-          <Text style={styles.mono}>Kept: {c.kept_value} (entered by {c.kept_by}) \u00b7 {c.device} sent: {c.device_value} \u00b7 {when(c.created_at)}</Text>
+          <Text style={styles.mono}>Kept: {c.kept_value} (entered by {c.kept_by}) · {c.device} sent: {c.device_value} · {when(c.created_at)}</Text>
           {canEdit && resolving !== c.id && (
             <Button title="Settle this difference" tone="secondary" small style={{ marginTop: 6, alignSelf: 'flex-start' }} onPress={() => { setResolving(c.id); setRemarks(''); }} />
           )}
@@ -566,7 +566,7 @@ function DifferencesCard({ diff, canEdit, onChanged, onMessage }) {
           <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.warning }}>Remaining stock after this sector does not add up</Text>
           {diff.sector_stock.map((l) => (
             <Text key={l.product_id} style={styles.mono}>
-              {l.product_name}: system {l.expected_remaining} \u00b7 {Object.entries(l.by_device).map(([d, q]) => `iPad ${d} ${q}`).join(' + ')} = {l.declared_total} \u00b7 difference {l.variance > 0 ? '+' : ''}{l.variance}
+              {l.product_name}: system {l.expected_remaining} · {Object.entries(l.by_device).map(([d, q]) => `iPad ${d} ${q}`).join(' + ')} = {l.declared_total} · difference {l.variance > 0 ? '+' : ''}{l.variance}
             </Text>
           ))}
           {Object.entries(diff.sector_stock_remarks || {}).map(([d, r]) => <RemarkLine key={d} label={`iPad ${d} remarks`} text={r} />)}
@@ -578,19 +578,19 @@ function DifferencesCard({ diff, canEdit, onChanged, onMessage }) {
           {diff.stock_return.items.map((i) => (
             <View key={i.product_id}>
               <Text style={styles.mono}>
-                {i.product_name}: system {i.expected_remaining} \u00b7 {Object.entries(i.by_device || {}).map(([d, q]) => `iPad ${d} ${q}`).join(' + ') || 'no iPad lines'} = {i.declared_remaining} \u00b7 difference {i.variance > 0 ? '+' : ''}{i.variance}
+                {i.product_name}: system {i.expected_remaining} · {Object.entries(i.by_device || {}).map(([d, q]) => `iPad ${d} ${q}`).join(' + ') || 'no iPad lines'} = {i.declared_remaining} · difference {i.variance > 0 ? '+' : ''}{i.variance}
                 {i.overridden ? ` \u00b7 corrected by ${i.override_by}` : ''}
               </Text>
               {i.overridden && <RemarkLine label="Correction remarks" text={i.override_remarks} />}
             </View>
           ))}
           {Object.entries(diff.stock_return.device_remarks || {}).filter(([, r]) => r).map(([d, r]) => <RemarkLine key={d} label={`iPad ${d} remarks`} text={r} />)}
-          <Text style={[styles.mono, { marginTop: 4 }]}>The Inventory corrects a return line, with remarks, from Warehouse \u2192 Stock movements.</Text>
+          <Text style={[styles.mono, { marginTop: 4 }]}>The Inventory corrects a return line, with remarks, from Warehouse → Stock movements.</Text>
         </View>
       )}
       {settled.map((c) => (
         <View key={c.id} style={styles.listRow}>
-          <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.text }}>{fieldLabel[c.field] || c.field} \u00b7 settled by {c.resolved_by} ({when(c.resolved_at)})</Text>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.text }}>{fieldLabel[c.field] || c.field} · settled by {c.resolved_by} ({when(c.resolved_at)})</Text>
           <Text style={styles.mono}>{c.resolution === 'KEPT' ? `Kept ${c.kept_value}` : `Applied iPad ${c.device}\u2019s value ${c.device_value}`}; iPad {c.device} had sent {c.device_value}.</Text>
           <RemarkLine text={c.remarks} />
         </View>

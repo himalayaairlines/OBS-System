@@ -780,7 +780,7 @@ function CrewHistory({ member, filter, query, onBack }) {
 function SalesReportView({ report, error }) {
   const [section, setSection] = useState('sectors');
   if (error) return <Card><Banner tone="danger" message={error} /></Card>;
-  if (!report) return <Card><Text style={styles.empty}>Preparing the report\u2026</Text></Card>;
+  if (!report) return <Card><Text style={styles.empty}>Preparing the report…</Text></Card>;
   const s = report.summary;
   const tot = s.revenue || 1;
   const Row = ({ cells, bold, widths }) => (

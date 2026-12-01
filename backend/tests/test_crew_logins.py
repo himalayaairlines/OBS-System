@@ -502,6 +502,27 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((r["status"], r["difference"]), ("mismatch", -5))
         self.assertIn("CASH RECONCILE", call("GET", f"{url}/print", "MGT001")[1])
 
+    def test_08c_return_sector_opening_by_crew(self):
+        """7.19: Crew 1 (outbound) opening: Inventory. Crew 2 (return) opening:
+        the crew, pre-filled with what was left after the outbound sector."""
+        (out, back), product, price = self.trip("ROUND_TRIP", crew=CREW[:2], days=400)
+        a = CREW[0]
+        u_out, u_back = f"/cash/flights/{out['id']}", f"/cash/flights/{back['id']}"
+        self.assertEqual(call("PUT", f"{u_out}/blocks", a, {"crew_account": a, "section": "float_open", "denominations": {"100": 10}})[0], 403)
+        self.assertEqual(call("PUT", f"{u_out}/blocks", "INV001", {"crew_account": a, "section": "float_open", "denominations": {"100": 10}})[0], 200)
+        view = call("GET", u_back, a)[1]
+        self.assertTrue(view["may_section"]["float_open"])
+        self.assertIsNone(view["opening_from_previous"])
+        self.assertEqual([x["id"] for x in view["trip_legs"]], [out["id"], back["id"]])
+        # Closing of Crew 1 by the crew, then the return opens with it.
+        self.assertEqual(call("PUT", f"{u_out}/blocks", a, {"crew_account": a, "section": "float_close", "denominations": {"100": 8}})[0], 200)
+        view = call("GET", u_back, a)[1]
+        self.assertEqual(view["opening_from_previous"], {"100": 8})
+        status, sheet = call("PUT", f"{u_back}/blocks", CREW[1], {"crew_account": a, "section": "float_open", "denominations": {"100": 8}})
+        self.assertEqual(status, 200, sheet)
+        self.assertEqual((sheet["blocks"][0]["float_open_total"], sheet["blocks"][0]["float_open_by"]), (800, CREW[1]))
+        self.assertIsNone(call("GET", u_back, "FIN001")[1]["opening_from_previous"])     # Finance: no float
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

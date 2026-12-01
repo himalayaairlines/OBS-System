@@ -497,7 +497,9 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
       {message && <Notice message={message} />}
 
       {/* 7.18: finishing the sector comes first on this page. */}
-      {isCrew && flights.filter((f) => legSellable(f) && !f.my_completed_at && String(f.flight_date || '') <= todayString())
+      {isCrew && flights.filter((f) => legSellable(f) && !f.my_completed_at
+        // A started second flight can be finished whatever its date (an overnight return is dated tomorrow).
+        && (String(f.flight_date || '') <= todayString() || f.direction === 'RETURN'))
         .sort((a, b) => String(a.flight_date).localeCompare(String(b.flight_date)) || (a.direction === 'RETURN') - (b.direction === 'RETURN'))
         .map((f) => (
           <Card key={`finish-${f.id}`} style={{ borderColor: COLORS.warning, borderWidth: 1 }}>
@@ -525,7 +527,7 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
         {outbox.slice(0, 8).map((item) => (
           <View key={item.ref} style={styles.listRow}>
             <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.text }}>{item.label || item.endpoint}</Text>
-            <Text style={styles.mono}>Trip step \u00b7 queued {new Date(item.queuedAt).toLocaleString()}{item.attempts ? ` \u00b7 ${item.attempts} attempt(s)` : ''}</Text>
+            <Text style={styles.mono}>Trip step · queued {new Date(item.queuedAt).toLocaleString()}{item.attempts ? ` \u00b7 ${item.attempts} attempt(s)` : ''}</Text>
           </View>
         ))}
         {!online && !!queue.length && (
