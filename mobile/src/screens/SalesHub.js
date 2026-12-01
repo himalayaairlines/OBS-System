@@ -6,17 +6,20 @@ import { COLORS } from '../theme';
 import Icon from '../icons';
 import FlightSalesScreen from './FlightSalesScreen';
 import LogsScreen from './LogsScreen';
+import DetailedReportScreen from './DetailedReportScreen';
 
 /*
  * 7.19: Sales for Management and the administrator, in sections:
  *   By flight     every sector with its sales (open one for the detail)
  *   Sales report  the standard onboard sales report (moved from Performance Logs)
  *   Edit sales    every sale line, corrected with remarks (moved from Performance Logs)
+ *   Detailed report  the monthly P&L pack in the finance workbook's layout (7.20)
  */
 const SECTIONS = [
   { key: 'flights', label: 'By flight', icon: 'plane', hint: 'Sectors and their sales' },
   { key: 'report', label: 'Sales report', icon: 'reports', hint: 'Year, month, day, destination' },
   { key: 'edit', label: 'Edit sales', icon: 'ledger', hint: 'Correct a line with remarks' },
+  { key: 'detailed', label: 'Detailed report', icon: 'reports', hint: 'Monthly P&L, sales per pax, comparison' },
 ];
 
 export default function SalesHub(props) {
@@ -54,6 +57,7 @@ export default function SalesHub(props) {
         {section === 'flights' && <FlightSalesScreen {...props} />}
         {section === 'report' && <LogsScreen {...props} only="report" />}
         {section === 'edit' && <LogsScreen {...props} only="sales" />}
+        {section === 'detailed' && <DetailedReportScreen {...props} />}
       </View>
     </View>
   );

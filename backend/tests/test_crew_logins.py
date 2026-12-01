@@ -667,6 +667,117 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/app-video", CREW[1])[1]["url"], "https://youtu.be/demo123")
         self.assertEqual(call("PUT", "/app-video", "ADMIN001", {"url": ""})[1]["url"], "")
 
+    def test_detailed_report(self):
+        """7.20: the monthly P&L pack, from the system, edited with remarks,
+        loaded from the workbook and downloaded with live formulas."""
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from routers.detailed_report import build_workbook, compute
+        # A month of its own (in the future), so other tests' trips do not mix in.
+        legs, product, price = self.trip("ROUND_TRIP", loaded=10, crew=CREW[:1], days=800)
+        self.open_leg(legs[0])
+        self.offline_sale(CREW[0], legs[0], product, qty=3)
+        y, m = int(legs[0]["flight_date"][:4]), int(legs[0]["flight_date"][5:7])
+        url = f"/detailed-reports/{y}/{m}"
+        self.assertEqual(call("GET", url, CREW[0])[0], 403)
+        self.assertEqual(call("GET", url, "FIN001")[0], 403)          # Sales: Management and admin only
+        self.assertEqual(call("GET", url, "INV001")[0], 403)
+        status, rep = call("GET", url, "MGT001")
+        self.assertEqual(status, 200, rep)
+        self.assertFalse(rep["saved"])
+        name = [p for p in call("GET", "/products", "INV001")[1] if p["id"] == product][0]["product_name"]
+        row = [r for r in rep["computed"]["vc"]["rows"] if r["item"] == name][0]
+        self.assertGreaterEqual(row["qty"], 3)
+        rate = rep["data"]["rates"]["vc"]
+        self.assertAlmostEqual(row["total_cost_usd"], row["cost_price"] * row["qty"] / rate)
+        self.assertAlmostEqual(row["cm_usd"], (row["sales_price"] - row["cost_price"]) * row["qty"] / rate)
+        sector = [p for p in rep["computed"]["spp"]["pivot"] if p["sector"] == "KTM-DXB-KTM"][0]
+        self.assertAlmostEqual(sector["cc"], round(sector["total_sales"] * 0.10, 2))
+        self.assertAlmostEqual(sector["net_sales"], sector["total_sales"] - sector["cc"])
+        dxb = [s for s in rep["computed"]["spp"]["sectors"] if s["sector"] == "KTM-DXB-KTM"][0]
+        self.assertGreaterEqual(dxb["pax"], 150)
+        self.assertGreaterEqual(dxb["flights"], 1)
+        pl = rep["computed"]["pl"]
+        self.assertAlmostEqual(pl["on_board_sales"]["npr"], rep["computed"]["spp"]["summary"]["net_sales"])
+        self.assertAlmostEqual(pl["raw_materials"]["npr"], rep["computed"]["vc"]["total"]["total_cost"])
+        self.assertAlmostEqual(pl["profit"]["npr"], pl["contribution_margin"]["npr"] - pl["fixed_cost"]["npr"])
+        # Edit and save: remarks are required.
+        data = rep["data"]
+        data["pl"]["electricity"] = 7119.84
+        data["fc"]["items"][1]["formula"] = "30000*2*13/12"
+        self.assertEqual(call("PUT", url, "FIN001", {"data": data, "remarks": "x" * 5})[0], 403)
+        self.assertEqual(call("PUT", url, "MGT001", {"data": data, "remarks": ""})[0], 400)
+        bad = json.loads(json.dumps(data))
+        bad["fc"]["items"][1]["formula"] = "__import__('os')"
+        self.assertEqual(call("PUT", url, "MGT001", {"data": bad, "remarks": "formula"})[0], 400)
+        status, saved = call("PUT", url, "MGT001", {"data": data, "remarks": "Electricity bill of the month"})
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(saved["saved"])
+        self.assertEqual(saved["computed"]["pl"]["electricity"]["npr"], 7119.84)
+        self.assertEqual(saved["computed"]["fc"]["rows"][1]["npr"], 65000.0)
+        self.assertEqual(saved["history"][0]["remarks"], "Electricity bill of the month")
+        self.assertTrue(any(c["field"] == "pl.electricity" for c in saved["history"][0]["changes"]))
+        # Refresh brings the system's figures and keeps what was typed.
+        self.offline_sale(CREW[0], legs[0], product, qty=1)
+        status, fresh = call("POST", f"{url}/refresh", "MGT001")
+        self.assertEqual(status, 200, fresh)
+        self.assertEqual(fresh["data"]["pl"]["electricity"], 7119.84)
+        self.assertEqual([r for r in fresh["computed"]["vc"]["rows"] if r["item"] == name][0]["qty"], row["qty"] + 1)
+        # The download has the six sheets with formulas.
+        req = urllib.request.Request(f"{BASE}{url}/xlsx", headers={"Authorization": f"Bearer {login('MGT001')}"})
+        with urllib.request.urlopen(req, timeout=30) as response:
+            content = response.read()
+        wb = load_workbook(BytesIO(content))
+        self.assertEqual([ws.title.split(" ")[0] for ws in wb.worksheets], ["VC", "PL", "FC", "Sales", "COMPARISON", "Graph"])
+        self.assertEqual(wb.worksheets[1]["B12"].value, "=B8-B9")
+        self.assertEqual(wb.worksheets[0]["K3"].value, "=IF(I3=0,0,(I3-F3)/I3)")
+        # Upload a month kept by hand (synthetic figures), in the same layout.
+        py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
+        sample = {"rates": {"vc": 140, "pl": 140, "fc": 140, "spp": 140},
+                  "vc": [{"item": "Test Juice", "cost_price": 50, "qty": 10, "sales_price": 150}],
+                  "pl": {"electricity": 1000, "fuel_burn": 2000},
+                  "fc": {"items": [{"item": "Rent", "npr": 1400}, {"item": "SALARY", "formula": "1000*2"}], "notes": "n"},
+                  "spp": {"sectors": [{"sector": "KTM-DXB-KTM", "pax": 100, "flights": 2}],
+                          "pivot": [{"sector": "KTM-DXB-KTM", "total_sales": 14000, "cc": 1400}], "case_amount": 140},
+                  "comparison": {"previous": []}}
+        out = BytesIO()
+        build_workbook(py, pm, sample).save(out)
+
+        def upload(who, body, year, month):
+            boundary = "----obspl"
+            parts = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"year\"\r\n\r\n{year}\r\n"
+                     f"--{boundary}\r\nContent-Disposition: form-data; name=\"month\"\r\n\r\n{month}\r\n"
+                     f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"pl.xlsx\"\r\n"
+                     f"Content-Type: application/octet-stream\r\n\r\n").encode() + body + f"\r\n--{boundary}--\r\n".encode()
+            request = urllib.request.Request(f"{BASE}/detailed-reports/upload", data=parts, method="POST", headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}", "Authorization": f"Bearer {login(who)}"})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+        self.assertEqual(upload("FIN001", out.getvalue(), py, pm)[0], 403)
+        status, wrong = upload("MGT001", out.getvalue(), y + 1, m)
+        self.assertEqual(status, 400, wrong)
+        self.assertIn("not", wrong["detail"])
+        status, up = upload("MGT001", out.getvalue(), py, pm)
+        self.assertEqual(status, 200, up)
+        c = up["computed"]
+        self.assertEqual(up["source"], "upload")
+        self.assertEqual(c["vc"]["rows"][0]["item"], "Test Juice")
+        self.assertAlmostEqual(c["vc"]["rows"][0]["cm_usd"], (1500 - 500) / 140)
+        self.assertAlmostEqual(c["pl"]["on_board_sales"]["npr"], 14000 - 1400 + 140)       # net sales + case amount
+        self.assertAlmostEqual(c["pl"]["salary"]["npr"], 2000)
+        self.assertAlmostEqual(c["pl"]["profit"]["npr"], (12740 - (500 + 1000 + 2000)) - (1400 + 2000))
+        dxb = [s for s in c["spp"]["sectors"] if s["sector"] == "KTM-DXB-KTM"][0]
+        self.assertAlmostEqual(dxb["spp"], 12600 / 140 / 100)
+        self.assertEqual(compute(up["data"])["pl"]["profit"]["npr"], c["pl"]["profit"]["npr"])
+        # This month compares against the uploaded month.
+        status, now = call("POST", f"{url}/refresh", "MGT001")
+        prev = [r for r in now["computed"]["comparison"]["rows"] if r["sector"] == "KTM-DXB-KTM"][0]
+        self.assertAlmostEqual(prev["prev_usd"], 12600 / 140)
+        self.assertEqual(prev["prev_pax"], 100)
+
     def test_app_demo_video_upload(self):
         # 7.18: the administrator can upload the video file itself.
         def upload(who, body, filename="demo.mp4", title="How to sell"):
