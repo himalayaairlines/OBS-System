@@ -78,6 +78,14 @@ class StockAdjust(BaseModel):
     remarks: str | None = None
 
 
+class StockSet(BaseModel):
+    """7.22: edit the stock on hand to the counted figure (and the reorder level)."""
+    product_id: int
+    quantity: int = Field(ge=0, le=10_000_000)
+    reorder_level: int | None = Field(default=None, ge=0, le=10_000_000)
+    remarks: str = Field(max_length=500)
+
+
 class StockReceipt(BaseModel):
     """Add stock straight into the warehouse without a purchase order."""
     product_id: int
@@ -214,6 +222,47 @@ def adjust_stock(data: StockAdjust, user: dict = Depends(requires("warehouse_app
                f"Adjusted stock by {data.quantity:+d}. Remarks: {data.remarks}",
                "product", data.product_id, metadata={"balance_after": balance})
     return {"status": "success", "balance": balance}
+
+
+@router.put("/main-inventory/stock")
+def set_stock(data: StockSet, user: dict = Depends(requires("warehouse_approve"))):
+    """7.22: Inventory and the administrator set the warehouse stock of a product
+    to what is actually there. Remarks are required; the difference goes into
+    the movement ledger as a STOCK_EDIT and the audit log keeps before/after."""
+    remarks = " ".join((data.remarks or "").split())
+    if not remarks:
+        raise HTTPException(status_code=400, detail="Remarks are required to edit the stock.")
+    connection = get_connection()
+    try:
+        product = connection.execute("SELECT * FROM products WHERE id=?", (data.product_id,)).fetchone()
+        if not product:
+            raise HTTPException(status_code=404, detail="Product not found.")
+        row = connection.execute("SELECT quantity FROM main_inventory WHERE product_id=?", (data.product_id,)).fetchone()
+        before = int(row["quantity"]) if row else 0
+        old_reorder = product["reorder_level"]
+        change = data.quantity - before
+        balance = before
+        if change:
+            balance = move_stock(connection, data.product_id, change, "STOCK_EDIT", remarks, user["employee_id"])
+        reorder_changed = data.reorder_level is not None and data.reorder_level != old_reorder
+        if reorder_changed:
+            connection.execute("UPDATE products SET reorder_level=? WHERE id=?", (data.reorder_level, data.product_id))
+        if not change and not reorder_changed:
+            raise HTTPException(status_code=400, detail="Nothing changed: the quantity and reorder level are the same as before.")
+        connection.commit()
+    finally:
+        connection.close()
+    parts = []
+    if change:
+        parts.append(f"stock {before} \u2192 {balance} ({change:+d})")
+    if reorder_changed:
+        parts.append(f"reorder level {old_reorder} \u2192 {data.reorder_level}")
+    log_action(user, "MAIN INVENTORY", "EDIT_STOCK",
+               f"{product['product_name']}: {', '.join(parts)}. Remarks: {remarks}",
+               "product", data.product_id,
+               metadata={"before": before, "after": balance, "reorder_before": old_reorder,
+                         "reorder_after": data.reorder_level if reorder_changed else old_reorder, "remarks": remarks})
+    return {"status": "success", "balance": balance, "change": change, "reorder_level": data.reorder_level if reorder_changed else old_reorder}
 
 
 # --------------------------------------------------------------------------- #

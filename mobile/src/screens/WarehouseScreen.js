@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Text, TextInput } from '../text';
 
@@ -6,6 +6,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import { api, downloadReport } from '../api';
+import { confirm } from '../dialog';
 import { usePaged } from '../paging';
 import { BarChart } from '../charts';
 import { COLORS, compact, npr, styles, todayString } from '../theme';
@@ -28,6 +29,11 @@ export default function WarehouseScreen({ user }) {
   const [productPicker, setProductPicker] = useState(false);
   const [adjust, setAdjust] = useState({ product_id: null, quantity: '', remarks: '' });
   const [adjustPicker, setAdjustPicker] = useState(false);
+  // 7.22: edit a product's stock on hand to the counted figure, with remarks.
+  const [edit, setEdit] = useState(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const scrollRef = useRef(null);
+  const stockCardY = useRef(0);
   const [receipt, setReceipt] = useState({ product_id: null, quantity: '', remarks: '' });
   const [receiptPicker, setReceiptPicker] = useState(false);
   const [orderMode, setOrderMode] = useState('existing');
@@ -234,6 +240,39 @@ export default function WarehouseScreen({ user }) {
     }
   }
 
+  function startEdit(item) {
+    setEdit({ product_id: item.product_id, name: item.product_name, unit: item.unit, current: item.quantity,
+      currentReorder: item.reorder_level, quantity: String(item.quantity), reorder: String(item.reorder_level), remarks: '' });
+    setTimeout(() => scrollRef.current?.scrollTo?.({ y: Math.max(0, stockCardY.current - 10), animated: true }), 50);
+  }
+
+  async function saveEdit() {
+    const quantity = Number(edit.quantity);
+    const reorder = edit.reorder === '' ? null : Number(edit.reorder);
+    if (!edit.remarks.trim()) return setMessage({ tone: 'danger', text: 'Remarks are required to edit the stock.' });
+    const sure = await confirm({
+      title: `Save ${edit.name}?`,
+      message: `Warehouse stock ${edit.current} \u2192 ${quantity} ${edit.unit} (${quantity - edit.current >= 0 ? '+' : ''}${quantity - edit.current})`
+        + (reorder !== null && reorder !== edit.currentReorder ? `, reorder level ${edit.currentReorder} \u2192 ${reorder}` : '')
+        + `. Remarks: ${edit.remarks.trim()}`,
+      confirmText: 'Save stock',
+    });
+    if (!sure) return;
+    setEditBusy(true);
+    try {
+      const result = await api('/main-inventory/stock', {
+        method: 'PUT',
+        body: { product_id: edit.product_id, quantity, reorder_level: reorder, remarks: edit.remarks.trim() },
+      });
+      setMessage({ tone: 'success', text: `${edit.name}: ${result.balance} ${edit.unit} in the warehouse. Recorded in the movements and the audit log.` });
+      setEdit(null);
+      refresh();
+    } catch (error) {
+      setMessage({ tone: 'danger', text: error.message });
+    }
+    setEditBusy(false);
+  }
+
   async function submitAdjust() {
     try {
       await api('/main-inventory/adjust', {
@@ -274,7 +313,7 @@ export default function WarehouseScreen({ user }) {
   ];
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.scroll}>
+    <ScrollView ref={scrollRef} style={styles.screen} contentContainerStyle={styles.scroll}>
       <PageHeader
         title="Main Inventory"
         description="Central warehouse feeding the OBS trolleys. Stock moves automatically on load and return."
@@ -312,8 +351,9 @@ export default function WarehouseScreen({ user }) {
             </View>
           </Card>
 
+          <View onLayout={(e) => { stockCardY.current = e.nativeEvent.layout.y; }} />
           <Card>
-            <SectionTitle title="Stock on hand" />
+            <SectionTitle title="Stock on hand" description={canApprove ? 'Tap Edit on a product to set the stock to what is actually there; remarks are required.' : undefined} />
             <BarChart
               data={dashboard.items.slice(0, 8).map((i) => ({
                 label: i.product_name.split(' ')[0],
@@ -322,6 +362,45 @@ export default function WarehouseScreen({ user }) {
               }))}
               format={compact}
             />
+            {!!edit && (
+              <View style={{ padding: 12, borderRadius: 10, backgroundColor: COLORS.primarySoft, marginVertical: 8 }}>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: COLORS.text }}>Edit stock · {edit.name}</Text>
+                <Text style={[styles.mono, { marginBottom: 6 }]}>Now {edit.current} {edit.unit} in the warehouse · reorder at {edit.currentReorder}</Text>
+                <View style={[styles.row, styles.gap8, { flexWrap: 'wrap' }]}>
+                  <Field
+                    label={`Stock in warehouse (${edit.unit})`}
+                    value={edit.quantity}
+                    onChangeText={(v) => setEdit({ ...edit, quantity: v.replace(/[^0-9]/g, '').slice(0, 8) })}
+                    keyboardType="number-pad"
+                    hint={edit.quantity !== '' && Number(edit.quantity) !== edit.current
+                      ? `${Number(edit.quantity) > edit.current ? '+' : ''}${Number(edit.quantity) - edit.current} against now`
+                      : 'Type what is actually in the warehouse.'}
+                    style={{ flex: 1, minWidth: 160 }}
+                  />
+                  <Field
+                    label="Reorder at"
+                    value={edit.reorder}
+                    onChangeText={(v) => setEdit({ ...edit, reorder: v.replace(/[^0-9]/g, '').slice(0, 8) })}
+                    keyboardType="number-pad"
+                    hint="Low stock is flagged at or below this."
+                    style={{ flex: 1, minWidth: 120 }}
+                  />
+                </View>
+                <Field
+                  label="Remarks (required)"
+                  value={edit.remarks}
+                  onChangeText={(v) => setEdit({ ...edit, remarks: v })}
+                  multiline
+                  placeholder="e.g. Physical count 2 Dec: 3 bottles broken"
+                />
+                <View style={[styles.row, styles.gap8]}>
+                  <Button title={editBusy ? 'Saving…' : 'Save stock'} onPress={saveEdit}
+                    disabled={editBusy || edit.quantity === '' || !edit.remarks.trim()
+                      || (Number(edit.quantity) === edit.current && Number(edit.reorder) === edit.currentReorder)} />
+                  <Button title="Cancel" tone="ghost" onPress={() => setEdit(null)} />
+                </View>
+              </View>
+            )}
             <SearchBar value={stockSearch} onChangeText={setStockSearch} placeholder="Search product…" />
             <DataTable
               rows={dashboard.items.filter((i) => i.product_name.toLowerCase().includes(stockSearch.trim().toLowerCase()))}
@@ -333,6 +412,7 @@ export default function WarehouseScreen({ user }) {
                 { key: 'on_aircraft', label: 'On aircraft', align: 'right', render: (i) => String(i.on_aircraft) },
                 { key: 'reorder_level', label: 'Reorder at', align: 'right', render: (i) => String(i.reorder_level) },
                 { key: 'status', label: 'Status', flex: 1.2, align: 'right', render: (i) => <StockPill quantity={i.quantity} low={i.low_stock} /> },
+                ...(canApprove ? [{ key: 'edit', label: '', flex: 0.8, align: 'right', render: (i) => <Button title="Edit" small tone="ghost" onPress={() => startEdit(i)} /> }] : []),
               ]}
               renderStacked={(item) => (
                 <>
@@ -343,6 +423,7 @@ export default function WarehouseScreen({ user }) {
                   <Text style={[styles.mono, styles.numeric]}>
                     {item.quantity} {item.unit} in warehouse · {item.on_aircraft} on aircraft · reorder at {item.reorder_level}
                   </Text>
+                  {canApprove && <Button title="Edit stock" small tone="ghost" style={{ alignSelf: 'flex-start', marginTop: 4 }} onPress={() => startEdit(item)} />}
                 </>
               )}
             />

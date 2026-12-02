@@ -728,6 +728,24 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(call("GET", "/time-bands", "FIN001")[0], 200)
         self.assertEqual(call("GET", "/time-bands", CREW[0])[0], 403)
 
+    def test_08h_edit_stock_on_hand(self):
+        """7.22: Inventory and the administrator set the stock to the counted figure, with remarks."""
+        items = call("GET", "/main-inventory", "INV001")[1]
+        item = items[0]
+        pid, before = item["product_id"], item["quantity"]
+        body = {"product_id": pid, "quantity": before + 7, "remarks": "Physical count"}
+        self.assertEqual(call("PUT", "/main-inventory/stock", "INV001", {**body, "remarks": "  "})[0], 400)
+        self.assertEqual(call("PUT", "/main-inventory/stock", CREW[0], body)[0], 403)
+        self.assertEqual(call("PUT", "/main-inventory/stock", "FIN001", body)[0], 403)
+        status, out = call("PUT", "/main-inventory/stock", "INV001", body)
+        self.assertEqual((status, out["balance"], out["change"]), (200, before + 7, 7), out)
+        status, out = call("PUT", "/main-inventory/stock", "ADMIN001", {"product_id": pid, "quantity": before, "reorder_level": 33, "remarks": "Recount"})
+        self.assertEqual((status, out["balance"], out["reorder_level"]), (200, before, 33), out)
+        self.assertEqual(call("PUT", "/main-inventory/stock", "ADMIN001", {"product_id": pid, "quantity": before, "reorder_level": 33, "remarks": "x"})[0], 400)
+        moves = call("GET", f"/main-inventory/movements?product_id={pid}&page=1", "INV001")[1]
+        rows = moves["items"] if isinstance(moves, dict) else moves
+        self.assertTrue(any(m.get("reason") == "STOCK_EDIT" and m.get("change_qty") == 7 for m in rows), rows[:3])
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)
