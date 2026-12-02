@@ -166,7 +166,7 @@ def load_flight(data: LoadRequest, user: dict = Depends(requires("inventory"))):
             connection, root_id, data.seals, user["employee_id"])
         connection.commit()
         result = _inventory_rows(connection, root_id)
-        seal_text = ", ".join(f"case {r['case_no']} {r['warehouse_seal']}"
+        seal_text = ", ".join(f"{r['place']} {r['warehouse_seal']}"
                               for r in seal_book.seals_for(connection, root_id) if r["warehouse_seal"])
     finally:
         connection.close()
@@ -531,7 +531,7 @@ def submit_reconciliation(
             connection.commit()
             log_action(user, "OBS INVENTORY", "CREW_SEAL",
                        f"Crew closing seal for {legs[0]['flight_number']} ({legs[0]['flight_date']}): "
-                       + ", ".join(f"case {c} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
+                       + ", ".join(f"{seal_book.place(c)} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
                        "flight", root_id)
 
         header = connection.execute(
@@ -968,9 +968,11 @@ def _seal_trip(connection, row):
         else f"{row['origin']} {row['destination']}",
         "origin": row["origin"], "destination": row["destination"],
         "status": row["status"],
-        "cases": len(seals),
+        "cases": sum(1 for s in seals if s["warehouse_seal"] or s["crew_seal"]),
         "warehouse_sealed": sum(1 for s in seals if s["warehouse_seal"]),
         "crew_sealed": sum(1 for s in seals if s["crew_seal"]),
+        "warehouse_count": sum(len(s["warehouse_numbers"]) for s in seals),
+        "crew_count": sum(len(s["crew_numbers"]) for s in seals),
         "seals": seals,
     }
 
@@ -1037,6 +1039,6 @@ def save_crew_seals(flight_id: int, data: CrewSealsIn, user: dict = Depends(curr
     if sealed:
         log_action(user, "OBS INVENTORY", "CREW_SEAL",
                    f"Crew closing seal for {row['flight_number']} ({row['flight_date']}): "
-                   + ", ".join(f"case {c} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
+                   + ", ".join(f"{seal_book.place(c)} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
                    "flight", root_id)
     return result

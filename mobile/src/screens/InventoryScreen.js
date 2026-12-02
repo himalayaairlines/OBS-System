@@ -9,6 +9,7 @@ import { api, downloadReport, uploadFile } from '../api';
 import { usePaged } from '../paging';
 import { confirm } from '../dialog';
 import { COLORS, npr, styles, todayString } from '../theme';
+import SealFields, { placeLabel } from './SealFields';
 import {
   Banner, Button, CalendarModal, Card, Chip, Field, FrozenTable, KeyValue, Notice, OptionModal,
   PageHeader, Pagination, Pill, SearchBar, SectionTitle, Select,
@@ -287,7 +288,7 @@ function LoadTab({ notify }) {
   // 7.18: what to load, from earlier trips to the same station (editable).
   const [plan, setPlan] = useState(null);
   // 7.21: the warehouse seal number of each case on the trolley, case 1 first.
-  const [seals, setSeals] = useState(['']);
+  const [seals, setSeals] = useState(['', '', '']);
 
   useEffect(() => {
     (async () => {
@@ -317,8 +318,8 @@ function LoadTab({ notify }) {
         const sealed = await api(`/seals/${flightId}`);
         const byCase = sealed.seals || [];
         const n = Math.max(1, ...byCase.map((x) => x.case_no));
-        setSeals(Array.from({ length: n }, (_, i) => byCase.find((x) => x.case_no === i + 1)?.warehouse_seal || ''));
-      } catch { setSeals(['']); }
+        setSeals(Array.from({ length: Math.max(3, n) }, (_, i) => byCase.find((x) => x.case_no === i + 1)?.warehouse_seal || ''));
+      } catch { setSeals(['', '', '']); }
     })();
   }, [flightId]);
 
@@ -368,8 +369,8 @@ function LoadTab({ notify }) {
       });
       setInventory(rows);
       setStock(await api('/main-inventory'));
-      const sealText = seals.map((x) => x.trim()).filter(Boolean);
-      notify({ tone: 'success', text: `Trolley loaded. Main inventory has been adjusted automatically.${sealText.length ? ` Warehouse seal ${sealText.join(', ')} saved with ${trip ? trip.route : 'the trip'}.` : ''}` });
+      const sealText = seals.map((x, i) => (x.trim() ? `${placeLabel(i + 1)} ${x.trim()}` : '')).filter(Boolean);
+      notify({ tone: 'success', text: `Trolley loaded. Main inventory has been adjusted automatically.${sealText.length ? ` Warehouse seals saved with ${trip ? trip.route : 'the trip'}: ${sealText.join(' · ')}.` : ''}` });
     } catch (error) {
       notify({ tone: 'danger', text: error.message });
     }
@@ -383,44 +384,21 @@ function LoadTab({ notify }) {
         <SectionTitle
           title="Load the trolley"
           description="Quantities are drawn from main inventory as soon as you save."
-          right={(
-            <View style={[styles.row, { gap: 8, alignItems: 'center', flexWrap: 'wrap' }]}>
-              <TextInput
-                value={seals[0] || ''}
-                onChangeText={(v) => setSeals((cur) => [v.slice(0, 40), ...cur.slice(1)])}
-                placeholder="Warehouse seal no."
-                placeholderTextColor={COLORS.faint}
-                accessibilityLabel="Warehouse seal number, case 1"
-                style={[styles.input, { width: 170, paddingVertical: 7, marginBottom: 0 }]}
-              />
-              <Button title="Save load" onPress={save} disabled={!flightId} />
-            </View>
-          )}
+          right={<Button title="Save load" onPress={save} disabled={!flightId} />}
         />
-        {seals.length > 1 && seals.slice(1).map((value, i) => (
-          <View key={`seal-${i + 2}`} style={[styles.row, { gap: 8, alignItems: 'center', marginBottom: 6 }]}>
-            <Text style={[styles.mono, { width: 60 }]}>Case {i + 2}</Text>
-            <TextInput
-              value={value}
-              onChangeText={(v) => setSeals((cur) => cur.map((x, j) => (j === i + 1 ? v.slice(0, 40) : x)))}
-              placeholder="Warehouse seal no."
-              placeholderTextColor={COLORS.faint}
-              accessibilityLabel={`Warehouse seal number, case ${i + 2}`}
-              style={[styles.input, { width: 170, paddingVertical: 7, marginBottom: 0 }]}
-            />
-            <Button title="Remove" tone="ghost" small onPress={() => setSeals((cur) => cur.filter((_, j) => j !== i + 1))} />
-          </View>
-        ))}
-        <View style={[styles.row, { gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }]}>
-          <Text style={styles.mono}>The warehouse seal number is saved with the load, against this flight and destination.</Text>
-          {seals.length < 20 && <Button title="+ Another case" tone="ghost" small onPress={() => setSeals((cur) => [...cur, ''])} />}
-        </View>
         <Select
           label="Trip"
           valueLabel={trip ? `${trip.route} · ${trip.flight_numbers} · ${trip.flight_date}` : null}
           placeholder="Select the trip to load"
           onPress={() => setPicker(true)}
         />
+        {!!flightId && (
+          <View style={{ padding: 12, borderRadius: 10, backgroundColor: COLORS.surfaceAlt, marginBottom: 10 }}>
+            <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>Warehouse seals (OBS team)</Text>
+            <Text style={[styles.mono, { marginBottom: 4 }]}>Saved with the load, against this flight and destination. The crew enter their closing seals at the end of the trip.</Text>
+            <SealFields values={seals} onChange={setSeals} placeholder="e.g. 154636, 154637" labelPrefix="Warehouse seal" />
+          </View>
+        )}
         {trip?.round_trip && (
           <Banner
             tone="info"
@@ -1460,7 +1438,7 @@ function SealTab() {
                   {expanded ? '\u25BE' : '\u25B8'} {t.flight_number} · {t.route} · {t.flight_date}
                 </Text>
                 <Pill
-                  label={!t.cases ? 'No seal' : `${t.warehouse_sealed}/${t.cases} warehouse · ${t.crew_sealed}/${t.cases} crew`}
+                  label={!t.cases ? 'No seal' : `${t.warehouse_count} warehouse · ${t.crew_count} crew seal(s)`}
                   tone={!t.cases ? 'muted' : t.crew_sealed >= t.cases && t.warehouse_sealed >= t.cases ? 'success' : 'warning'}
                 />
               </View>
@@ -1469,19 +1447,24 @@ function SealTab() {
               <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
                 <View style={[sealStyles.table, { minWidth: 560, flexGrow: 1, marginTop: 8 }]}>
                   <View style={[sealStyles.tr, { backgroundColor: COLORS.surfaceAlt }]}>
-                    {['Case no', 'Warehouse seal no', 'Crew closing seal number', 'Flight details'].map((h, i) => (
+                    {['Seal', 'Warehouse seal no', 'Crew closing seal number', 'Flight details'].map((h, i) => (
                       <Text key={h} style={[sealStyles.cell, sealStyles.th, i === 0 && { flex: 0.6 }, i === 3 && { flex: 1.4 }]}>{h}</Text>
                     ))}
                   </View>
-                  {(t.seals.length ? t.seals : [{ case_no: 1 }]).map((x) => (
+                  {(t.seals.filter((x) => x.warehouse_seal || x.crew_seal).length ? t.seals.filter((x) => x.warehouse_seal || x.crew_seal)
+                    : [{ case_no: 1, place: 'FWD' }, { case_no: 2, place: 'AFT' }, { case_no: 3, place: 'Pouch' }]).map((x) => (
                     <View key={x.case_no} style={sealStyles.tr}>
-                      <Text style={[sealStyles.cell, { flex: 0.6, textAlign: 'right' }]}>{x.case_no}</Text>
+                      <Text style={[sealStyles.cell, { flex: 0.6 }]}>{x.place || placeLabel(x.case_no)}</Text>
                       <View style={sealStyles.cellBox}>
                         <Text style={sealStyles.value}>{x.warehouse_seal || '\u2014'}</Text>
                         {!!x.warehouse_by && <Text style={styles.mono}>{x.warehouse_by} · {when(x.warehouse_at)}</Text>}
                       </View>
                       <View style={sealStyles.cellBox}>
                         <Text style={sealStyles.value}>{x.crew_seal || '\u2014'}</Text>
+                        {(x.crew_numbers || []).length > 0 && (x.warehouse_numbers || []).length > 0
+                          && (x.crew_numbers || []).length !== (x.warehouse_numbers || []).length && (
+                          <Text style={[styles.mono, { color: COLORS.warning }]}>{x.crew_numbers.length} crew seal(s) against {x.warehouse_numbers.length} from the warehouse</Text>
+                        )}
                         {!!x.crew_by && <Text style={styles.mono}>{x.crew_by} · {when(x.crew_at)}</Text>}
                       </View>
                       <View style={[sealStyles.cellBox, { flex: 1.4 }]}>

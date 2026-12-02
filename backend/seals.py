@@ -1,4 +1,8 @@
-"""7.21: trolley seal numbers, one row per case (trolley/box) of a trip.
+"""7.21: trolley seal numbers of a trip, one row per sealed place.
+
+7.22: the places are fixed: 1 = FWD trolley, 2 = AFT trolley, 3 = the cash
+pouch, 4 and up = extra seals (e.g. one added by the OBS team and another by
+the crew). Each place holds several seal numbers ("154636, 154637, ...").
 
 Inventory types the warehouse seal number(s) with the load; at the end of the
 trip one crew member types the closing seal number(s) with the stock return.
@@ -6,10 +10,18 @@ Everything is kept against the trip's outbound leg (the trip root), so both
 sectors of a round trip share the same cases.
 """
 
+import re
 from datetime import datetime, timezone
 
 MAX_CASES = 20
-MAX_LEN = 40
+MAX_LEN = 40          # one seal number
+MAX_NUMBERS = 30      # seal numbers in one place
+PLACES = {1: "FWD", 2: "AFT", 3: "Pouch"}
+
+
+def place(case_no):
+    """FWD, AFT, Pouch, then Extra 1, Extra 2, ..."""
+    return PLACES.get(int(case_no), f"Extra {int(case_no) - len(PLACES)}")
 
 
 def _now():
@@ -28,16 +40,33 @@ def initialize_seals(connection):
     )
 
 
+def numbers(value):
+    """'154636, 154637/154638 157527' -> ['154636', '154637', '154638', '157527']."""
+    out = []
+    for part in re.split(r"[,/;|\s]+", str(value or "")):
+        part = part.strip()[:MAX_LEN]
+        if part and part not in out:
+            out.append(part)
+    return out[:MAX_NUMBERS]
+
+
 def clean(value):
-    text = " ".join(str(value or "").split())[:MAX_LEN]
-    return text or None
+    found = numbers(value)
+    return ", ".join(found) or None
 
 
 def seals_for(connection, root_id):
     initialize_seals(connection)
-    return [dict(r) for r in connection.execute(
-        "SELECT case_no, warehouse_seal, warehouse_by, warehouse_at, crew_seal, crew_by, crew_at "
-        "FROM trip_seals WHERE flight_id=? ORDER BY case_no", (root_id,))]
+    rows = []
+    for r in connection.execute(
+            "SELECT case_no, warehouse_seal, warehouse_by, warehouse_at, crew_seal, crew_by, crew_at "
+            "FROM trip_seals WHERE flight_id=? ORDER BY case_no", (root_id,)):
+        row = dict(r)
+        row["place"] = place(row["case_no"])
+        row["warehouse_numbers"] = numbers(row["warehouse_seal"])
+        row["crew_numbers"] = numbers(row["crew_seal"])
+        rows.append(row)
+    return rows
 
 
 def save_warehouse(connection, root_id, seals, who):

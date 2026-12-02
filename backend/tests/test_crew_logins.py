@@ -263,7 +263,8 @@ class CrewSystemTests(unittest.TestCase):
             self.assertEqual(call("PUT", f"/flights/{back['id']}/finish", who)[0], 200)
         # Final return: 10 - 4 - 4 = 2 expected, A declares 2.
         # 7.21: Inventory seals the trolley case with the load.
-        self.assertEqual(call("POST", "/inventory/load", "INV001", {"flight_id": out["id"], "lines": [], "seals": ["123123", " "]})[0], 200)
+        self.assertEqual(call("POST", "/inventory/load", "INV001", {"flight_id": out["id"], "lines": [],
+                                                                    "seals": ["123123", "154636, 154637/154638 157527", "", "9"]})[0], 200)
         status, r1 = call("POST", "/reconciliations", CREW[0], {"flight_id": out["id"], "lines": [{"product_id": product, "declared_remaining": 2}],
                                                                 "seals": {"1": "3123"}})
         self.assertEqual((status, r1["status"]), (200, "PENDING"), r1)
@@ -272,13 +273,18 @@ class CrewSystemTests(unittest.TestCase):
         status, r2 = call("POST", "/reconciliations", CREW[1], {"flight_id": out["id"], "lines": [{"product_id": product, "declared_remaining": 3}]})
         self.assertEqual((status, r2.get("conflict")), (200, True), r2)
         seals = call("GET", f"/seals/{back['id']}", "MGT001")[1]
-        self.assertEqual([(x["case_no"], x["warehouse_seal"], x["crew_seal"], x["crew_by"]) for x in seals["seals"]],
-                         [(1, "123123", "3123", CREW[0])])
+        by = {x["place"]: x for x in seals["seals"]}
+        self.assertEqual((by["FWD"]["warehouse_seal"], by["FWD"]["crew_seal"], by["FWD"]["crew_by"]), ("123123", "3123", CREW[0]))
+        self.assertEqual(by["AFT"]["warehouse_numbers"], ["154636", "154637", "154638", "157527"])
+        self.assertEqual(by["Extra 1"]["warehouse_seal"], "9")
+        self.assertEqual(by["Pouch"]["warehouse_seal"], None)
         self.assertEqual(seals["route"], "KTM DXB KTM")
         listed = call("GET", f"/seals?q={out['flight_number']}", "INV001")[1]
         self.assertTrue(any(t["flight_id"] == out["id"] and t["crew_sealed"] == 1 for t in listed["items"]), listed)
         self.assertEqual(call("GET", "/seals", CREW[0])[0], 403)
-        self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", CREW[2], {"seals": {"1": "3124"}})[1]["seals"][0]["crew_seal"], "3124")
+        self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", CREW[2], {"seals": {"1": "3124", "3": "77 78"}})[1]["seals"][0]["crew_seal"], "3124")
+        pouch = [x for x in call("GET", f"/seals/{out['id']}", "INV001")[1]["seals"] if x["place"] == "Pouch"][0]
+        self.assertEqual(pouch["crew_numbers"], ["77", "78"])
         self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", "FIN001", {"seals": {"1": "9"}})[0], 403)
         self.assertEqual(call("POST", f"/flights/{out['id']}/stock-return-by-other", CREW[2])[0], 200)
         for who in CREW:
