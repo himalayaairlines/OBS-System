@@ -7,7 +7,7 @@ import { api } from '../api';
 import { usePaged } from '../paging';
 import { COLORS, MONTHS, npr, styles } from '../theme';
 import {
-  Banner, Button, Card, Chip, Field, Metric, Notice, OptionModal, PageHeader, Pagination, Pill, RemarkLine,
+  Banner, Button, CalendarModal, Card, Chip, Field, Metric, Notice, OptionModal, PageHeader, Pagination, Pill, RemarkLine,
   SectionTitle, Select,
 } from '../ui';
 
@@ -25,7 +25,17 @@ const when = (s) => String(s || '').replace('T', ' ').slice(0, 16);
 
 export default function FlightSalesScreen({ user, online, openCash, focusFlightId, onFocused }) {
   const canEdit = user.permissions?.includes('sales_edit');
-  const [filter, setFilter] = useState({ year: new Date().getFullYear(), month: '', day: '', destination: '', flight: '' });
+  // 7.23: opens on today's sectors; step a day back or forward, or widen to the month or year.
+  const today = new Date();
+  const [filter, setFilter] = useState({ year: today.getFullYear(), month: today.getMonth() + 1, day: today.getDate(), destination: '', flight: '' });
+  const [calendar, setCalendar] = useState(false);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const setDay = (d) => setFilter((f) => ({ ...f, year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }));
+  const shift = (n) => {
+    const base = filter.day && filter.month ? new Date(filter.year, filter.month - 1, filter.day) : new Date();
+    base.setDate(base.getDate() + n);
+    setDay(base);
+  };
   const [destinations, setDestinations] = useState([]);
   const [picker, setPicker] = useState(null);
   const [selected, setSelected] = useState(focusFlightId || null);     // flight id opened in full
@@ -76,7 +86,14 @@ export default function FlightSalesScreen({ user, online, openCash, focusFlightI
       {message && <Notice message={message} />}
 
       <Card>
-        <SectionTitle title="Period" description="Sectors are listed newest first; the total on the right is the sector's normal sales in NPR." />
+        <SectionTitle title="Period" description="Opens on today. Step a day back or forward, pick a date, or clear the day to see the whole month." />
+        <View style={[styles.wrap, styles.gap8, { marginBottom: 10, alignItems: 'center' }]}>
+          <Button title={"\u2039 Previous day"} small tone="ghost" onPress={() => shift(-1)} />
+          <Button title={filter.day ? `${filter.day} ${MONTHS[filter.month - 1]?.slice(0, 3)} ${filter.year}` : 'Pick a date'} small tone="secondary" onPress={() => setCalendar(true)} />
+          <Button title={"Next day \u203a"} small tone="ghost" onPress={() => shift(1)} />
+          <Button title="Today" small tone="ghost" onPress={() => setDay(new Date())} />
+          {!!filter.day && <Button title="Whole month" small tone="ghost" onPress={() => setFilter({ ...filter, day: '' })} />}
+        </View>
         <View style={[styles.wrap, styles.gap8]}>
           <Select label="Year" valueLabel={String(filter.year)} onPress={() => setPicker('year')} style={{ flex: 1, minWidth: 100, marginBottom: 0 }} />
           <Select label="Month" valueLabel={filter.month ? MONTHS[filter.month - 1] : 'All'} onPress={() => setPicker('month')} style={{ flex: 1, minWidth: 100, marginBottom: 0 }} />
@@ -134,6 +151,13 @@ export default function FlightSalesScreen({ user, online, openCash, focusFlightI
         <Pagination pager={flights} label="sectors" />
       </Card>
 
+      <CalendarModal
+        visible={calendar}
+        title="Sales of the day"
+        value={filter.day && filter.month ? iso(new Date(filter.year, filter.month - 1, filter.day)) : iso(new Date())}
+        onSelect={(v) => { if (v) setDay(new Date(`${v}T00:00:00`)); setCalendar(false); }}
+        onClose={() => setCalendar(false)}
+      />
       <OptionModal
         visible={picker === 'year'} title="Year"
         options={YEARS.map((y) => ({ value: y, label: String(y) }))}

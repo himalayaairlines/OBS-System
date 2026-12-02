@@ -1030,7 +1030,7 @@ def delete_target(month: str, user: dict = Depends(requires("users"))):
 
 
 # ------------------------------- comparison -------------------------------- #
-def period_stats(connection, start, end, station=None):
+def period_stats(connection, start, end, station=None, with_bands=True):
     """Everything the comparison shows for one period, in one go."""
     conditions = ["f.flight_date BETWEEN ? AND ?"]
     params = [start, end]
@@ -1172,7 +1172,7 @@ def period_stats(connection, start, end, station=None):
         "products": products, "crew": crew, "currencies": currencies,
         "stations": stations_from(flights, hub_of(flights) if flights else "KTM"),
         # 7.22: Morning / Day / Night, flight by flight, passenger segments, trend by band.
-        "time_bands": _band_block(connection, start, end, station),
+        "time_bands": _band_block(connection, start, end, station) if with_bands else None,
     }
 
 

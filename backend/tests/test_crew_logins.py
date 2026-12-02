@@ -752,6 +752,55 @@ class CrewSystemTests(unittest.TestCase):
         rows = moves["items"] if isinstance(moves, dict) else moves
         self.assertTrue(any(m.get("reason") == "STOCK_EDIT" and m.get("change_qty") == 7 for m in rows), rows[:3])
 
+    def test_08i_revenue_planning(self):
+        """7.23: budget against targets, product strategy, performance review."""
+        year = date.today().year + 3
+        (leg,), product, price = self.trip("ONE_WAY", crew=CREW[:1], days=365 * 3)
+        self.open_leg(leg)
+        self.offline_sale(CREW[0], leg, product, qty=3)
+        month = leg["flight_date"][:7]
+        body = {"revenue": 1000000, "rpp": 300, "passengers": 4000, "cost_cogs": 300000, "cost_commission": 100000,
+                "cost_other": 20000, "other_actual": 5000, "notes": "Peak month"}
+        self.assertEqual(call("PUT", f"/planning/budget/{month}", "FIN001", body)[0], 403)
+        self.assertEqual(call("PUT", f"/planning/budget/{month}", "INV001", body)[0], 403)
+        status, out = call("PUT", f"/planning/budget/{month}", "MGT001", body)
+        self.assertEqual(status, 200, out)
+        row = [m for m in out["months"] if m["month"] == month][0]
+        self.assertEqual((row["budget"]["revenue"], row["budget"]["rpp"], row["budget"]["cost_total"]), (1000000, 300, 420000))
+        # The budget is the sales target: the dashboard sees the same figure.
+        targets = {t["month"]: t for t in call("GET", "/sales-targets", "MGT001")[1]["months"]}
+        self.assertEqual((targets[month]["target_rpp"], targets[month]["target_revenue"]), (300, 1000000))
+        self.assertEqual(out["total"]["budget"]["revenue"], 1000000)
+        self.assertEqual(call("GET", f"/planning/budget?year={year}", "FIN001")[0], 200)
+        self.assertEqual(call("GET", f"/planning/budget?year={year}", "INV001")[0], 403)
+        self.assertEqual(call("PUT", "/planning/budget/2026-13", "MGT001", body)[0], 400)
+        # Products: the one sold is there with its revenue, share and an action list.
+        status, prod = call("GET", f"/planning/products?date_from={leg['flight_date']}&date_to={leg['flight_date']}", "INV001")
+        self.assertEqual(status, 200, prod)
+        p = [x for x in prod["products"] if x["product_id"] == product][0]
+        self.assertEqual((p["units"], p["loaded"]), (3, 10))
+        self.assertAlmostEqual(p["revenue"], 3 * price)
+        self.assertEqual(p["share"], 100.0)
+        self.assertEqual(p["sell_through"], 30.0)
+        self.assertIsInstance(p["actions"], list)
+        self.assertEqual(call("GET", "/planning/products", CREW[0])[0], 403)
+        # Review of that month, and notes.
+        status, rev = call("GET", f"/planning/review?year={year}&month={int(month[5:])}", "MGT001")
+        self.assertEqual(status, 200, rev)
+        self.assertTrue(rev["findings"])
+        self.assertAlmostEqual(rev["revenue"], 3 * price)
+        self.assertEqual(call("PUT", f"/planning/review/{month}", "MGT001", {"summary": "Short", "actions": "Promote snacks"})[1]["actions"], "Promote snacks")
+        self.assertEqual(call("GET", f"/planning/review?year={year}&month={int(month[5:])}", "FIN001")[1]["notes"]["summary"], "Short")
+        self.assertEqual(call("PUT", f"/planning/review/{month}", "FIN001", {"summary": "x"})[0], 403)
+        status, xl = call("GET", f"/planning/budget.xlsx?year={year}", "MGT001")
+        self.assertEqual(status, 200)
+        # Draft next year from this year's actual + 10%.
+        status, filled = call("POST", f"/planning/budget/{year + 1}/fill", "MGT001", {"growth_pct": 10, "rpp_growth_pct": 5})
+        self.assertEqual(status, 200, filled)
+        self.assertIn(f"{year + 1}{month[4:]}", filled["filled"])
+        nxt = [m for m in filled["months"] if m["month"] == f"{year + 1}{month[4:]}"][0]
+        self.assertAlmostEqual(nxt["budget"]["revenue"], round(3 * price * 1.1, 2))
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

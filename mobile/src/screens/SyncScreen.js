@@ -388,6 +388,9 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
         label: `Finish ${flight.flight_number} ${flight.origin}-${flight.destination}`, flightId: flight.id });
       await journalLeg(rootOf(flight), flight.id, { finished_at: new Date().toISOString() });
       await refreshLocal();
+      // 7.23: the stock return opens as soon as the last sector is finished,
+      // with or without a signal (it was only picked up on the next visit).
+      await loadPending();
       onQueueChange?.();
       await notify({
         title: 'Flight finished',

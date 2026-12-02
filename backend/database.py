@@ -62,6 +62,8 @@ ROLE_PERMISSIONS = {
         # 7.18: the floating cash is handed out and entered by Inventory
         # (and the administrator, who holds every permission).
         "cash_float",
+        # 7.23: product performance, pricing and preferences (Revenue Planning).
+        "planning_products",
     },
     # Management oversee and correct; they do not sell, so no crew sales screen.
     # `groups_manage` is the post-lock amendment of a duty group, with remarks.
@@ -73,10 +75,12 @@ ROLE_PERMISSIONS = {
         "price_edit", "reports_view", "sales_report", "cash", "cash_approve",
         # 7.18: compare any two periods (day, month, year or custom).
         "compare",
+        # 7.23: Revenue Planning: budgets, product strategy, performance reviews.
+        "planning", "planning_edit", "planning_products",
     },
     # Finance set the monthly rates and read the dashboard and the sales report.
     # They see the cash sheets but do not fill them (7.18: "cash_view" only).
-    "finance": {"rates", "rates_edit", "dashboard", "reports", "sales_report", "cash_view"},
+    "finance": {"rates", "rates_edit", "dashboard", "reports", "sales_report", "cash_view", "planning", "planning_products"},
     # The administrator owns system configuration, including SMTP credentials.
     "admin": {"users", "crew_members", "smtp_view", "smtp_manage", "smtp_test", "alerts_handle",
               "comms_admin", "comms_templates",
@@ -1071,6 +1075,8 @@ def initialize_database():
         initialize_cash(connection)
         from seals import initialize_seals
         initialize_seals(connection)
+        from routers.planning import initialize_planning
+        initialize_planning(connection)
         # 7.21: where each crew member works the cabin (FWD or AFT galley).
         dgm_cols = {r[1] for r in connection.execute("PRAGMA table_info(duty_group_members)")}
         if "station" not in dgm_cols:

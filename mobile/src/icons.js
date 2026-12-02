@@ -27,6 +27,7 @@ const P = {
   logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'],
   activity: ['M22 12h-4l-3 9L9 3l-3 9H2'],
   compare: ['M3 21h18', 'M6 17V10', 'M10 17V5', 'M15 17v-7', 'M19 17V7'],
+  target: [['circle', 12, 12, 9], ['circle', 12, 12, 5], ['circle', 12, 12, 1.5]],
   play: [['circle', 12, 12, 9], 'M10 8.5l5.5 3.5-5.5 3.5z'],
   chevronDown: ['M6 9l6 6 6-6'],
   chevronRight: ['M9 6l6 6-6 6'],

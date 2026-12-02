@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from database import DB_PATH, ROLE_PERMISSIONS, initialize_database
 from routers import (
     admin, analytics, auth, cash, catalog, communication, detailed_report, flight_reports, flights, history, notifications,
+    planning,
     menu_chat, obs, qr_menu, rates, register, reports, sales, security_admin, settings_smtp, stock_alert_settings, tools, warehouse,
 )
 import security
@@ -147,7 +148,7 @@ initialize_database()
 
 for module in (auth, admin, flights, catalog, warehouse, obs, register, sales, rates,
                analytics, reports, flight_reports, settings_smtp, communication, stock_alert_settings,
-               notifications, security_admin, qr_menu, menu_chat, history, cash, detailed_report, tools):
+               notifications, security_admin, qr_menu, menu_chat, history, cash, detailed_report, tools, planning):
     app.include_router(module.router)
 
 

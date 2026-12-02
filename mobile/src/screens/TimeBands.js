@@ -17,11 +17,12 @@ const BAND_COLORS = ['#E0A100', '#0B4F8A', '#3D2C8D', '#12805C', '#C2255C', '#0E
 const pct = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(1)}%`);
 const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]?.slice(0, 3) || ym} ${ym.slice(2, 4)}`;
 
-function Table({ head, rows, widths, footer }) {
+export function Table({ head, rows, widths, footer }) {
   const w = (i) => ({ flex: widths?.[i] || 1, minWidth: 0 });
   const cell = (v, i, bold, color) => (
     <View key={i} style={[w(i), { paddingHorizontal: 8, paddingVertical: 7, borderRightWidth: i < head.length - 1 ? 1 : 0, borderRightColor: COLORS.border }]}>
-      {typeof v === 'object' && v !== null && !Array.isArray(v) && v.text !== undefined
+      {React.isValidElement(v) ? <View style={{ alignItems: i ? 'flex-end' : 'flex-start' }}>{v}</View>
+        : typeof v === 'object' && v !== null && !Array.isArray(v) && v.text !== undefined
         ? (
           <>
             <Text style={{ fontSize: 13.5, color: v.color || COLORS.text, fontWeight: v.bold || bold ? '700' : '400', textAlign: i ? 'right' : 'left' }}>{v.text}</Text>
