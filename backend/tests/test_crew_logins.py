@@ -668,6 +668,66 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((status, done["step"]), (200, "DONE"), done)
         self.assertEqual(call("GET", f"/flights/{out['id']}/trip-progress", "MGT001")[1]["completed"], True)
 
+    def test_08g_time_bands_and_segments(self):
+        """7.22: Morning / Day / Night by departure time, the same flight number
+        twice a day kept apart, passenger segments by currency, monthly trend."""
+        (m,), product, price = self.trip("ONE_WAY", crew=CREW[:1], days=440)
+        (n,), _, _ = self.trip("ONE_WAY", crew=CREW[:1], days=440)
+        connection = get_connection()
+        connection.execute("UPDATE flights SET flight_number=? WHERE id=?", (m["flight_number"], n["id"]))
+        connection.commit()
+        connection.close()
+        self.assertEqual(call("PUT", f"/flights/{m['id']}/departure-time", "INV001", {"departure_time": "7:30"})[1]["departure_time"], "07:30")
+        self.assertEqual(call("PUT", f"/flights/{n['id']}/departure-time", "INV001", {"departure_time": "19:10"})[0], 200)
+        self.assertEqual(call("PUT", f"/flights/{n['id']}/departure-time", "INV001", {"departure_time": "25:00"})[0], 400)
+        self.assertEqual(call("PUT", f"/flights/{n['id']}/departure-time", CREW[0], {"departure_time": "10:00"})[0], 403)
+        for leg in (m, n):
+            self.open_leg(leg)
+        self.offline_sale(CREW[0], m, product)
+        r = self.offline_sale(CREW[0], n, product, qty=2)
+        connection = get_connection()
+        connection.execute("UPDATE sales SET transaction_currency='AED' WHERE flight_id=?", (n["id"],))
+        connection.commit()
+        connection.close()
+        day = m["flight_date"]
+        status, out = call("GET", f"/time-bands?date_from={day}&date_to={day}", "MGT001")
+        self.assertEqual(status, 200, out)
+        bands = {b["key"]: b for b in out["bands"]}
+        rpp = call("GET", "/sales-targets", "MGT001")[1]["default"]["target_rpp"]
+        self.assertEqual((bands["MORNING"]["flights"], bands["MORNING"]["passengers"]), (1, 150))
+        self.assertAlmostEqual(bands["MORNING"]["actual"], price)
+        self.assertAlmostEqual(bands["MORNING"]["target"], 150 * rpp)
+        self.assertAlmostEqual(bands["NIGHT"]["variation"], 2 * price - 150 * rpp)
+        self.assertEqual(bands["DAY"]["flights"], 0)
+        rows = [f for f in out["flights"] if f["flight_number"] == m["flight_number"]]
+        self.assertEqual(sorted(f["time"] for f in rows), ["07:30", "19:10"])
+        segs = {x["key"]: x for x in out["segments"]}
+        self.assertAlmostEqual(segs["GULF"]["revenue"], 2 * price)
+        self.assertAlmostEqual(segs["DOMESTIC"]["revenue"], price)
+        self.assertAlmostEqual(segs["GULF"]["share"], round(200 / 3, 1))
+        month = [t for t in out["trend"] if t["month"] == day[:7]][0]
+        self.assertEqual(month["bands"]["NIGHT"]["flights"], 1)
+        # One flight number only.
+        one = call("GET", f"/time-bands?date_from={day}&date_to={day}&flight_number={m['flight_number']}", "MGT001")[1]
+        self.assertEqual(sum(b["flights"] for b in one["bands"]), 2)
+        # The comparison carries the same block.
+        cmp = call("GET", f"/compare?a_from={day}&a_to={day}&b_from={day}&b_to={day}", "MGT001")[1]
+        self.assertEqual({b["key"]: b["flights"] for b in cmp["a"]["time_bands"]["bands"]}["NIGHT"], 1)
+        # Names are placeholders: the administrator renames them.
+        conf = call("GET", "/time-bands/settings", "MGT001")[1]
+        conf["segments"][4]["label"] = "Middle East"
+        conf["bands"][0]["start"] = "04:30"
+        self.assertEqual(call("PUT", "/time-bands/settings", "MGT001", conf)[0], 403)
+        status, saved = call("PUT", "/time-bands/settings", "ADMIN001", conf)
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["segments"][4]["label"], "Middle East")
+        self.assertEqual(saved["bands"][-1]["range"], "18:00\u201304:29")
+        bad = json.loads(json.dumps(conf))
+        bad["segments"][0]["currencies"] = ["NPR", "AED"]
+        self.assertEqual(call("PUT", "/time-bands/settings", "ADMIN001", bad)[0], 400)
+        self.assertEqual(call("GET", "/time-bands", "FIN001")[0], 200)
+        self.assertEqual(call("GET", "/time-bands", CREW[0])[0], 403)
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

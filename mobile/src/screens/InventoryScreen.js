@@ -64,7 +64,20 @@ function FlightsTab({ notify }) {
   const [form, setForm] = useState({
     flight_number: '', flight_date: todayString(), origin: '', destination: '',
     trip_type: 'ONE_WAY', return_flight_number: '', return_flight_date: '',
+    departure_time: '', return_departure_time: '',
   });
+  // 7.22: the scheduled departure time of a leg, set or corrected from the list.
+  const [timeEdit, setTimeEdit] = useState(null);
+
+  async function saveTime(leg, value) {
+    try {
+      await api(`/flights/${leg.id}/departure-time`, { method: 'PUT', body: { departure_time: value.trim() || null } });
+      setTimeEdit(null);
+      trips.reload();
+    } catch (error) {
+      notify({ tone: 'danger', text: error.message });
+    }
+  }
   const [calendar, setCalendar] = useState(null);
 
   const load = trips.reload;
@@ -98,7 +111,7 @@ function FlightsTab({ notify }) {
           ? 'Round trip created as two sectors. Assign the iPad, then the crew enter their own names on board.'
           : 'Flight created.',
       });
-      setForm({ ...form, flight_number: '', origin: '', destination: '', return_flight_number: '' });
+      setForm({ ...form, flight_number: '', origin: '', destination: '', return_flight_number: '', departure_time: '', return_departure_time: '' });
       load();
     } catch (error) {
       notify({ tone: 'danger', text: error.message });
@@ -120,6 +133,13 @@ function FlightsTab({ notify }) {
           placeholder="H9-123"
         />
         <Select label="Flight date" valueLabel={form.flight_date} onPress={() => setCalendar('flight_date')} />
+        <Field
+          label="Departure time (HH:MM)"
+          value={form.departure_time}
+          onChangeText={(v) => setForm({ ...form, departure_time: v.replace(/[^0-9:]/g, '').slice(0, 5) })}
+          placeholder="07:30"
+          hint="Scheduled departure. Used for Morning / Day / Night on the dashboard."
+        />
         <View style={[styles.row, styles.gap8]}>
           <Field
             label="Origin"
@@ -159,6 +179,12 @@ function FlightsTab({ notify }) {
               label="Return date"
               valueLabel={form.return_flight_date || form.flight_date}
               onPress={() => setCalendar('return_flight_date')}
+            />
+            <Field
+              label="Return departure time (HH:MM)"
+              value={form.return_departure_time}
+              onChangeText={(v) => setForm({ ...form, return_departure_time: v.replace(/[^0-9:]/g, '').slice(0, 5) })}
+              placeholder="14:10"
             />
             <Banner
               tone="info"
@@ -206,12 +232,31 @@ function FlightsTab({ notify }) {
               </View>
             )}
             {trip.legs.map((leg) => (
-              <Text key={leg.id} style={[styles.mono, { marginTop: 2 }]}>
-                {'   '}{leg.direction === 'OUTBOUND' ? 'Going  ' : 'Return '}
-                {leg.flight_number} {leg.origin}→{leg.destination} ·
-                {' '}{leg.duty_group_size ? `${leg.duty_group_size} crew on board` : 'crew not entered yet'} ·
-                {' '}{leg.aircraft_type || 'aircraft pending'} · PAX {leg.passengers || '—'}
-              </Text>
+              <View key={leg.id} style={[styles.row, { gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 2 }]}>
+                <Text style={styles.mono}>
+                  {'   '}{leg.direction === 'OUTBOUND' ? 'Going  ' : 'Return '}
+                  {leg.flight_number} {leg.origin}→{leg.destination} · dep {leg.departure_time || '—'} ·
+                  {' '}{leg.duty_group_size ? `${leg.duty_group_size} crew on board` : 'crew not entered yet'} ·
+                  {' '}{leg.aircraft_type || 'aircraft pending'} · PAX {leg.passengers || '—'}
+                </Text>
+                {timeEdit?.id === leg.id ? (
+                  <>
+                    <TextInput
+                      value={timeEdit.value}
+                      onChangeText={(v) => setTimeEdit({ id: leg.id, value: v.replace(/[^0-9:]/g, '').slice(0, 5) })}
+                      placeholder="HH:MM"
+                      placeholderTextColor={COLORS.faint}
+                      accessibilityLabel={`Departure time of ${leg.flight_number} ${leg.origin}-${leg.destination}`}
+                      style={[styles.input, { width: 80, paddingVertical: 4, marginBottom: 0 }]}
+                    />
+                    <Button title="Save" small onPress={() => saveTime(leg, timeEdit.value)} />
+                    <Button title="Cancel" small tone="ghost" onPress={() => setTimeEdit(null)} />
+                  </>
+                ) : (
+                  <Button title={leg.departure_time ? 'Change time' : 'Set time'} small tone="ghost"
+                    onPress={() => setTimeEdit({ id: leg.id, value: leg.departure_time || '' })} />
+                )}
+              </View>
             ))}
           </View>
         ))}

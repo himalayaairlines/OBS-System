@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text } from '../text';
 
+import { TimeBandsCompare } from './TimeBands';
 import { api } from '../api';
 import {
   COMPARE_COLORS, ChangeChart, ChartSwitch, CompareBars, GroupedColumnChart, ProgressBar, Reveal, ShareCompare, TrendCompare,
@@ -22,7 +23,7 @@ import {
 const MODES = [['day', 'Day vs day'], ['month', 'Month vs month'], ['year', 'Year vs year'], ['custom', 'Custom dates']];
 const TOPICS = [
   ['overview', 'Overview'], ['trend', 'Trend'], ['target', 'Against target'], ['routes', 'Routes'],
-  ['products', 'Products'], ['crew', 'Crew performance'], ['currency', 'Currencies'],
+  ['products', 'Products'], ['crew', 'Crew performance'], ['currency', 'Currencies'], ['timebands', 'Time of day & segments'],
 ];
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -308,6 +309,12 @@ export default function CompareScreen({ user, online }) {
                   );
                 })()}
               </Card>
+            </Reveal>
+          )}
+
+          {topic === 'timebands' && (
+            <Reveal index={1}>
+              <TimeBandsCompare a={a.time_bands} b={b.time_bands} labels={labels} />
             </Reveal>
           )}
 

@@ -24,6 +24,14 @@ from security import (
 
 router = APIRouter(tags=["analytics"])
 
+
+def requires_any(*permissions: str):
+    def dependency(user: dict = Depends(current_user)) -> dict:
+        if not any(p in permissions_for(user["role"]) for p in permissions):
+            raise HTTPException(status_code=403, detail="You do not have permission to perform this action.")
+        return user
+    return dependency
+
 TARGET_RPP = 270.0  # NPR of onboard revenue per passenger
 
 
@@ -1163,7 +1171,16 @@ def period_stats(connection, start, end, station=None):
         "series": series, "monthly": monthly, "weekdays": weekdays,
         "products": products, "crew": crew, "currencies": currencies,
         "stations": stations_from(flights, hub_of(flights) if flights else "KTM"),
+        # 7.22: Morning / Day / Night, flight by flight, passenger segments, trend by band.
+        "time_bands": _band_block(connection, start, end, station),
     }
+
+
+def _band_block(connection, start, end, station):
+    import time_bands
+    out = time_bands.stats(connection, start, end, station)
+    out.pop("settings", None)
+    return out
 
 
 def _range(start, end, label):
@@ -1196,3 +1213,91 @@ def compare(a_from: str, a_to: str, b_from: str, b_to: str, station: str | None 
                 "station": code, "stations": stations}
     finally:
         connection.close()
+
+
+# --------------------- 7.22: time of day and passenger segment --------------------- #
+class _BandIn(_BaseModel):
+    key: str | None = None
+    label: str = _Field(max_length=40)
+    start: str = _Field(max_length=5)
+
+
+class _SegmentIn(_BaseModel):
+    key: str | None = None
+    label: str = _Field(max_length=40)
+    currencies: list[str] = []
+
+
+class BandSettingsIn(_BaseModel):
+    bands: list[_BandIn]
+    segments: list[_SegmentIn]
+
+
+@router.get("/time-bands")
+def time_band_report(year: int | None = None, month: int | None = None, day: int | None = None,
+                     destination: str | None = None, flight_number: str | None = None,
+                     date_from: str | None = None, date_to: str | None = None,
+                     user: dict = Depends(requires_any("dashboard", "compare"))):
+    """Morning / Day / Night, flight by flight, passenger segments and the
+    monthly trend by time band. A year/month/day filter or a date range."""
+    import time_bands
+    connection = get_connection()
+    try:
+        if date_from or date_to:
+            start, end = _range(date_from or date_to, date_to or date_from, "")
+        elif year:
+            start, end = _period_bounds(year, month, day)
+        else:
+            row = connection.execute("SELECT MIN(flight_date), MAX(flight_date) FROM flights").fetchone()
+            start, end = row[0] or _date.today().isoformat(), row[1] or _date.today().isoformat()
+        # The trend runs over the whole year (or the 12 months up to the end of the period).
+        if year and not (date_from or date_to):
+            trend = (f"{int(year):04d}-01-01", f"{int(year):04d}-12-31")
+        else:
+            e = _date.fromisoformat(end)
+            first = _date(e.year - 1, e.month, 1) if e.month == 12 else _date(e.year - 1, e.month + 1, 1)
+            trend = (max(first.isoformat(), start) if (_date.fromisoformat(end) - _date.fromisoformat(start)).days > 365 else first.isoformat(), end)
+        station = (destination or "").strip().upper()[:3] or None
+        number = (flight_number or "").strip().upper()[:10] or None
+        result = time_bands.stats(connection, start, end, station, number, *trend)
+        result["flight_numbers"] = [r[0] for r in connection.execute(
+            "SELECT DISTINCT flight_number FROM flights ORDER BY 1")]
+        return result
+    finally:
+        connection.close()
+
+
+@router.get("/time-bands/settings")
+def band_settings(user: dict = Depends(requires_any("dashboard", "compare"))):
+    import time_bands
+    connection = get_connection()
+    try:
+        conf = time_bands.settings(connection)
+        ranges = time_bands.band_ranges(conf["bands"])
+        return {"bands": [{**b, "range": ranges[b["key"]]} for b in sorted(conf["bands"], key=lambda b: b["start"])],
+                "segments": conf["segments"]}
+    finally:
+        connection.close()
+
+
+@router.put("/time-bands/settings")
+def save_band_settings(data: BandSettingsIn, user: dict = Depends(requires("users"))):
+    """Administrator: rename the time bands and segments, move the band start
+    times, and choose which currencies belong to which segment."""
+    import time_bands
+    from security import log_action
+    connection = get_connection()
+    try:
+        try:
+            saved = time_bands.save_settings(connection, [b.model_dump() for b in data.bands],
+                                             [s.model_dump() for s in data.segments])
+        except ValueError as error:
+            raise _HTTPException(status_code=400, detail=str(error))
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "TARGETS", "TIME_BANDS",
+               "Time bands: " + ", ".join(f"{b['label']} from {b['start']}" for b in saved["bands"])
+               + ". Segments: " + ", ".join(f"{s['label']} ({'/'.join(s['currencies']) or 'others'})" for s in saved["segments"]) + ".",
+               "app_settings", None)
+    return band_settings(user)

@@ -7,6 +7,7 @@ import * as Sharing from 'expo-sharing';
 import { api, downloadReport, uploadFile } from '../api';
 import { BarChart, DonutChart, GroupedColumnChart, LineChartView, ProgressBar, Reveal } from '../charts';
 import { TargetsCard } from './CompareScreen';
+import { TimeBandsCard } from './TimeBands';
 import Icon from '../icons';
 import { COLORS, MONTHS, compact, npr as nprBase, styles, todayString } from '../theme';
 
@@ -379,6 +380,10 @@ export default function DashboardScreen({ user }) {
 
       <Reveal index={8}>
         <FlightPerformanceCard data={data} />
+      </Reveal>
+
+      <Reveal index={9}>
+        <TimeBandsCard query={query()} money={(v) => npr(Number(v || 0) / VIEW.rate)} scale={1 / VIEW.rate} isAdmin={isAdmin} />
       </Reveal>
 
       {isAdmin && (

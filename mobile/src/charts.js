@@ -841,3 +841,157 @@ export function ChartSwitch({ options = [], value, onChange }) {
     </View>
   );
 }
+
+
+/* ------------------------------------------------------------------ */
+/* 7.22: several series over the same months                            */
+/* ------------------------------------------------------------------ */
+
+/** Legend chips for multi-series charts: [{ label, color }]. */
+export function SeriesLegend({ series = [] }) {
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 6 }}>
+      {series.map((s) => (
+        <View key={s.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ width: 14, height: 4, borderRadius: 2, backgroundColor: s.color }} />
+          <RNText style={{ fontSize: 12, color: COLORS.muted }}>{s.label}</RNText>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function hitColumns(n, padLeft, slot, padTop, plotHeight, onPick, labels) {
+  return Array.from({ length: n }, (_, i) => (
+    <Pressable
+      key={`hit-${i}`}
+      accessibilityRole="button"
+      accessibilityLabel={String(labels[i])}
+      onHoverIn={() => onPick(i)}
+      onHoverOut={() => onPick((p) => (p === i ? null : p))}
+      onPress={() => onPick(i)}
+      style={{ position: 'absolute', left: padLeft + slot * i, top: padTop, width: slot, height: plotHeight + 30 }}
+    />
+  ));
+}
+
+/** One line per series. `labels` along the bottom, series = [{ label, color, values }]. */
+function MultiLineChartBase({ labels = [], series = [], height = 240, width = 340, format = compact, fullFormat }) {
+  const [picked, setPicked] = useState(null);
+  const n = labels.length;
+  if (n < 2 || !series.length || series.every((s) => s.values.every((v) => !Number(v)))) {
+    return <EmptyChart label="At least two months with sales are needed for a trend." />;
+  }
+  const padLeft = 46; const padBottom = 30; const padTop = 12;
+  const plotWidth = width - padLeft - 10; const plotHeight = height - padBottom - padTop;
+  const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values.map((v) => Number(v) || 0))));
+  const stepX = plotWidth / (n - 1);
+  const pt = (v, i) => [padLeft + stepX * i, padTop + plotHeight - ((Number(v) || 0) / max) * plotHeight];
+  const fmt = fullFormat || format;
+  return (
+    <View style={{ width: '100%' }}>
+      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+        {[0, 0.5, 1].map((tick) => {
+          const y = padTop + plotHeight * (1 - tick);
+          return (
+            <G key={tick}>
+              <Line x1={padLeft} y1={y} x2={width - 10} y2={y} stroke={COLORS.border} strokeWidth={1} />
+              <SvgText {...svgFont()} x={padLeft - 6} y={y + 4} fontSize="11" fill={COLORS.muted} textAnchor="end">{format(max * tick)}</SvgText>
+            </G>
+          );
+        })}
+        {series.map((s) => (
+          <G key={s.label}>
+            <Polyline points={s.values.map((v, i) => pt(v, i).join(',')).join(' ')} fill="none" stroke={s.color} strokeWidth={2.4} />
+            {s.values.map((v, i) => { const [x, y] = pt(v, i); return <Circle key={i} cx={x} cy={y} r={3} fill={s.color} />; })}
+          </G>
+        ))}
+        {labels.map((l, i) => {
+          if (n > 8 && i % Math.ceil(n / 6) !== 0 && i !== n - 1) return null;
+          return <SvgText key={i} {...svgFont()} x={padLeft + stepX * i} y={height - 10} fontSize="11" fill={COLORS.muted} textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}>{l}</SvgText>;
+        })}
+        {picked != null && (() => {
+          const x = padLeft + stepX * picked;
+          const lines = [String(labels[picked]), ...series.map((s) => `${s.label}: ${fmt(Number(s.values[picked]) || 0)}`)];
+          const w = Math.min(width - 8, Math.max(...lines.map((l) => l.length)) * 6.6 + 16);
+          const left = Math.max(4, Math.min(width - w - 4, x - w / 2));
+          return (
+            <G>
+              <Line x1={x} y1={padTop} x2={x} y2={padTop + plotHeight} stroke={COLORS.muted} strokeWidth={1} strokeDasharray="3 3" />
+              <Rect x={left} y={padTop} width={w} height={8 + lines.length * 16} rx={6} fill={COLORS.text} opacity={0.92} />
+              {lines.map((l, i) => <SvgText key={i} {...svgFont(600)} x={left + 8} y={padTop + 16 + i * 16} fontSize="12" fill={COLORS.surface}>{l}</SvgText>)}
+            </G>
+          );
+        })()}
+      </Svg>
+      {hitColumns(n, padLeft - stepX / 2, stepX, padTop, plotHeight, setPicked, labels)}
+      <SeriesLegend series={series} />
+    </View>
+  );
+}
+
+/** Grouped bars per label, one bar per series; values may be negative
+    (a zero line is drawn). series = [{ label, color, values }]. */
+function MultiBarChartBase({ labels = [], series = [], height = 240, width = 340, format = compact, fullFormat }) {
+  const [picked, setPicked] = useState(null);
+  const n = labels.length;
+  const all = series.flatMap((s) => s.values.filter((v) => v != null).map(Number));
+  if (!n || !series.length || !all.length) return <EmptyChart label="No targets to compare with for this period." />;
+  const padLeft = 46; const padBottom = 30; const padTop = 12;
+  const plotWidth = width - padLeft - 8; const plotHeight = height - padBottom - padTop;
+  const hi = Math.max(0, ...all);
+  const lo = Math.min(0, ...all);
+  const top = hi > 0 ? niceMax(hi) : (lo < 0 ? 0 : 10);
+  const bottom = lo < 0 ? -niceMax(-lo) : 0;
+  const span = top - bottom;
+  const y = (v) => padTop + ((top - v) / span) * plotHeight;
+  const slot = plotWidth / n;
+  const bar = Math.max(3, Math.min(22, (slot * 0.8) / series.length));
+  const fmt = fullFormat || format;
+  return (
+    <View style={{ width: '100%' }}>
+      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+        {[...new Set([top, 0, bottom])].map((t, k) => (
+          <G key={k}>
+            <Line x1={padLeft} y1={y(t)} x2={width - 8} y2={y(t)} stroke={COLORS.border} strokeWidth={1} />
+            <SvgText {...svgFont()} x={padLeft - 6} y={y(t) + 4} fontSize="11" fill={COLORS.muted} textAnchor="end">{format(t)}</SvgText>
+          </G>
+        ))}
+        <Line x1={padLeft} y1={y(0)} x2={width - 8} y2={y(0)} stroke={COLORS.muted} strokeWidth={1.2} />
+        {labels.map((l, i) => {
+          const x0 = padLeft + slot * i + (slot - bar * series.length) / 2;
+          return (
+            <G key={i}>
+              {series.map((s, j) => {
+                const v = s.values[i];
+                if (v == null) return null;
+                const h = Math.abs(y(Number(v)) - y(0));
+                return <Rect key={s.label} x={x0 + j * bar} y={Number(v) >= 0 ? y(Number(v)) : y(0)} width={bar - 1} height={Math.max(1, h)} fill={s.color} rx={2} />;
+              })}
+              {(n <= 8 || i % Math.ceil(n / 6) === 0 || i === n - 1) && (
+                <SvgText {...svgFont()} x={padLeft + slot * i + slot / 2} y={height - 10} fontSize="11" fill={COLORS.muted} textAnchor="middle">{l}</SvgText>
+              )}
+            </G>
+          );
+        })}
+        {picked != null && (() => {
+          const x = padLeft + slot * picked + slot / 2;
+          const lines = [String(labels[picked]), ...series.map((s) => `${s.label}: ${s.values[picked] == null ? '—' : fmt(Number(s.values[picked]))}`)];
+          const w = Math.min(width - 8, Math.max(...lines.map((l) => l.length)) * 6.6 + 16);
+          const left = Math.max(4, Math.min(width - w - 4, x - w / 2));
+          return (
+            <G>
+              <Rect x={left} y={padTop} width={w} height={8 + lines.length * 16} rx={6} fill={COLORS.text} opacity={0.92} />
+              {lines.map((l, k) => <SvgText key={k} {...svgFont(600)} x={left + 8} y={padTop + 16 + k * 16} fontSize="12" fill={COLORS.surface}>{l}</SvgText>)}
+            </G>
+          );
+        })()}
+      </Svg>
+      {hitColumns(n, padLeft, slot, padTop, plotHeight, setPicked, labels)}
+      <SeriesLegend series={series} />
+    </View>
+  );
+}
+
+export const MultiLineChart = autoWidth(MultiLineChartBase);
+export const MultiBarChart = autoWidth(MultiBarChartBase);

@@ -39,6 +39,13 @@ class FlightCreate(BaseModel):
     trip_type: str = "ONE_WAY"
     return_flight_number: str | None = None
     return_flight_date: str | None = None
+    # 7.22: scheduled departure, "HH:MM" (local), for the time-of-day analysis.
+    departure_time: str | None = None
+    return_departure_time: str | None = None
+
+
+class DepartureIn(BaseModel):
+    departure_time: str | None = None
 
 
 class AircraftUpdate(BaseModel):
@@ -183,6 +190,12 @@ def create_flight(data: FlightCreate, user: dict = Depends(requires("inventory")
     if origin == destination:
         raise HTTPException(status_code=400, detail="Origin and destination must be different.")
     number = data.flight_number.strip().upper()
+    import time_bands
+    try:
+        dep = time_bands.clean_time(data.departure_time)
+        ret_dep = time_bands.clean_time(data.return_departure_time)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
 
     connection = get_connection()
     try:
@@ -195,6 +208,7 @@ def create_flight(data: FlightCreate, user: dict = Depends(requires("inventory")
             (number, flight_date, origin, destination, trip_type, user["employee_id"], now_iso()),
         )
         outbound_id = cur.lastrowid
+        cur.execute("UPDATE flights SET departure_time=? WHERE id=?", (dep, outbound_id))
 
         return_id = None
         if trip_type == "ROUND_TRIP":
@@ -209,6 +223,7 @@ def create_flight(data: FlightCreate, user: dict = Depends(requires("inventory")
                  outbound_id, user["employee_id"], now_iso()),
             )
             return_id = cur.lastrowid
+            cur.execute("UPDATE flights SET departure_time=? WHERE id=?", (ret_dep, return_id))
             cur.execute("UPDATE flights SET linked_flight_id=? WHERE id=?", (return_id, outbound_id))
         connection.commit()
         rows = _flight_rows(connection, "WHERE f.id IN (?,?)", (outbound_id, return_id or outbound_id))
@@ -224,6 +239,30 @@ def create_flight(data: FlightCreate, user: dict = Depends(requires("inventory")
                f"Created {trip_type.replace('_', ' ').lower()} {number} {origin}-{destination} on {flight_date}.",
                "flight", outbound_id, metadata=data.model_dump())
     return [dict(r) for r in rows]
+
+
+@router.put("/flights/{flight_id}/departure-time")
+def set_departure_time(flight_id: int, data: DepartureIn, user: dict = Depends(requires("inventory"))):
+    """7.22: Inventory sets or corrects the scheduled departure time."""
+    import time_bands
+    try:
+        value = time_bands.clean_time(data.departure_time)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    connection = get_connection()
+    try:
+        flight = connection.execute("SELECT * FROM flights WHERE id=?", (flight_id,)).fetchone()
+        if not flight:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        connection.execute("UPDATE flights SET departure_time=? WHERE id=?", (value, flight_id))
+        connection.commit()
+        row = dict(_flight_rows(connection, "WHERE f.id=?", (flight_id,))[0])
+    finally:
+        connection.close()
+    log_action(user, "FLIGHT", "DEPARTURE_TIME",
+               f"Departure time of {flight['flight_number']} {flight['origin']}-{flight['destination']} "
+               f"({flight['flight_date']}): {flight['departure_time'] or 'none'} \u2192 {value or 'none'}.", "flight", flight_id)
+    return row
 
 
 @router.get("/aircraft-types")
