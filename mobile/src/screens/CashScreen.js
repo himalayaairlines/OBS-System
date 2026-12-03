@@ -178,7 +178,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         return waiting.reduce((acc, e) => {
           const blk = acc.blocks.find((x) => x.crew_account === e.body.crew_account)
             || (acc.pending_crew || []).find((x) => x.crew_account === e.body.crew_account) || { crew_account: e.body.crew_account };
-          return applyLocally(acc, blk, e.body.section, e.body.denominations, e.body.fcy, user, e.body.used);
+          return applyLocally(acc, blk, e.body.section, e.body.denominations, e.body.fcy, user, e.body.used, e.body.cart, e.body.remarks);
         }, sheet);
       });
       setSheets(fresh);
@@ -242,8 +242,9 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       // Crew 1's closing balance (this phone's copy when offline).
       let suggestOpen = null;
       let prevTotals = {};
+      let prev = null;
       if (sheet.flight.direction === 'RETURN') {
-        const prev = sheets.slice(0, legIndex).reverse().find((x) => x.flight.direction !== 'RETURN');
+        prev = sheets.slice(0, legIndex).reverse().find((x) => x.flight.direction !== 'RETURN');
         const prevBlock = prev?.blocks?.find((x) => x.saved?.float_close);
         suggestOpen = prevBlock ? prevBlock.float_close : (sheet.opening_from_previous || null);
         // This phone's copy of Crew 1's floats, until the server's figures arrive.
@@ -255,6 +256,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         previous_opening_total: b.previous_opening_total ?? prevTotals.previous_opening_total ?? null,
         previous_closing_total: b.previous_closing_total ?? prevTotals.previous_closing_total ?? null,
         flightId: sheet.flight.id, legIndex, legTitle: legTitle(sheet.flight, legIndex), legSheet: sheet, suggestOpen,
+        prevSector: prev ? (prev.blocks || []).concat(prev.pending_crew || []).find((x) => x.crew_account === 'SECTOR') || null : null,
       }));
     });
   }, [sheets]);
@@ -266,16 +268,18 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
     try {
       const body = {
         crew_account: block.crew_account, section,
-        denominations, fcy: section === 'collection' ? fcy : [], remarks: remarks || null,
+        denominations, fcy: fcy || [], remarks: remarks || null,
         ...(section === 'float_close' && used && Object.keys(used).length ? { used } : {}),
+        // 7.24: each cart has its own float.
+        ...(block.cart ? { cart: block.cart } : {}),
       };
       // Without a connection the entry is kept on this device and uploads
       // with the sales when the connection is back.
       const { result, queued } = await tripAction({
         method: 'PUT', endpoint: `/cash/flights/${legId}/blocks`, body,
-        label: `Cash sheet ${leg.flight.flight_number} ${leg.flight.origin}-${leg.flight.destination}: ${SECTION_TITLES[section]}`, flightId: legId,
+        label: `Cash sheet ${leg.flight.flight_number} ${leg.flight.origin}-${leg.flight.destination}: ${block.cart ? `Cart ${block.cart} ` : ''}${SECTION_TITLES[section]}`, flightId: legId,
       });
-      const nextLeg = queued ? applyLocally(leg, block, section, denominations, fcy, user, used) : result;
+      const nextLeg = queued ? applyLocally(leg, block.parent || block, section, denominations, fcy, user, used, block.cart, remarks) : result;
       const next = sheets.map((x) => (x.flight.id === legId ? nextLeg : x));
       setSheets(next);
       if (queued) {
@@ -445,7 +449,18 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
           administrator can correct it, with remarks.
         </Text>
         <View style={paper.wrapRow}>
-          {blocks.map((block, index) => (
+          {blocks.map((block) => (block.carts || []).length ? (
+            <View key={block.id} style={[paper.crewFloat, { flexBasis: '100%' }]}>
+              <Text style={paper.crewTitle}>{block.legTitle}</Text>
+              <View style={paper.wrapRow}>
+                {block.carts.map((c) => <CartFloat key={c} block={block} cart={c} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />)}
+              </View>
+              <Text style={[styles.mono, { marginTop: 4 }]}>
+                Sector float (carts together): opening {block.saved?.float_open ? npr(block.float_open_total) : 'not complete'} · closing {block.saved?.float_close ? npr(block.float_close_total) : 'not complete'}
+              </Text>
+              <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
+            </View>
+          ) : (
             <View key={block.id} style={paper.crewFloat}>
               <Text style={paper.crewTitle}>{block.legTitle}</Text>
               <View style={paper.wrapRow}>
@@ -461,7 +476,12 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             </View>
           ))}
         </View>
-        <Text style={[styles.mono, { marginTop: 6 }]}>One opening and one closing balance per sector, for the whole crew on it.</Text>
+        <Text style={[styles.mono, { marginTop: 6 }]}>
+          {blocks.some((b) => (b.carts || []).length)
+            ? 'Each cart keeps its own float: Cart 2\'s opening on the return sector starts from Cart 2\'s closing, never from Cart 1\'s. The sector float is the carts added together.'
+            : 'One opening and one closing balance per sector, for the whole crew on it.'}
+          {' '}Foreign currency kept in a float needs remarks.
+        </Text>
       </Card>
       )}
 
@@ -477,6 +497,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
               <Text style={styles.mono}>Make up Crew 2's opening float from the remaining float and sales cash first, then count and hand in the rest of the sales cash here.</Text>
             )}
             <CrewCounts block={block} user={user} busy={busy} isAdmin={data.is_admin} allUploaded={data.all_uploaded} onSave={saveBlock} />
+            <CartSales rows={block.legSheet?.by_cart} />
             <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
             {!!block.auto?.transactions && (
               <Text style={styles.mono}>The phones recorded {block.auto.transactions} sale(s) on this sector, worth {npr(block.auto.total_npr)} (every crew login together).</Text>
@@ -688,35 +709,203 @@ function SectionFooter({ edit, busy, onSave, onCancel, saveTitle = 'Save' }) {
   return null;
 }
 
+/** 7.24: the finance exchange rates kept on the phone (also offline): currency -> NPR per unit. */
+function useRates(extra = []) {
+  const [rates, setRates] = useState([]);
+  useEffect(() => { readCacheEntry('rates').then((e) => setRates(e?.data || [])).catch(() => {}); }, []);
+  return (cur) => {
+    const sold = extra.find((x) => x.currency === cur);
+    if (sold?.rate) return sold.rate;
+    const r = rates.find((x) => x.currency_code === cur);
+    return r ? Number(r.per_unit_npr || (Number(r.rate_to_npr) / Number(r.unit || 1)) || 0) : null;
+  };
+}
+
+/** 7.24: foreign currency kept in a float, line by line, at the finance rate. */
+function FloatFcy({ lines, editable, rateFor, onChange, total }) {
+  if (!editable && !lines.length) return null;
+  const set = (i, key, value) => onChange(lines.map((l, j) => {
+    if (j !== i) return l;
+    const next = { ...l, [key]: key === 'currency' ? value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) : value.replace(/[^0-9.]/g, '') };
+    if (key === 'currency' && next.currency.length === 3 && !l.rate) {
+      const r = rateFor(next.currency);
+      if (r) next.rate = String(Math.round(r * 10000) / 10000);
+    }
+    return next;
+  }));
+  const box = (i, key, extra) => (
+    <TextInput value={lines[i][key]} onChangeText={(v) => set(i, key, v)} placeholder={key === 'currency' ? 'USD' : ''}
+      placeholderTextColor={COLORS.faint} keyboardType={key === 'currency' ? 'default' : 'decimal-pad'}
+      autoCapitalize={key === 'currency' ? 'characters' : 'none'} accessibilityLabel={`Float ${key}`}
+      style={[paper.input, { alignSelf: 'stretch' }, extra]} />
+  );
+  return (
+    <View style={{ marginTop: 6 }}>
+      <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>Foreign currency in the float{editable ? ' (only if any)' : ''}</Text>
+      {!!lines.length && (
+        <View style={paper.table}>
+          <View style={[paper.tr, paper.head]}>
+            <Cell><Text style={paper.th}>Currency</Text></Cell>
+            <Cell align="right"><Text style={paper.th}>Amount</Text></Cell>
+            <Cell align="right"><Text style={paper.th}>Rate</Text></Cell>
+            <Cell flex={1.2} last={!editable} align="right"><Text style={paper.th}>NPR</Text></Cell>
+            {editable && <Cell flex={0.35} last><Text style={paper.th}> </Text></Cell>}
+          </View>
+          {lines.map((l, i) => (
+            <View key={i} style={paper.tr}>
+              {editable ? (
+                <>
+                  <Cell>{box(i, 'currency')}</Cell>
+                  <Cell>{box(i, 'amount', { textAlign: 'right' })}</Cell>
+                  <Cell>{box(i, 'rate', { textAlign: 'right' })}</Cell>
+                </>
+              ) : (
+                <>
+                  <Cell><Text style={paper.td}>{l.currency}</Text></Cell>
+                  <Cell align="right"><Text style={paper.td}>{money(l.amount)}</Text></Cell>
+                  <Cell align="right"><Text style={paper.td}>{l.rate}</Text></Cell>
+                </>
+              )}
+              <Cell flex={1.2} last={!editable} align="right"><Text style={paper.td}>{money(fcyNprOf(l))}</Text></Cell>
+              {editable && (
+                <Cell flex={0.35} last align="center">
+                  <Pressable onPress={() => onChange(lines.filter((_, j) => j !== i))} accessibilityLabel="Remove currency line" hitSlop={6}>
+                    <Text style={{ color: COLORS.danger, fontSize: 16 }}>×</Text>
+                  </Pressable>
+                </Cell>
+              )}
+            </View>
+          ))}
+          <View style={[paper.tr, { borderBottomWidth: 0 }]}>
+            <Cell flex={3}><Text style={[paper.td, { fontWeight: '700', alignSelf: 'flex-end' }]}>FCY total</Text></Cell>
+            <Cell flex={1.2 + (editable ? 0.35 : 0)} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(total)}</Text></Cell>
+          </View>
+        </View>
+      )}
+      {editable && (
+        <Button title="+ Foreign currency" tone="ghost" small style={{ alignSelf: 'flex-start' }}
+          onPress={() => onChange([...lines, { currency: '', amount: '', rate: '' }])} />
+      )}
+    </View>
+  );
+}
+
+/**
+ * 7.24: one cart's float on one sector. The figures come from
+ * block.cart_floats[cart]; saving sends the cart, and the server adds the
+ * carts up into the sector float.
+ */
+function CartFloat({ block, cart, busy, isAdmin, onSave }) {
+  const f = block.cart_floats?.[String(cart)] || {};
+  const o = f.float_open || {};
+  const cl = f.float_close || {};
+  // The return opening starts from this cart's own closing on the way out
+  // (the server's copy, or this phone's while offline).
+  const prevClose = block.prevSector?.cart_floats?.[String(cart)]?.float_close;
+  const prevOpen = block.prevSector?.cart_floats?.[String(cart)]?.float_open;
+  const suggest = f.suggest_open || (prevClose?.saved ? prevClose.denominations : null);
+  const view = {
+    ...block, parent: block, cart, id: `${block.id}-cart${cart}`, legTitle: `${block.legTitle} · Cart ${cart}`,
+    float_open: o.denominations || {}, float_close: cl.denominations || {},
+    float_open_fcy: o.fcy || [], float_close_fcy: cl.fcy || [], float_close_used: cl.used || {},
+    float_open_total: o.total || 0, float_close_total: cl.total || 0,
+    float_open_by: o.by, float_open_at: o.at, float_close_by: cl.by, float_close_at: cl.at,
+    float_open_remarks: o.remarks, float_close_remarks: cl.remarks,
+    saved: { ...(block.saved || {}), float_open: !!o.saved, float_close: !!cl.saved },
+    editable: { ...(block.editable || {}), float_open: !!o.editable, float_close: !!cl.editable },
+    previous_opening_total: f.previous_opening_total ?? (prevOpen?.saved ? prevOpen.total : null),
+    previous_closing_total: f.previous_closing_total ?? (prevClose?.saved ? prevClose.total : null),
+  };
+  const isReturn = block.legSheet?.flight?.direction === 'RETURN';
+  return (
+    <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 420, minWidth: 260, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border }}>
+      <Text style={{ fontSize: 14, fontWeight: '800', color: COLORS.primary, marginBottom: 4 }}>Cart {cart}</Text>
+      <View style={paper.wrapRow}>
+        <DenoSection block={view} section="float_open"
+          values={!o.saved && suggest ? suggest : view.float_open}
+          hint={!o.saved && isReturn
+            ? (suggest ? `Started from Cart ${cart}'s closing notes: add the notes taken from the sales cash, then save.` : `Entered by the crew: Cart ${cart}'s remaining float plus sales cash.`)
+            : (!o.saved && !o.editable && !isReturn ? 'Entered by Inventory before departure.' : null)}
+          busy={busy} isAdmin={isAdmin} onSave={onSave} />
+        <DenoSection block={view} section="float_close" values={view.float_close} busy={busy} isAdmin={isAdmin} onSave={onSave} />
+      </View>
+    </View>
+  );
+}
+
+/** 7.24: sales, crew commission and net cash of each cart on a sector. */
+function CartSales({ rows }) {
+  if (!rows?.length) return null;
+  const sum = (k) => rows.reduce((t, r) => t + Number(r[k] || 0), 0);
+  return (
+    <View style={[paper.table, { marginTop: 8 }]}>
+      <View style={[paper.tr, paper.head]}>
+        <Cell><Text style={paper.th}>Cart</Text></Cell>
+        <Cell align="right"><Text style={paper.th}>Sales (NPR)</Text></Cell>
+        <Cell align="right"><Text style={paper.th}>Crew commission</Text></Cell>
+        <Cell align="right" last><Text style={paper.th}>Net sales</Text></Cell>
+      </View>
+      {rows.map((r) => (
+        <View key={r.cart} style={paper.tr}>
+          <Cell><Text style={paper.td}>Cart {r.cart}{r.transactions ? ` · ${r.transactions} sale(s)` : ''}</Text></Cell>
+          <Cell align="right"><Text style={paper.td}>{money(r.sales_npr)}</Text></Cell>
+          <Cell align="right"><Text style={paper.td}>{money(r.commission)}</Text></Cell>
+          <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(r.net)}</Text></Cell>
+        </View>
+      ))}
+      <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: COLORS.surfaceAlt }]}>
+        <Cell><Text style={[paper.td, { fontWeight: '700' }]}>Both carts</Text></Cell>
+        <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('sales_npr'))}</Text></Cell>
+        <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('commission'))}</Text></Cell>
+        <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('net'))}</Text></Cell>
+      </View>
+    </View>
+  );
+}
+
 function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
   const edit = useSectionEdit(block, section, isAdmin);
   const closing = section === 'float_close';
   const opening = closing && block.saved?.float_open ? (block.float_open || {}) : null;
   // A new closing starts from the opening notes, so Used Qty only has to be typed (7.21).
-  const startFrom = () => (closing && !block.saved?.float_close && opening && !denoTotal(values || {})
+  const startFrom = () => (closing && !block.saved?.float_close && block.editable?.float_close && opening && !denoTotal(values || {})
     ? Object.fromEntries(Object.entries(opening).map(([d, q]) => [d, String(q)])) : (values || {}));
   const [draft, setDraft] = useState(startFrom);
   const [used, setUsed] = useState(block.float_close_used || {});
-  const valuesKey = JSON.stringify([values || {}, opening || {}]);
-  useEffect(() => { setDraft(startFrom()); setUsed(block.float_close_used || {}); }, [valuesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 7.24: foreign currency kept in the float (e.g. USD given back as change).
+  const savedFcy = block[`${section}_fcy`] || [];
+  const openFcy = closing && block.saved?.float_open ? (block.float_open_fcy || []) : [];
+  const startFcy = () => (block.saved?.[section] ? savedFcy : (closing && block.editable?.float_close && !savedFcy.length ? openFcy : savedFcy))
+    .map((x) => ({ currency: x.currency, amount: String(x.amount ?? ''), rate: String(x.rate ?? '') }));
+  const [fcy, setFcy] = useState(startFcy);
+  const rateFor = useRates();
+  const valuesKey = JSON.stringify([values || {}, opening || {}, savedFcy, openFcy]);
+  useEffect(() => { setDraft(startFrom()); setUsed(block.float_close_used || {}); setFcy(startFcy()); }, [valuesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fcyLines = fcy.filter((x) => x.currency || x.amount);
+  const fcyNpr = fcyLines.reduce((t, x) => t + fcyNprOf(x), 0);
   // The return crew makes the float up to what Crew 1 started with (7.21).
   const target = section === 'float_open' ? block.previous_opening_total : null;
   const prevClose = section === 'float_open' ? block.previous_closing_total : null;
   const title = section === 'float_open' ? 'Opening Balance' : 'Closing Balance';
 
   async function save() {
-    if (edit.correcting && !edit.remarks.trim()) {
-      return notify({ title: 'Remarks required', message: 'Say why the saved figures are being changed.' });
+    const bad = fcyLines.find((x) => x.currency.length !== 3 || x.currency === 'NPR' || !(Number(x.rate) > 0) || !(Number(x.amount) > 0));
+    if (bad) return notify({ title: 'Check the currency lines', message: 'Each foreign currency line needs a 3-letter currency, an amount and an exchange rate above 0.' });
+    if ((edit.correcting || fcyLines.length) && !edit.remarks.trim()) {
+      return notify({ title: 'Remarks required', message: fcyLines.length
+        ? 'The float holds foreign currency. Say why (e.g. change given in USD).'
+        : 'Say why the saved figures are being changed.' });
     }
     const sure = await confirm({
       title: `Save the ${title.toLowerCase()}?`,
-      message: `${block.legTitle || block.crew_name}: ${npr(denoTotal(draft))}.${edit.correcting ? '' : ' Once saved it cannot be changed.'}`,
+      message: `${block.legTitle || block.crew_name}: ${npr(denoTotal(draft) + fcyNpr)}${fcyLines.length ? ` (NPR notes ${money(denoTotal(draft))} + FCY ${money(fcyNpr)})` : ''}.${edit.correcting ? '' : ' Once saved it cannot be changed.'}`,
       confirmText: 'Save',
     });
     if (!sure) return;
-    if (await onSave(block, section, asCounts(draft), [], edit.remarks.trim(), closing ? asCounts(used) : undefined)) edit.setEditing(false);
+    const lines = fcyLines.map((x) => ({ currency: x.currency, amount: Number(x.amount), rate: Number(x.rate) }));
+    if (await onSave(block, section, asCounts(draft), lines, edit.remarks.trim(), closing ? asCounts(used) : undefined)) edit.setEditing(false);
   }
-  const entered = denoTotal(draft);
+  const entered = denoTotal(draft) + fcyNpr;
 
   return (
     <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 180 }}>
@@ -726,6 +915,10 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
       </View>
       <DenoGrid values={draft} onChange={setDraft} editable={edit.editing}
         used={closing ? used : undefined} onUsed={closing && edit.editing ? setUsed : undefined} opening={opening} />
+      <FloatFcy lines={edit.editing ? fcy : fcyLines} editable={edit.editing} rateFor={rateFor} onChange={setFcy} total={fcyNpr} />
+      {(edit.editing || edit.saved) && fcyNpr > 0 && (
+        <Text style={[styles.mono, { fontWeight: '700' }]}>Float total {npr(entered)} (NPR notes {money(denoTotal(draft))} + FCY {money(fcyNpr)})</Text>
+      )}
       {closing && edit.editing && !!opening && (
         <Text style={[styles.mono, { marginTop: 4 }]}>Qty starts from the opening balance. Used Qty is optional: type the notes given out as change and Qty becomes opening − used, or type Qty directly. Check every row before saving.</Text>
       )}
@@ -744,9 +937,14 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
         </View>
       )}
       {!!hint && <Text style={[styles.mono, { marginTop: 4 }]}>{hint}</Text>}
+      {!edit.editing && !!block[`${section}_remarks`] && <RemarkLine label="Remarks" text={block[`${section}_remarks`]} style={{ marginTop: 4 }} />}
       <SavedLine by={block[`${section}_by`]} at={block[`${section}_at`]} />
+      {edit.editing && !edit.correcting && fcyLines.length > 0 && (
+        <Field label="Remarks (mandatory: foreign currency in the float)" value={edit.remarks} onChangeText={edit.setRemarks} multiline
+          placeholder="e.g. USD 2 given back as change" />
+      )}
       <SectionFooter edit={edit} busy={busy} onSave={save} saveTitle={`Save ${title.toLowerCase()}`}
-        onCancel={() => { setDraft(values || {}); edit.setEditing(false); }} />
+        onCancel={() => { setDraft(values || {}); setFcy(startFcy()); edit.setEditing(false); }} />
     </View>
   );
 }
@@ -776,14 +974,7 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
   const [fcy, setFcy] = useState(initialFcy);
   // 7.24: the finance exchange rates on the phone, so a currency typed in
   // gets its rate by itself (also offline).
-  const [rates, setRates] = useState([]);
-  useEffect(() => { readCacheEntry('rates').then((e) => setRates(e?.data || [])).catch(() => {}); }, []);
-  const rateFor = (cur) => {
-    const sold = (suggestion.fcy || []).find((x) => x.currency === cur);
-    if (sold?.rate) return sold.rate;
-    const r = rates.find((x) => x.currency_code === cur);
-    return r ? Number(r.per_unit_npr || (Number(r.rate_to_npr) / Number(r.unit || 1)) || 0) : null;
-  };
+  const rateFor = useRates(suggestion.fcy || []);
   const soldIn = (cur) => (block.auto?.lines || []).filter((l) => l.currency === cur).reduce((t, l) => t + Number(l.amount || 0), 0);
   const savedKey = `${block.id}|${!!block.saved?.collection}|${JSON.stringify(block.npr_collect || {})}|${JSON.stringify(block.fcy_collect || [])}`;
   useEffect(() => { setNotes(block.npr_collect || {}); setFcy(initialFcy()); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -946,8 +1137,8 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
               return (
                 <>
                   <TotalRow label={`${block.countFor ? 'Cash counted (NPR)' : 'Total Cash Collected (NPR)'}${counting ? '' : ' — from sales'}`} value={total} strong />
-                  {!block.countFor && <TotalRow label="Crew Commission (10%)" value={commission} />}
-                  {!block.countFor && <TotalRow label="Net Cash" value={total - commission} strong />}
+                  <TotalRow label={block.countFor ? 'Crew commission (share of the sector)' : 'Crew Commission (10%)'} value={commission} />
+                  <TotalRow label="Net Cash" value={total - commission} strong />
                   {counting && Math.abs(collected - Number(block.auto?.total_npr || 0)) > 0.5 && (
                     <Text style={[styles.mono, { color: COLORS.warning, textAlign: 'right' }]}>
                       Sales recorded {money(block.auto?.total_npr)} · counted {money(collected)}
@@ -994,10 +1185,13 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
         fcy: lines.filter((l) => l.currency !== 'NPR').map((l) => ({ currency: l.currency, amount: l.amount, rate: l.rate })),
         npr_total: lines.filter((l) => l.currency === 'NPR').reduce((t, l) => t + Number(l.amount || 0), 0),
       },
-      commission: 0, collection_by: c?.saved_by, collection_at: c?.saved_at, pending_upload: c?.pending_upload,
+      // 7.24: this crew member's share of the sector commission, by their sales.
+      commission: totalSales > 0 ? Math.round(Number(block.commission || 0) * Number(auto?.total_npr || 0) / totalSales * 100) / 100 : 0,
+      collection_by: c?.saved_by, collection_at: c?.saved_at, pending_upload: c?.pending_upload,
     };
   };
   const totalSales = expected.reduce((t, e) => t + Number(e.auto?.total_npr || 0), 0);
+  const shareOf = (e) => (totalSales > 0 ? Math.round(Number(block.commission || 0) * Number(e.auto?.total_npr || 0) / totalSales * 100) / 100 : 0);
   const totalCounted = counts.reduce((t, c) => t + Number(c.total || 0), 0);
   const me = isCrew ? expected.find((e) => e.crew_account === user.employee_id) || { crew_account: user.employee_id, crew_name: user.name, auto: null } : null;
   return (
@@ -1007,7 +1201,9 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
           <Cell flex={2}><Text style={paper.th}>Crew member</Text></Cell>
           <Cell align="right"><Text style={paper.th}>Sales (phones)</Text></Cell>
           <Cell align="right"><Text style={paper.th}>Cash counted</Text></Cell>
-          <Cell align="right" last><Text style={paper.th}>Difference</Text></Cell>
+          <Cell align="right"><Text style={paper.th}>Difference</Text></Cell>
+          <Cell align="right"><Text style={paper.th}>Commission</Text></Cell>
+          <Cell align="right" last><Text style={paper.th}>Net</Text></Cell>
         </View>
         {expected.map((e) => {
           const c = countOf(e.crew_account);
@@ -1019,11 +1215,13 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
               </Cell>
               <Cell align="right"><Text style={paper.td}>{money(e.auto?.total_npr)}</Text></Cell>
               <Cell align="right"><Text style={[paper.td, !c && { color: COLORS.muted }]}>{c ? money(c.total) : 'not counted yet'}</Text></Cell>
-              <Cell align="right" last>
+              <Cell align="right">
                 <Text style={[paper.td, c && Math.abs(c.difference) > 0.5 && { color: COLORS.danger, fontWeight: '700' }]}>
                   {c ? `${c.difference > 0 ? '+' : ''}${money(c.difference)}` : ''}
                 </Text>
               </Cell>
+              <Cell align="right"><Text style={paper.td}>{money(shareOf(e))}</Text></Cell>
+              <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money((c ? Number(c.total || 0) : Number(e.auto?.total_npr || 0)) - shareOf(e))}</Text></Cell>
             </View>
           );
         })}
@@ -1032,7 +1230,9 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
           <Cell flex={2}><Text style={[paper.td, { fontWeight: '700' }]}>Sector total</Text></Cell>
           <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(totalSales)}</Text></Cell>
           <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(totalCounted)}</Text></Cell>
-          <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{counts.length ? money(totalCounted - totalSales) : ''}</Text></Cell>
+          <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{counts.length ? money(totalCounted - totalSales) : ''}</Text></Cell>
+          <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(block.commission)}</Text></Cell>
+          <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(block.net_cash)}</Text></Cell>
         </View>
       </View>
       {block.collection_complete
@@ -1409,7 +1609,7 @@ function localReconcile(b) {
   };
 }
 
-function applyLocally(data, block, section, denominations, fcy, user, used) {
+function applyLocally(data, block, section, denominations, fcy, user, used, cart, remarks) {
   if (!data) return data;
   const now = new Date().toISOString();
   // One block per sector; a crew member's own count is part of it (7.21).
@@ -1417,9 +1617,33 @@ function applyLocally(data, block, section, denominations, fcy, user, used) {
   const pending = (data.pending_crew || []).find((p) => p.crew_account === 'SECTOR');
   const base = existing || { ...(pending || block), crew_account: 'SECTOR', id: 'local-SECTOR' };
   const b = { ...base, saved: { ...(base.saved || {}) }, editable: { ...(base.editable || {}) }, pending_upload: true };
-  if (section === 'float_open' || section === 'float_close') {
+  const fcyNprOfLines = (lines) => Math.round((lines || []).reduce((t, x) => t + Number(x.amount || 0) * Number(x.rate || 0), 0) * 100) / 100;
+  if ((section === 'float_open' || section === 'float_close') && cart) {
+    // 7.24: this cart's float; the sector float is the carts added up once all are in.
+    const cf = { ...(b.cart_floats || block.cart_floats || {}) };
+    const per = { ...(cf[String(cart)] || {}) };
+    per[section] = {
+      ...(per[section] || {}), denominations, fcy: fcy || [], used: section === 'float_close' ? used || {} : {},
+      npr_total: DENO_SUM(denominations), fcy_npr: fcyNprOfLines(fcy), total: DENO_SUM(denominations) + fcyNprOfLines(fcy),
+      saved: true, editable: false, by: user.employee_id, at: now, remarks: remarks || null,
+    };
+    cf[String(cart)] = per;
+    b.cart_floats = cf;
+    const carts = b.carts || block.carts || [];
+    if (carts.length && carts.every((c) => cf[String(c)]?.[section]?.saved)) {
+      const notes = {};
+      carts.forEach((c) => Object.entries(cf[String(c)][section].denominations || {}).forEach(([d, q]) => { notes[d] = (notes[d] || 0) + Number(q || 0); }));
+      b[section] = notes;
+      b[`${section}_fcy`] = carts.flatMap((c) => cf[String(c)][section].fcy || []);
+      b[`${section}_total`] = carts.reduce((t, c) => t + Number(cf[String(c)][section].total || 0), 0);
+      b[`${section}_by`] = user.employee_id;
+      b[`${section}_at`] = now;
+      b.saved[section] = true;
+    }
+  } else if (section === 'float_open' || section === 'float_close') {
     b[section] = denominations;
-    b[`${section}_total`] = DENO_SUM(denominations);
+    b[`${section}_fcy`] = fcy || [];
+    b[`${section}_total`] = DENO_SUM(denominations) + fcyNprOfLines(fcy);
     if (section === 'float_close') b.float_close_used = used || {};
     b[`${section}_by`] = user.employee_id;
     b[`${section}_at`] = now;

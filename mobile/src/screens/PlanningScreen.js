@@ -5,7 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import { api, downloadReport } from '../api';
-import { GroupedColumnChart, Reveal } from '../charts';
+import { GroupedColumnChart, MultiLineChart, Reveal } from '../charts';
 import { confirm } from '../dialog';
 import { COLORS, MONTHS, compact, npr, styles } from '../theme';
 import { Banner, Button, Card, Chip, Field, Metric, Notice, PageHeader, Pill, SectionTitle } from '../ui';
@@ -61,6 +61,58 @@ export default function PlanningScreen({ user }) {
 /* --------------------------------------------------------------- budget -- */
 const EMPTY = { revenue: '', rpp: '', passengers: '', cost_cogs: '', cost_commission: '', cost_other: '', other_actual: '', notes: '' };
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(/,/g, '')));
+
+/**
+ * 7.24: forecast of the whole budget plan to the year end: every line
+ * (revenue, passengers, RPP, costs, contribution), by the budget plan (what
+ * has happened + the budget of the months to come) and at the current run
+ * rate (the closed months' average for every month left).
+ */
+function BudgetForecast({ year, forecast }) {
+  const isPax = (k) => k === 'passengers';
+  const fmt = (k, v) => (v == null ? '—' : isPax(k) ? Number(v).toLocaleString('en-NP') : npr(v));
+  // Costs: under budget is good; everything else: over budget is good.
+  const good = (k, v) => (v == null ? COLORS.muted : (k.startsWith('cost') ? v <= 100 : v >= 100) ? COLORS.success : COLORS.danger);
+  const months = forecast.months || [];
+  const lineSeries = [
+    { label: 'Budget plan forecast', color: '#0B4F8A', values: months.map((m) => m.budget_plan.revenue || 0) },
+    ...(forecast.closed_months ? [{ label: 'Run-rate forecast', color: '#E4572E', values: months.map((m) => m.run_rate?.revenue || 0) }] : []),
+  ];
+  return (
+    <Card>
+      <SectionTitle title={`Forecast ${year}: budget plan to the year end`}
+        description={forecast.closed_months
+          ? `Budget plan = the months gone by (actual; the budget where nothing was recorded) + the budget of the months to come. Run rate = the average of the ${forecast.closed_months} closed month(s) for every month left.`
+          : 'No month has closed yet, so the forecast is the budget itself. The run-rate forecast appears once a month closes.'} />
+      <Table
+        head={['Budget line', 'Year budget', 'Forecast (budget plan)', 'vs budget', 'Forecast (run rate)', 'vs budget']}
+        widths={[1.5, 1.1, 1.2, 0.7, 1.2, 0.7]}
+        rows={forecast.lines.map((l) => [
+          { text: l.label, bold: l.key === 'contribution' || l.key === 'revenue' },
+          fmt(l.key, l.budget),
+          { text: fmt(l.key, l.budget_plan), bold: l.key === 'contribution' },
+          { text: pct(l.budget_plan_vs_budget), color: good(l.key, l.budget_plan_vs_budget) },
+          fmt(l.key, l.run_rate),
+          { text: pct(l.run_rate_vs_budget), color: good(l.key, l.run_rate_vs_budget) },
+        ])}
+      />
+      <Text style={[styles.label, { marginTop: 12 }]}>Revenue forecast, month by month</Text>
+      <MultiLineChart labels={months.map((m) => m.label)} series={lineSeries} fullFormat={npr} />
+      <Table
+        head={['Month', 'Basis', 'Revenue (plan)', 'Cost (plan)', 'Contribution (plan)', 'Revenue (run rate)', 'Contribution (run rate)']}
+        widths={[0.7, 0.8, 1.1, 1.1, 1.1, 1.1, 1.1]}
+        rows={months.map((m) => [
+          { text: m.label, bold: m.basis === 'current' },
+          { text: { actual: 'actual', current: 'this month', no_data: 'no sales recorded · budget' }[m.basis] || 'forecast', color: m.basis === 'actual' ? COLORS.muted : COLORS.text },
+          npr(m.budget_plan.revenue), npr(m.budget_plan.cost_total),
+          { text: npr(m.budget_plan.contribution), color: colorOf(m.budget_plan.contribution) },
+          m.run_rate ? npr(m.run_rate.revenue) : '—',
+          m.run_rate ? { text: npr(m.run_rate.contribution), color: colorOf(m.run_rate.contribution) } : '—',
+        ])}
+      />
+    </Card>
+  );
+}
 
 function BudgetTab({ year }) {
   const [data, setData] = useState(null);
@@ -155,6 +207,12 @@ function BudgetTab({ year }) {
             format={compact} fullFormat={npr} />
         </Card>
       </Reveal>
+
+      {!!data.forecast && (
+        <Reveal index={1}>
+          <BudgetForecast year={year} forecast={data.forecast} />
+        </Reveal>
+      )}
 
       {!!edit && (
         <Card style={{ borderColor: COLORS.primary, borderWidth: 1 }}>

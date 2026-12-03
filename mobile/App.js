@@ -198,6 +198,7 @@ function AppContent() {
   const [reportsFlightId, setReportsFlightId] = useState(null);
   const [unread, setUnread] = useState({ unread: 0, urgent: false });
   const [alertFocus, setAlertFocus] = useState(null);
+  const [bellOpen, setBellOpen] = useState(false);   // 7.24: the bell's drop-down
   const autoSyncBusy = useRef(false);
   // Keeps the selected module tab visible when the tab row scrolls on a phone.
   const navRef = useRef(null);
@@ -499,19 +500,16 @@ function AppContent() {
           <Banner tone="danger" message={versionWarning} />
         </View>
       )}
-      {cashAlerts.slice(0, 3).map((alert) => (
-        <View key={alert.id} style={{ paddingHorizontal: 16, paddingTop: 12 }}>
-          <Pressable onPress={() => { setCashFocus(alert.flight_id); setPage('cash'); }} accessibilityRole="button">
-            <Banner tone="danger" message={`${alert.message} Tap to open the cash sheet.`} />
-          </Pressable>
-        </View>
-      ))}
-      {cashAlerts.length > 3 && (
-        <View style={{ paddingHorizontal: 16, paddingTop: 6 }}>
-          <Text style={styles.mono}>…and {cashAlerts.length - 3} more cash difference(s) on the Cash page.</Text>
-        </View>
-      )}
     </>
+  );
+  // 7.24: cash differences live behind the bell (with the notifications), not
+  // as banners across every page.
+  const bellCount = (unread.unread || 0) + cashAlerts.length;
+  const bellUrgent = unread.urgent || cashAlerts.length > 0;
+  const bellPanel = (
+    <BellPanel visible={bellOpen} onClose={() => setBellOpen(false)} cashAlerts={cashAlerts} unread={unread.unread || 0}
+      onCash={(alert) => { setBellOpen(false); setCashFocus(alert.flight_id); setPage('cash'); }}
+      onAll={() => { setBellOpen(false); setPage('notifications'); }} />
   );
 
   const content = (
@@ -602,8 +600,8 @@ function AppContent() {
             user={user}
             online={online}
             queueCount={queueCount}
-            unread={unread}
-            onBell={() => setPage('notifications')}
+            unread={{ unread: bellCount, urgent: bellUrgent }}
+            onBell={() => setBellOpen(true)}
             onSearch={CREW_ROLES.includes(user.role) ? null : () => setSearchOpen(true)}
             onMenu={() => setMenuOpen(true)}
             sidebarCollapsed={roomy ? !!sidebarState.collapsed : !drawer}
@@ -611,6 +609,7 @@ function AppContent() {
             demoVideo={demoVideo}
           />
           {banners}
+          {bellPanel}
           {content}
         </View>
         <UserMenu
@@ -659,20 +658,20 @@ function AppContent() {
             <DemoVideoButton video={demoVideo} onDark />
             {!CREW_ROLES.includes(user.role) && <SearchButton onOpen={() => setSearchOpen(true)} color="#FFFFFF" />}
             <Pressable
-              onPress={() => setPage('notifications')}
+              onPress={() => setBellOpen(true)}
               accessibilityRole="button"
-              accessibilityLabel={`Notifications, ${unread.unread} unread`}
+              accessibilityLabel={`Notifications, ${bellCount} unread`}
               style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
             >
               <BellIcon />
-              {unread.unread > 0 && (
+              {bellCount > 0 && (
                 <View style={{
                   position: 'absolute', top: 3, right: 3, minWidth: 17, height: 17, borderRadius: 9,
                   paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center',
-                  backgroundColor: unread.urgent ? COLORS.danger : COLORS.accent,
+                  backgroundColor: bellUrgent ? COLORS.danger : COLORS.accent,
                 }}>
                   <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
-                    {unread.unread > 99 ? '99+' : unread.unread}
+                    {bellCount > 99 ? '99+' : bellCount}
                   </Text>
                 </View>
               )}
@@ -735,6 +734,7 @@ function AppContent() {
       </View>
 
       {banners}
+      {bellPanel}
 
       {content}
 
@@ -1152,6 +1152,57 @@ function Sidebar({ items, page, onSelect, collapsed, folded, onFold, onToggle, u
         )}
       </View>
     </View>
+  );
+}
+
+/** 7.24: what the bell holds: cash differences first, then the notifications. */
+function BellPanel({ visible, onClose, cashAlerts, unread, onCash, onAll }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(8,20,38,0.25)' }} accessibilityLabel="Close notifications">
+        <Pressable onPress={() => {}} style={{
+          position: 'absolute', top: 60, right: 12, left: 12, maxWidth: 420, marginLeft: 'auto', maxHeight: '75%',
+          backgroundColor: COLORS.surface, borderRadius: 12, borderWidth: 1, borderColor: COLORS.border,
+          shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 8,
+        }}>
+          <View style={[styles.rowBetween, { padding: 14, borderBottomWidth: 1, borderBottomColor: COLORS.border }]}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: COLORS.text }}>Notifications</Text>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8}>
+              <Text style={{ fontSize: 20, color: COLORS.muted, lineHeight: 20 }}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={{ flexGrow: 0 }}>
+            {!!cashAlerts.length && (
+              <Text style={[styles.label, { paddingHorizontal: 14, paddingTop: 10, marginBottom: 4 }]}>
+                Cash differences ({cashAlerts.length})
+              </Text>
+            )}
+            {cashAlerts.map((alert) => (
+              <Pressable key={alert.id} onPress={() => onCash(alert)} accessibilityRole="button"
+                style={({ hovered }) => ({
+                  flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 10,
+                  borderBottomWidth: 1, borderBottomColor: COLORS.border, backgroundColor: hovered ? COLORS.surfaceAlt : 'transparent',
+                })}>
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.danger, marginTop: 6 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, color: COLORS.text }}>{alert.message}</Text>
+                  <Text style={{ fontSize: 12, color: COLORS.primary, marginTop: 2 }}>Open the cash sheet ›</Text>
+                </View>
+              </Pressable>
+            ))}
+            {!cashAlerts.length && !unread && (
+              <Text style={[styles.mono, { padding: 14 }]}>Nothing new.</Text>
+            )}
+          </ScrollView>
+          <Pressable onPress={onAll} accessibilityRole="button"
+            style={({ hovered }) => ({ padding: 12, alignItems: 'center', backgroundColor: hovered ? COLORS.surfaceAlt : 'transparent', borderBottomLeftRadius: 12, borderBottomRightRadius: 12 })}>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.primary }}>
+              {unread ? `${unread} unread notification(s) · open all` : 'Open all notifications'}
+            </Text>
+          </Pressable>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 

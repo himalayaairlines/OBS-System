@@ -110,6 +110,18 @@ def initialize_cash(connection):
     cols = {r[1] for r in connection.execute("PRAGMA table_info(cash_sheet_crew)")}
     if "float_close_used" not in cols:
         connection.execute("ALTER TABLE cash_sheet_crew ADD COLUMN float_close_used TEXT")
+    # 7.24: foreign currency kept in the float bag, and a float per cart.
+    for col in ("float_open_fcy", "float_close_fcy"):
+        if col not in cols:
+            connection.execute(f"ALTER TABLE cash_sheet_crew ADD COLUMN {col} TEXT")
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS cash_cart_floats (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               sheet_id INTEGER NOT NULL REFERENCES cash_sheets(id) ON DELETE CASCADE,
+               cart INTEGER NOT NULL, section TEXT NOT NULL,
+               denominations TEXT, fcy TEXT, used TEXT, remarks TEXT,
+               saved_by TEXT, saved_at TEXT,
+               UNIQUE(sheet_id, cart, section))""")
     connection.commit()
 
 
@@ -219,6 +231,38 @@ def _loads(text, default):
 
 def _deno_total(values: dict) -> float:
     return float(sum(int(k) * int(v or 0) for k, v in (values or {}).items() if str(k).isdigit()))
+
+
+def _fcy_npr(lines) -> float:
+    return round(sum(float(x.get("amount") or 0) * float(x.get("rate") or 0) for x in (lines or [])), 2)
+
+
+def _float_total(row, section) -> float:
+    """NPR notes plus any foreign currency in the float bag, in NPR (7.24)."""
+    fcy_col = f"{section}_fcy"
+    fcy = _loads(row[fcy_col], []) if fcy_col in row.keys() else []
+    return round(_deno_total(_loads(row[section], {})) + _fcy_npr(fcy), 2)
+
+
+def _trip_carts(connection, flight):
+    """The carts loaded on this sector's trip ([] = one float for the sector)."""
+    import carts as cart_book
+    root = flight["linked_flight_id"] if flight["direction"] == "RETURN" and flight["linked_flight_id"] else flight["id"]
+    return cart_book.loaded_carts(connection, root)
+
+
+def _cart_floats(connection, sheet_id):
+    out = {}
+    if not sheet_id:
+        return out
+    for r in connection.execute("SELECT * FROM cash_cart_floats WHERE sheet_id=?", (sheet_id,)):
+        den = _loads(r["denominations"], {})
+        fcy = _loads(r["fcy"], [])
+        out.setdefault(str(r["cart"]), {})[r["section"]] = {
+            "denominations": den, "fcy": fcy, "used": _loads(r["used"], {}),
+            "total": round(_deno_total(den) + _fcy_npr(fcy), 2), "npr_total": _deno_total(den), "fcy_npr": _fcy_npr(fcy),
+            "saved": bool(r["saved_at"]), "by": r["saved_by"], "at": r["saved_at"], "remarks": r["remarks"]}
+    return out
 
 
 def _system_collection(connection, flight_id):
@@ -393,9 +437,11 @@ def _block(row, system, commission, flight_status, sheet_status, user, flight=No
     return {
         "id": row["id"], "crew_account": row["crew_account"], "crew_name": row["crew_name"],
         "staff_no": row["staff_no"], "remarks": row["remarks"],
-        "float_open": float_open, "float_open_total": _deno_total(float_open),
+        "float_open": float_open, "float_open_total": _float_total(row, "float_open"),
+        "float_open_fcy": _loads(row["float_open_fcy"] if "float_open_fcy" in row.keys() else None, []),
+        "float_close_fcy": _loads(row["float_close_fcy"] if "float_close_fcy" in row.keys() else None, []),
         "float_open_by": row["float_open_by"], "float_open_at": row["float_open_at"],
-        "float_close": float_close, "float_close_total": _deno_total(float_close),
+        "float_close": float_close, "float_close_total": _float_total(row, "float_close"),
         "float_close_used": _loads(row["float_close_used"] if "float_close_used" in row.keys() else None, {}),
         "float_close_by": row["float_close_by"], "float_close_at": row["float_close_at"],
         "npr_collect": npr, "npr_total": _deno_total(npr), "fcy_collect": fcy, "fcy_npr_total": fcy_npr,
@@ -485,11 +531,21 @@ def _reconcile(b) -> dict:
             if cur:
                 counted_cur[cur] = counted_cur.get(cur, 0.0) + float(x.get("amount") or 0)
                 rates.setdefault(cur, float(x.get("rate") or 0))
+    # Foreign currency kept in the float bag is that currency's, not NPR's.
+    float_fcy = {}
+    for sign, key in ((1, "float_open_fcy"), (-1, "float_close_fcy")):
+        for x in b.get(key) or []:
+            cur = (x.get("currency") or "").upper()
+            if cur:
+                float_fcy[cur] = float_fcy.get(cur, 0.0) + sign * float(x.get("amount") or 0)
+                rates.setdefault(cur, float(x.get("rate") or 0))
+    float_fcy_npr = sum(v * rates.get(c, 0.0) for c, v in float_fcy.items())
     by_currency = []
-    for cur in ["NPR"] + sorted(c for c in set(sold) | set(counted_cur) if c != "NPR"):
+    for cur in ["NPR"] + sorted(c for c in set(sold) | set(counted_cur) | set(float_fcy) if c != "NPR"):
         s_amt = round(sold.get(cur, 0.0), 2)
-        exp = round(float_difference + s_amt - transfer_out, 2) if cur == "NPR" else s_amt
-        got = round(counted_cur[cur], 2) if counted else None
+        exp = (round(float_difference - float_fcy_npr + s_amt - transfer_out, 2) if cur == "NPR"
+               else round(s_amt + float_fcy.get(cur, 0.0), 2))
+        got = round(counted_cur.get(cur, 0.0), 2) if counted else None
         diff = round(got - exp, 2) if got is not None else None
         rate = 1.0 if cur == "NPR" else rates.get(cur, 0.0)
         by_currency.append({"currency": cur, "sold": s_amt, "expected": exp, "counted": got, "difference": diff,
@@ -580,20 +636,20 @@ def _render(connection, flight, user):
     next_open = None
     if next_leg:
         r2 = connection.execute(
-            """SELECT b.float_open, b.float_open_at FROM cash_sheets c JOIN cash_sheet_crew b ON b.sheet_id=c.id
+            """SELECT b.* FROM cash_sheets c JOIN cash_sheet_crew b ON b.sheet_id=c.id
                WHERE c.flight_id=? AND b.crew_account=?""", (next_leg["id"], SECTOR)).fetchone()
         if r2 and r2["float_open_at"]:
-            next_open = _deno_total(_loads(r2["float_open"], {}))
+            next_open = _float_total(r2, "float_open")
     prev_open = prev_close = None
     if flight["direction"] == "RETURN" and flight["linked_flight_id"]:
         r1 = connection.execute(
-            """SELECT b.float_open, b.float_open_at, b.float_close, b.float_close_at FROM cash_sheets c
+            """SELECT b.* FROM cash_sheets c
                JOIN cash_sheet_crew b ON b.sheet_id=c.id WHERE c.flight_id=? AND b.crew_account=?""",
             (flight["linked_flight_id"], SECTOR)).fetchone()
         if r1 and r1["float_open_at"]:
-            prev_open = _deno_total(_loads(r1["float_open"], {}))
+            prev_open = _float_total(r1, "float_open")
         if r1 and r1["float_close_at"]:
-            prev_close = _deno_total(_loads(r1["float_close"], {}))
+            prev_close = _float_total(r1, "float_close")
     for b in blocks + pending:
         b["has_next_leg"] = bool(next_leg)
         closing_saved = bool((b.get("saved") or {}).get("float_close"))
@@ -603,6 +659,48 @@ def _render(connection, flight, user):
         b["previous_closing_total"] = prev_close
         b["transfer_in"] = (round(float(b.get("float_open_total") or 0) - prev_close, 2)
                             if prev_close is not None and (b.get("saved") or {}).get("float_open") else None)
+    # 7.24: one float per cart, and the sales, commission and net of each cart.
+    carts = _trip_carts(connection, flight)
+    cart_floats = _cart_floats(connection, sheet["id"] if sheet else None)
+    prev_cart_floats = {}
+    if flight["direction"] == "RETURN" and flight["linked_flight_id"]:
+        prev_sheet = connection.execute("SELECT id FROM cash_sheets WHERE flight_id=?", (flight["linked_flight_id"],)).fetchone()
+        prev_cart_floats = _cart_floats(connection, prev_sheet["id"] if prev_sheet else None)
+    admin = _is_admin(user)
+    for b in blocks + pending:
+        b["carts"] = carts
+        b["cart_floats"] = {}
+        for c in carts:
+            per = {}
+            for sec in FLOAT_SECTIONS:
+                cell = (cart_floats.get(str(c)) or {}).get(sec) or {
+                    "denominations": {}, "fcy": [], "used": {}, "total": 0.0, "npr_total": 0.0, "fcy_npr": 0.0,
+                    "saved": False, "by": None, "at": None, "remarks": None}
+                cell = dict(cell)
+                cell["editable"] = bool((admin or (not cell["saved"] and status != "APPROVED"))
+                                        and _may_fill(user) and _may_section(user, sec, flight))
+                per[sec] = cell
+            prev = (prev_cart_floats.get(str(c)) or {})
+            per["previous_opening_total"] = (prev.get("float_open") or {}).get("total") if (prev.get("float_open") or {}).get("saved") else None
+            per["previous_closing_total"] = (prev.get("float_close") or {}).get("total") if (prev.get("float_close") or {}).get("saved") else None
+            per["suggest_open"] = (prev.get("float_close") or {}).get("denominations") if (prev.get("float_close") or {}).get("saved") else None
+            b["cart_floats"][str(c)] = per
+    by_cart = []
+    # The sector's commission (pool + combos) shared out by each cart's sales.
+    sector_comm = float(commission.get(SECTOR, 0.0))
+    sector_rev = float(connection.execute(
+        "SELECT COALESCE(SUM(npr_amount),0) FROM sales WHERE flight_id=? AND sale_type='NORMAL'", (flight["id"],)).fetchone()[0] or 0)
+    for r in connection.execute(
+            """SELECT COALESCE(cart, 1) AS cart, ROUND(SUM(npr_amount), 2) AS revenue, COUNT(DISTINCT order_ref) AS tx
+               FROM sales WHERE flight_id=? AND sale_type='NORMAL' GROUP BY COALESCE(cart, 1) ORDER BY 1""", (flight["id"],)):
+        rev = float(r["revenue"] or 0)
+        by_cart.append({"cart": int(r["cart"]), "sales_npr": round(rev, 2), "transactions": int(r["tx"] or 0),
+                        "commission": round(sector_comm * rev / sector_rev, 2) if sector_rev else 0.0})
+        by_cart[-1]["net"] = round(rev - by_cart[-1]["commission"], 2)
+    for c in carts:
+        if not any(x["cart"] == c for x in by_cart):
+            by_cart.append({"cart": c, "sales_npr": 0.0, "transactions": 0, "commission": 0.0, "net": 0.0})
+    by_cart.sort(key=lambda x: x["cart"])
     # 7.19: cash reconcile, per crew. (Opening - closing floating cash) is the
     # float paid out as change; add the sales (every currency at the finance
     # rate, in NPR) and the result must equal the cash sales collection.
@@ -646,6 +744,7 @@ def _render(connection, flight, user):
                               "difference": None, "transfer_out": None}
             for key in ("transfer_out", "transfer_in", "previous_opening_total", "previous_closing_total", "float_close_used"):
                 b[key] = None
+            b["cart_floats"] = {}
         for p in pending:
             p["reconcile"] = {**p["reconcile"], "opening": None, "closing": None, "float_difference": None, "expected": None,
                               "difference": None, "transfer_out": None}
@@ -691,6 +790,7 @@ def _render(connection, flight, user):
         "may_section": {x: _may_section(user, x, flight) for x in SECTIONS},
         "opening_from_previous": opening_from_previous, "sees_float": sees_float,
         "may_approve": "cash_approve" in perms and status != "APPROVED",
+        "carts": carts, "by_cart": by_cart if carts else [],
         "is_admin": _is_admin(user),
     }
 
@@ -825,6 +925,21 @@ class BlockIn(BaseModel):
     denominations: dict[str, int] = {}
     fcy: list[FcyLine] = []
     remarks: str | None = Field(default=None, max_length=500)
+    # 7.24: the float of one cart (1 or 2); the sector's float is the carts added up.
+    cart: int | None = Field(default=None, ge=1, le=2)
+
+
+def _clean_fcy(lines):
+    out = []
+    for line in lines or []:
+        code = line.currency.strip().upper()
+        if not code.isalpha() or code == "NPR":
+            raise HTTPException(status_code=400, detail="Foreign currency lines take a foreign currency code.")
+        amount = line.amount or ((line.deno or 0) * (line.qty or 0))
+        if amount:
+            out.append({"currency": code, "deno": line.deno, "qty": line.qty, "amount": round(amount, 2),
+                        "rate": round(line.rate, 6), "npr": round(amount * line.rate, 2)})
+    return out
 
 
 def _clean_denominations(values: dict) -> dict:
@@ -893,8 +1008,19 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                      row["collection_by"], row["collection_at"], "Counted for the whole sector"))
             contrib = connection.execute("SELECT * FROM cash_collections WHERE sheet_id=? AND crew_account=?",
                                          (sheet["id"], contributor)).fetchone()
+        cart_row = None
+        if data.cart is not None and section in FLOAT_SECTIONS:
+            if data.cart not in (_trip_carts(connection, flight) or [1, 2]):
+                raise HTTPException(status_code=400, detail=f"Cart {data.cart} was not loaded on this trip.")
+            cart_row = connection.execute("SELECT * FROM cash_cart_floats WHERE sheet_id=? AND cart=? AND section=?",
+                                          (sheet["id"], data.cart, section)).fetchone()
         saved_at = {"float_open": row["float_open_at"], "float_close": row["float_close_at"],
                     "collection": contrib["saved_at"] if contrib else None}[section]
+        if data.cart is not None and section in FLOAT_SECTIONS:
+            saved_at = cart_row["saved_at"] if cart_row else None
+        # 7.24: foreign currency in the float bag needs a word of explanation.
+        if section in FLOAT_SECTIONS and _clean_fcy(data.fcy) and not remarks:
+            raise HTTPException(status_code=400, detail="Remarks are required when the float holds foreign currency.")
         correcting = bool(saved_at) or sheet["status"] == "APPROVED"
         # The same count sent again (a phone replaying its offline queue) is not a change.
         if section == "collection" and contrib and not remarks:
@@ -915,12 +1041,47 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
         before = {"float_open": row["float_open"], "float_close": row["float_close"],
                   "npr_collect": contrib["npr_collect"] if contrib else None,
                   "fcy_collect": contrib["fcy_collect"] if contrib else None}
-        if section in ("float_open", "float_close"):
+        if section in ("float_open", "float_close") and data.cart is not None:
             values = _clean_denominations(data.denominations)
+            fcy = _clean_fcy(data.fcy)
+            used = {k: int(v) for k, v in _clean_denominations(data.used or {}).items()} if section == "float_close" else {}
             connection.execute(
-                f"UPDATE cash_sheet_crew SET {section}=?, {section}_by=?, {section}_at=? WHERE id=?",
-                (json.dumps(values), user["employee_id"], now, row["id"]))
-            detail = {"values": values, "total": _deno_total(values)}
+                """INSERT INTO cash_cart_floats(sheet_id,cart,section,denominations,fcy,used,remarks,saved_by,saved_at)
+                   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(sheet_id,cart,section) DO UPDATE SET
+                   denominations=excluded.denominations, fcy=excluded.fcy, used=excluded.used,
+                   remarks=COALESCE(excluded.remarks, cash_cart_floats.remarks), saved_by=excluded.saved_by, saved_at=excluded.saved_at""",
+                (sheet["id"], data.cart, section, json.dumps(values), json.dumps(fcy), json.dumps(used) if used else None,
+                 remarks, user["employee_id"], now))
+            # The sector's float is the carts added up; it counts as saved once every cart is in.
+            carts = _trip_carts(connection, flight) or [data.cart]
+            merged, merged_fcy, merged_used, saved_all = {}, [], {}, True
+            for c in carts:
+                r = connection.execute("SELECT * FROM cash_cart_floats WHERE sheet_id=? AND cart=? AND section=?",
+                                       (sheet["id"], c, section)).fetchone()
+                if not r or not r["saved_at"]:
+                    saved_all = False
+                    continue
+                for k, v in _loads(r["denominations"], {}).items():
+                    merged[k] = merged.get(k, 0) + int(v)
+                merged_fcy += _loads(r["fcy"], [])
+                for k, v in _loads(r["used"], {}).items():
+                    merged_used[k] = merged_used.get(k, 0) + int(v)
+            connection.execute(
+                f"UPDATE cash_sheet_crew SET {section}=?, {section}_fcy=?, {section}_by=?, {section}_at=? WHERE id=?",
+                (json.dumps(merged), json.dumps(merged_fcy), user["employee_id"], now if saved_all else None, row["id"]))
+            if section == "float_close":
+                connection.execute("UPDATE cash_sheet_crew SET float_close_used=? WHERE id=?",
+                                   (json.dumps(merged_used) if merged_used else None, row["id"]))
+            detail = {"cart": data.cart, "values": values, "fcy": fcy, "total": round(_deno_total(values) + _fcy_npr(fcy), 2)}
+            if used:
+                detail["used"] = used
+        elif section in ("float_open", "float_close"):
+            values = _clean_denominations(data.denominations)
+            fcy = _clean_fcy(data.fcy)
+            connection.execute(
+                f"UPDATE cash_sheet_crew SET {section}=?, {section}_fcy=?, {section}_by=?, {section}_at=? WHERE id=?",
+                (json.dumps(values), json.dumps(fcy), user["employee_id"], now, row["id"]))
+            detail = {"values": values, "fcy": fcy, "total": round(_deno_total(values) + _fcy_npr(fcy), 2)}
             if section == "float_close":
                 used = {k: int(v) for k, v in _clean_denominations(data.used or {}).items()}
                 connection.execute("UPDATE cash_sheet_crew SET float_close_used=? WHERE id=?",
@@ -949,7 +1110,7 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                 (sheet["id"], contributor, name, json.dumps(values), json.dumps(fcy), user["employee_id"], now, remarks))
             _aggregate(connection, sheet, flight)
             detail = {"npr": values, "npr_total": _deno_total(values), "fcy": fcy, "counted_for": contributor}
-        if remarks and section != "collection":
+        if remarks and section != "collection" and data.cart is None:
             connection.execute("UPDATE cash_sheet_crew SET remarks=? WHERE id=?", (remarks, row["id"]))
         if correcting:
             detail["before"] = before
@@ -961,7 +1122,7 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
     finally:
         connection.close()
     log_action(user, "CASH", "CORRECT" if correcting else "SAVE",
-               f"{'Corrected' if correcting else 'Saved'} the {SECTION_LABELS[section]} of "
+               f"{'Corrected' if correcting else 'Saved'} the {SECTION_LABELS[section]}{f' of Cart {data.cart}' if data.cart else ''} of "
                f"{flight['flight_number']} {flight['flight_date']}" + (f". Remarks: {remarks}" if remarks else "."),
                "flight", flight_id, metadata={"section": section, "crew_account": account})
     return result

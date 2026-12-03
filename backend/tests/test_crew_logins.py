@@ -783,6 +783,23 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((targets[month]["target_rpp"], targets[month]["target_revenue"]), (300, 1000000))
         self.assertEqual(out["total"]["budget"]["revenue"], 1000000)
         self.assertEqual(call("GET", f"/planning/budget?year={year}", "FIN001")[0], 200)
+        # 7.24: forecast of every budget line. A future year: the plan is the budget; no run rate yet.
+        fc = {l["key"]: l for l in call("GET", f"/planning/budget?year={year}", "MGT001")[1]["forecast"]["lines"]}
+        self.assertEqual((fc["revenue"]["budget_plan"], fc["cost_total"]["budget_plan"], fc["contribution"]["budget_plan"]),
+                         (1000000, 420000, 580000))
+        self.assertEqual((fc["rpp"]["budget_plan"], fc["revenue"]["run_rate"]), (250, None))
+        # Run rate from closed months (synthetic rows).
+        from routers.planning import _forecast
+        def mk(m, status, rev, pax, cost):
+            line = {"revenue": rev, "passengers": pax, "cost_cogs": cost, "cost_commission": 0, "cost_other": 0, "cost_total": cost}
+            return {"month": f"2030-{m:02d}", "label": str(m), "status": status, "budget": dict(line, revenue=100, passengers=10, cost_cogs=40, cost_total=40),
+                    "actual": line if status != "future" else None}
+        f = _forecast([mk(1, "closed", 120, 10, 50), mk(2, "closed", 80, 10, 30), mk(3, "current", 20, 2, 5)] + [mk(m, "future", 0, 0, 0) for m in range(4, 13)])
+        by = {l["key"]: l for l in f["lines"]}
+        self.assertEqual(by["revenue"]["budget_plan"], 120 + 80 + 100 + 9 * 100)   # current month: the budget is larger
+        self.assertEqual(by["revenue"]["run_rate"], 120 + 80 + 100 * 10)           # average 100 a month
+        self.assertEqual(by["cost_total"]["run_rate"], 50 + 30 + 40 * 10)
+        self.assertEqual(by["contribution"]["run_rate"], 1200 - 480)
         self.assertEqual(call("GET", f"/planning/budget?year={year}", "INV001")[0], 403)
         self.assertEqual(call("PUT", "/planning/budget/2026-13", "MGT001", body)[0], 400)
         # Products: the one sold is there with its revenue, share and an action list.
@@ -880,6 +897,60 @@ class CrewSystemTests(unittest.TestCase):
         text = json.dumps(logs)
         for phrase in ("Wrong schedule", "Test sale", "Duplicate form", "Cancelled flight"):
             self.assertIn(phrase, text)
+
+    def test_08l_float_per_cart(self):
+        """7.24: each cart has its own float; the return crew's opening of a cart
+        starts from the same cart's closing; foreign currency in a float needs
+        remarks; sales, commission and net per cart."""
+        A = CREW[0]
+        (out, back), product, price = self.trip(loaded=0, crew=[A], days=470)
+        for cart, q in ((1, 10), (2, 6)):
+            self.assertEqual(call("POST", "/inventory/load", "INV001", {"flight_id": out["id"], "cart": cart,
+                                  "lines": [{"product_id": product, "loaded_quantity": q}]})[0], 200)
+        self.open_leg(out)
+        self.offline_sale(A, out, product, qty=2, cart=1)
+        self.offline_sale(A, out, product, qty=1, cart=2)
+        uo, ub = f"/cash/flights/{out['id']}/blocks", f"/cash/flights/{back['id']}/blocks"
+        # Crew cannot enter the first sector's opening; Inventory can, per cart.
+        self.assertEqual(call("PUT", uo, A, {"section": "float_open", "cart": 1, "denominations": {"100": 10}})[0], 403)
+        self.assertEqual(call("PUT", uo, "INV001", {"section": "float_open", "cart": 1, "denominations": {"100": 10}})[0], 200)
+        sheet = call("GET", f"/cash/flights/{out['id']}", "MGT001")[1]
+        blk = (sheet["blocks"] + sheet["pending_crew"])[0]
+        self.assertEqual((sheet["carts"], blk["saved"]["float_open"]), ([1, 2], False))   # Cart 2 still to come
+        self.assertEqual(call("PUT", uo, "INV001", {"section": "float_open", "cart": 2, "denominations": {"50": 10}})[0], 200)
+        blk = call("GET", f"/cash/flights/{out['id']}", "MGT001")[1]["blocks"][0]
+        self.assertEqual((blk["saved"]["float_open"], blk["float_open_total"]), (True, 1500))
+        crew_view = call("GET", f"/cash/flights/{out['id']}", A)[1]["blocks"][0]
+        self.assertFalse(crew_view["cart_floats"]["1"]["float_open"]["editable"])     # crew never edit the first opening
+        # Closing with foreign currency: remarks needed.
+        fx = [{"currency": "USD", "amount": 2, "rate": 130}]
+        self.assertEqual(call("PUT", uo, A, {"section": "float_close", "cart": 1, "denominations": {"100": 8}, "fcy": fx})[0], 400)
+        self.assertEqual(call("PUT", uo, A, {"section": "float_close", "cart": 1, "denominations": {"100": 8}, "fcy": fx,
+                                             "remarks": "Change given in USD"})[0], 200)
+        self.assertEqual(call("PUT", uo, A, {"section": "float_close", "cart": 2, "denominations": {"50": 9}})[0], 200)
+        view = call("GET", f"/cash/flights/{out['id']}", A)[1]
+        blk = view["blocks"][0]
+        self.assertEqual(blk["float_close_total"], 800 + 260 + 450)
+        self.assertEqual({c["cart"]: c["sales_npr"] for c in view["by_cart"]}, {1: 2 * price, 2: price})
+        # The sector's commission shared out by each cart's sales.
+        self.assertAlmostEqual(view["by_cart"][0]["commission"], 2 * price * 0.1, delta=0.05)
+        self.assertAlmostEqual(sum(c["commission"] for c in view["by_cart"]), blk["commission"], delta=0.02)
+        self.assertAlmostEqual(view["by_cart"][1]["net"], price - view["by_cart"][1]["commission"], places=2)
+        usd = [x for x in blk["reconcile"]["by_currency"] if x["currency"] == "USD"][0]
+        self.assertEqual(usd["expected"], -2)       # the float holds USD 2 more than it went out with
+        # A count with no USD in it still reconciles (USD counted as 0).
+        status, counted = call("PUT", uo, A, {"section": "collection", "denominations": {"100": 5}, "remarks": "short"})
+        self.assertEqual(status, 200, counted)
+        usd = [x for x in counted["blocks"][0]["reconcile"]["by_currency"] if x["currency"] == "USD"][0]
+        self.assertEqual((usd["counted"], usd["difference"]), (0, 2))
+        # Return sector: Cart 2's opening starts from Cart 2's closing, not Cart 1's.
+        rv = call("GET", f"/cash/flights/{back['id']}", A)[1]
+        rb = (rv["blocks"] + rv["pending_crew"])[0]
+        self.assertEqual(rb["cart_floats"]["2"]["suggest_open"], {"50": 9})
+        self.assertEqual(rb["cart_floats"]["2"]["previous_closing_total"], 450)
+        self.assertEqual(rb["cart_floats"]["1"]["previous_closing_total"], 1060)
+        self.assertTrue(rb["cart_floats"]["1"]["float_open"]["editable"])     # the return crew enter it
+        self.assertEqual(call("PUT", ub, A, {"section": "float_open", "cart": 2, "denominations": {"50": 10}})[0], 200)
 
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year

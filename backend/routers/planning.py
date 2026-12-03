@@ -166,6 +166,74 @@ def _summary(rows, upto):
     }
 
 
+FORECAST_LINES = ("revenue", "passengers", "cost_cogs", "cost_commission", "cost_other", "cost_total")
+
+
+def _forecast(rows):
+    """7.24: the year-end forecast of every budget line, two ways.
+
+    Budget plan: what has happened (closed and current months) + the budget of
+    the months still to come. Run rate: the closed months + their monthly
+    average for every month left. Each month also gets its forecast, so the
+    plan can be read month by month (actual where the month is closed).
+    """
+    # Months before OBS started (no revenue at all) do not pull the average down.
+    closed = [r for r in rows if r["status"] == "closed" and (r["actual"] or {}).get("revenue")]
+    def bud(r, k):
+        v = r["budget"].get(k)
+        return float(v or 0)
+    def act(r, k):
+        return float((r["actual"] or {}).get(k) or 0)
+    avg = {k: (sum(act(r, k) for r in closed) / len(closed)) for k in FORECAST_LINES} if closed else None
+    months = []
+    for r in rows:
+        if r["status"] == "closed" and not (r["actual"] or {}).get("revenue"):
+            # Nothing recorded for the month (before OBS, or not entered yet): the budget stands.
+            plan = {k: bud(r, k) for k in FORECAST_LINES}
+            rate = dict(plan) if avg else None
+            basis = "no_data"
+        elif r["status"] == "closed":
+            plan = {k: act(r, k) for k in FORECAST_LINES}
+            rate = dict(plan)
+            basis = "actual"
+        elif r["status"] == "current":
+            # The month is still running: the larger of what has happened and the budget.
+            plan = {k: max(act(r, k), bud(r, k)) for k in FORECAST_LINES}
+            rate = {k: max(act(r, k), avg[k]) for k in FORECAST_LINES} if avg else None
+            basis = "current"
+        else:
+            plan = {k: bud(r, k) for k in FORECAST_LINES}
+            rate = dict(avg) if avg else None
+            basis = "budget"
+        for f in (plan, rate):
+            if f is not None:
+                f["contribution"] = f["revenue"] - f["cost_total"]
+                f["rpp"] = f["revenue"] / f["passengers"] if f["passengers"] else None
+        months.append({"month": r["month"], "label": r["label"], "basis": basis,
+                       "budget_plan": {k: (_r(v) if v is not None else None) for k, v in plan.items()},
+                       "run_rate": {k: (_r(v) if v is not None else None) for k, v in rate.items()} if rate else None})
+    def total(key):
+        if any(m[key] is None for m in months):
+            return None
+        t = {k: sum(m[key][k] or 0 for m in months) for k in FORECAST_LINES + ("contribution",)}
+        t["rpp"] = t["revenue"] / t["passengers"] if t["passengers"] else None
+        return {k: (_r(v) if v is not None else None) for k, v in t.items()}
+    budget_total = {k: sum(bud(r, k) for r in rows) for k in FORECAST_LINES}
+    budget_total["contribution"] = budget_total["revenue"] - budget_total["cost_total"]
+    budget_total["rpp"] = budget_total["revenue"] / budget_total["passengers"] if budget_total["passengers"] else None
+    plan_t, rate_t = total("budget_plan"), total("run_rate")
+    lines = []
+    for k, label in (("revenue", "Revenue"), ("passengers", "Passengers"), ("rpp", "Revenue per passenger"),
+                     ("cost_cogs", "Cost of goods sold"), ("cost_commission", "Crew commission"),
+                     ("cost_other", "Other costs"), ("cost_total", "Total cost"), ("contribution", "Net contribution")):
+        b = budget_total[k]
+        lines.append({"key": k, "label": label, "budget": _r(b) if b is not None else None,
+                      "budget_plan": plan_t[k] if plan_t else None, "run_rate": rate_t[k] if rate_t else None,
+                      "budget_plan_vs_budget": _pct(plan_t[k], b) if plan_t and plan_t[k] is not None and b else None,
+                      "run_rate_vs_budget": _pct(rate_t[k], b) if rate_t and rate_t[k] is not None and b else None})
+    return {"lines": lines, "months": months, "closed_months": len(closed)}
+
+
 @router.get("/planning/budget")
 def budget(year: int | None = None, user: dict = Depends(requires("planning"))):
     year = _year(year)
@@ -179,14 +247,10 @@ def budget(year: int | None = None, user: dict = Depends(requires("planning"))):
     ytd_to = today if f"{year:04d}" == today[:4] else (None if f"{year:04d}" < today[:4] else f"{year - 1:04d}-12")
     year_total = _summary(rows, None)
     ytd = _summary(rows, ytd_to) if ytd_to is not None or f"{year:04d}" < today[:4] else None
-    # Year-end projection: actual so far + the budget of the months still to come.
-    remaining = [r for r in rows if r["status"] == "future"]
-    projected = (year_total["actual"]["revenue"]) + sum(r["budget"]["revenue"] or 0 for r in remaining)
-    # Run rate: the average of the closed months, for the months left (current included).
-    closed = [r for r in rows if r["status"] == "closed" and (r["actual"] or {}).get("revenue")]
-    run_rate = (sum(r["actual"]["revenue"] for r in closed) / len(closed)) if closed else None
-    run_rate_projection = (sum(r["actual"]["revenue"] for r in closed)
-                           + run_rate * (12 - len([r for r in rows if r["status"] == "closed"]))) if run_rate is not None else None
+    # Year-end projection (7.24: the same figures as the forecast of the whole budget plan).
+    forecast = _forecast(rows)
+    rev = next(line for line in forecast["lines"] if line["key"] == "revenue")
+    projected, run_rate_projection = rev["budget_plan"], rev["run_rate"]
     return {
         "year": year, "months": rows, "total": year_total, "ytd": ytd, "ytd_to": ytd_to, "last_closed": last_closed,
         "projection": {
@@ -195,6 +259,7 @@ def budget(year: int | None = None, user: dict = Depends(requires("planning"))):
             "vs_budget": _pct(projected, year_total["budget"]["revenue"]),
             "run_rate_vs_budget": _pct(run_rate_projection, year_total["budget"]["revenue"]) if run_rate_projection else None,
         },
+        "forecast": forecast,
         "can_edit": "planning_edit" in permissions_for(user["role"]),
         "commission_rate": COMMISSION_RATE,
     }
