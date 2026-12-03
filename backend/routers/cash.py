@@ -470,9 +470,36 @@ def _reconcile(b) -> dict:
         status = "mismatch"
         reason = (f"The cash collected is NPR {abs(difference):,.2f} "
                   f"{'more' if difference > 0 else 'less'} than expected.")
-    return {"opening": opening, "closing": closing, "float_difference": float_difference, "sales_npr": sales_npr,
+    # 7.24: the same statement, currency by currency. NPR carries the float;
+    # each foreign currency should come back exactly as it was taken (AED 100
+    # sold -> AED 100 handed in), whatever its NPR value.
+    sold, rates = {}, {}
+    for line in (b.get("auto") or {}).get("lines") or []:
+        cur = line.get("currency") or "NPR"
+        sold[cur] = sold.get(cur, 0.0) + float(line.get("amount") or 0)
+        rates.setdefault(cur, float(line.get("rate") or 1))
+    counted_cur = {"NPR": float(b.get("npr_total") if b.get("npr_total") is not None else _deno_total(b.get("npr_collect") or {}))} if counted else {}
+    if counted:
+        for x in b.get("fcy_collect") or []:
+            cur = (x.get("currency") or "").upper()
+            if cur:
+                counted_cur[cur] = counted_cur.get(cur, 0.0) + float(x.get("amount") or 0)
+                rates.setdefault(cur, float(x.get("rate") or 0))
+    by_currency = []
+    for cur in ["NPR"] + sorted(c for c in set(sold) | set(counted_cur) if c != "NPR"):
+        s_amt = round(sold.get(cur, 0.0), 2)
+        exp = round(float_difference + s_amt - transfer_out, 2) if cur == "NPR" else s_amt
+        got = round(counted_cur[cur], 2) if counted else None
+        diff = round(got - exp, 2) if got is not None else None
+        rate = 1.0 if cur == "NPR" else rates.get(cur, 0.0)
+        by_currency.append({"currency": cur, "sold": s_amt, "expected": exp, "counted": got, "difference": diff,
+                            "rate": rate, "difference_npr": round(diff * rate, 2) if diff is not None else None})
+    return {"opening": opening if saved.get("float_open") else None,
+            "closing": closing if saved.get("float_close") else None,
+            "float_difference": float_difference if floats else None, "sales_npr": sales_npr,
             "transfer_out": transfer_out if transfer is not None else None, "expected": expected,
-            "collected": collected, "difference": difference, "status": status, "reason": reason}
+            "collected": collected, "difference": difference, "status": status, "reason": reason,
+            "by_currency": by_currency}
 
 
 def _render(connection, flight, user):
@@ -585,7 +612,7 @@ def _render(connection, flight, user):
     unblocked = [{"crew_account": a, **v} for a, v in system.items() if a not in have]
     recs = [b["reconcile"] for b in blocks + pending]
     reconcile_total = {
-        "float_difference": round(sum(r["float_difference"] for r in recs), 2),
+        "float_difference": round(sum(r["float_difference"] or 0 for r in recs), 2),
         "sales_npr": round(sum(r["sales_npr"] for r in recs), 2),
         "transfer_out": round(sum(r["transfer_out"] or 0 for r in recs), 2),
         "expected": round(sum(r["expected"] for r in recs), 2),

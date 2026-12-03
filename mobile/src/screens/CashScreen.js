@@ -774,6 +774,17 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
   };
   const [notes, setNotes] = useState(block.npr_collect || {});
   const [fcy, setFcy] = useState(initialFcy);
+  // 7.24: the finance exchange rates on the phone, so a currency typed in
+  // gets its rate by itself (also offline).
+  const [rates, setRates] = useState([]);
+  useEffect(() => { readCacheEntry('rates').then((e) => setRates(e?.data || [])).catch(() => {}); }, []);
+  const rateFor = (cur) => {
+    const sold = (suggestion.fcy || []).find((x) => x.currency === cur);
+    if (sold?.rate) return sold.rate;
+    const r = rates.find((x) => x.currency_code === cur);
+    return r ? Number(r.per_unit_npr || (Number(r.rate_to_npr) / Number(r.unit || 1)) || 0) : null;
+  };
+  const soldIn = (cur) => (block.auto?.lines || []).filter((l) => l.currency === cur).reduce((t, l) => t + Number(l.amount || 0), 0);
   const savedKey = `${block.id}|${!!block.saved?.collection}|${JSON.stringify(block.npr_collect || {})}|${JSON.stringify(block.fcy_collect || [])}`;
   useEffect(() => { setNotes(block.npr_collect || {}); setFcy(initialFcy()); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -793,6 +804,10 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
     setFcy((lines) => lines.map((l, j) => {
       if (j !== i) return l;
       const next = { ...l, [key]: key === 'currency' ? value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) : value.replace(/[^0-9.]/g, '') };
+      if (key === 'currency' && next.currency.length === 3 && !l.rate) {
+        const r = rateFor(next.currency);
+        if (r) next.rate = String(Math.round(r * 10000) / 10000);
+      }
       // Deno × Qty fills the amount, as on the paper form.
       if ((key === 'deno' || key === 'qty') && Number(next.deno) > 0 && Number(next.qty) > 0) {
         next.amount = String(Math.round(Number(next.deno) * Number(next.qty) * 100) / 100);
@@ -842,6 +857,13 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
         <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 180, maxWidth: 360 }}>
           <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Currency: NPR</Text>
           <DenoGrid values={notes} onChange={setNotes} editable={edit.editing} />
+          {edit.editing && (
+            <Text style={[styles.mono, { marginTop: 4, color: nprTotal + 0.5 < soldIn('NPR') ? COLORS.warning : COLORS.success }]}>
+              NPR sales {money(soldIn('NPR'))} · counted {money(nprTotal)}
+              {Math.abs(nprTotal - soldIn('NPR')) > 0.5 ? ` · ${nprTotal > soldIn('NPR') ? '+' : '\u2212'}${money(Math.abs(nprTotal - soldIn('NPR')))}` : ' \u2713'}
+              {nprTotal > soldIn('NPR') + 0.5 ? ' (the extra should be the float you gave out as change)' : ''}
+            </Text>
+          )}
         </View>
 
         <View style={{ flexGrow: 2, flexShrink: 1, flexBasis: 420, minWidth: 0 }}>
@@ -900,6 +922,21 @@ function CollectionSection({ block, busy, isAdmin, allUploaded, onSave }) {
             <Button title="+ Add currency line" tone="ghost" small style={{ alignSelf: 'flex-start' }}
               onPress={() => setFcy((lines) => [...lines, { ...BLANK_LINE }])} />
           )}
+          {edit.editing && (() => {
+            // 7.24: each currency against what was sold in it.
+            const curs = [...new Set([...(block.auto?.lines || []).map((l) => l.currency).filter((c) => c !== 'NPR'),
+              ...used.map((x) => x.currency).filter((c) => c && c.length === 3)])];
+            return curs.map((c) => {
+              const sold = soldIn(c);
+              const got = used.filter((x) => x.currency === c).reduce((t, x) => t + (Number(x.amount) || 0), 0);
+              const off = Math.abs(got - sold) > 0.5;
+              return (
+                <Text key={c} style={[styles.mono, { color: off ? COLORS.warning : COLORS.success }]}>
+                  {c} sold {money(sold)} · counted {money(got)}{off ? ` · ${got > sold ? '+' : '\u2212'}${money(Math.abs(got - sold))}` : ' \u2713'}
+                </Text>
+              );
+            });
+          })()}
 
           <View style={{ marginTop: 8, alignSelf: 'flex-end', minWidth: 260 }}>
             {(() => {
@@ -1250,6 +1287,61 @@ function CashReconcile({ blocks, totals, seesFloat }) {
           </View>
         </View>
       </ScrollView>
+      {blocks.some((b) => (b.reconcile?.by_currency || []).length) && (
+        <View style={{ marginTop: 12 }}>
+          <Text style={{ fontSize: 14, fontWeight: '800', color: COLORS.text, marginBottom: 2 }}>By currency: what should be handed in</Text>
+          <Text style={[styles.mono, { marginBottom: 6 }]}>
+            Each foreign currency comes back as it was taken (AED 100 sold = AED 100 handed in), whatever its NPR value. NPR also carries the float paid out as change.
+          </Text>
+          {blocks.map((b, i) => (b.reconcile?.by_currency || []).length ? (
+            <View key={b.id} style={{ marginBottom: 10 }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>
+                Crew {(b.legIndex ?? i) + 1}{b.sector ? ` \u00b7 ${b.sector.origin}-${b.sector.destination}` : ''}
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+                <View style={[paper.table, { flexGrow: 1, minWidth: 560 }]}>
+                  <View style={[paper.tr, paper.head]}>
+                    <Cell><Text style={paper.th}>Currency</Text></Cell>
+                    <Cell align="right"><Text style={paper.th}>Sold</Text></Cell>
+                    <Cell flex={1.2} align="right"><Text style={paper.th}>Should hand in</Text></Cell>
+                    <Cell align="right"><Text style={paper.th}>Counted</Text></Cell>
+                    <Cell align="right"><Text style={paper.th}>Over / short</Text></Cell>
+                    <Cell flex={0.8} align="right"><Text style={paper.th}>Rate</Text></Cell>
+                    <Cell flex={1.1} last align="right"><Text style={paper.th}>In NPR</Text></Cell>
+                  </View>
+                  {b.reconcile.by_currency.map((c) => {
+                    const bad = c.difference != null && Math.abs(c.difference) > 0.5;
+                    return (
+                      <View key={c.currency} style={[paper.tr, bad && { backgroundColor: 'rgba(176,0,32,0.05)' }]}>
+                        <Cell><Text style={[paper.td, { fontWeight: '700' }]}>{c.currency}</Text></Cell>
+                        <Cell align="right"><Text style={paper.td}>{money(c.sold)}</Text></Cell>
+                        <Cell flex={1.2} align="right">
+                          <Text style={[paper.td, { fontWeight: '700' }]}>{seesFloat || c.currency !== 'NPR' ? money(c.expected) : '\u2014'}</Text>
+                          {c.currency === 'NPR' && seesFloat && Math.abs(c.expected - c.sold) > 0.5 && (
+                            <Text style={[paper.td, { paddingTop: 0, fontSize: 11, color: COLORS.muted }]}>sales {money(c.sold)} {c.expected > c.sold ? '+' : '\u2212'} float {money(Math.abs(c.expected - c.sold))}</Text>
+                          )}
+                        </Cell>
+                        <Cell align="right"><Text style={paper.td}>{c.counted == null ? 'not counted' : money(c.counted)}</Text></Cell>
+                        <Cell align="right">
+                          <Text style={[paper.td, bad && { color: FLAG.mismatch.color, fontWeight: '800' }]}>
+                            {c.difference == null || (c.currency === 'NPR' && !seesFloat) ? '\u2014' : `${c.difference > 0 ? '+' : c.difference < 0 ? '\u2212' : ''}${money(Math.abs(c.difference))}`}
+                          </Text>
+                        </Cell>
+                        <Cell flex={0.8} align="right"><Text style={paper.td}>{c.currency === 'NPR' ? '' : c.rate}</Text></Cell>
+                        <Cell flex={1.1} last align="right">
+                          <Text style={[paper.td, bad && { color: FLAG.mismatch.color }]}>
+                            {c.difference_npr == null || (c.currency === 'NPR' && !seesFloat) ? '\u2014' : `${c.difference_npr > 0 ? '+' : c.difference_npr < 0 ? '\u2212' : ''}${money(Math.abs(c.difference_npr))}`}
+                          </Text>
+                        </Cell>
+                      </View>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            </View>
+          ) : null)}
+        </View>
+      )}
       {seesFloat && blocks.length > 0 && (
         <View style={[paper.table, { marginTop: 10 }]}>
           <View style={[paper.tr, paper.head]}><Cell last><Text style={paper.th}>Trip check (whole round trip)</Text></Cell></View>
@@ -1294,7 +1386,21 @@ function localReconcile(b) {
   const floats = !!b.saved?.float_open && !!b.saved?.float_close;
   const waitNext = !!b.has_next_leg && transfer == null;
   const status = !counted || !floats || waitNext ? 'pending' : Math.abs(difference) <= 0.5 ? 'match' : 'mismatch';
+  // 7.24: the same statement by currency, as on the server.
+  const sold = {}; const rates = {};
+  (b.auto?.lines || []).forEach((l) => { sold[l.currency] = (sold[l.currency] || 0) + Number(l.amount || 0); rates[l.currency] = rates[l.currency] || Number(l.rate || 1); });
+  const got = counted ? { NPR: DENO_SUM(b.npr_collect || {}) } : {};
+  if (counted) (b.fcy_collect || []).forEach((x) => { got[x.currency] = (got[x.currency] || 0) + Number(x.amount || 0); rates[x.currency] = rates[x.currency] || Number(x.rate || 0); });
+  const curs = ['NPR', ...[...new Set([...Object.keys(sold), ...Object.keys(got)])].filter((c) => c !== 'NPR').sort()];
+  const byCurrency = curs.map((c) => {
+    const exp = c === 'NPR' ? floatDiff + (sold.NPR || 0) - Number(transfer || 0) : (sold[c] || 0);
+    const cnt = counted ? (got[c] || 0) : null;
+    const diff = cnt == null ? null : Math.round((cnt - exp) * 100) / 100;
+    const rate = c === 'NPR' ? 1 : (rates[c] || 0);
+    return { currency: c, sold: sold[c] || 0, expected: exp, counted: cnt, difference: diff, rate, difference_npr: diff == null ? null : Math.round(diff * rate * 100) / 100 };
+  });
   return {
+    by_currency: byCurrency,
     opening, closing, float_difference: floatDiff, sales_npr: sales, transfer_out: transfer, expected, collected, difference, status,
     reason: !counted ? 'The cash sales collection has not been counted and saved yet.'
       : !floats ? 'The opening and closing floating cash are not both saved yet.'

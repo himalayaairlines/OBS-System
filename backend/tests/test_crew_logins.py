@@ -1298,6 +1298,18 @@ class CrewSystemTests(unittest.TestCase):
         sheet = call("GET", f"/cash/flights/{leg['id']}", "INV001")[1]
         mine = (sheet["blocks"] + sheet["pending_crew"])[0]
         self.assertEqual([(l["currency"], l["amount"]) for l in mine["auto"]["lines"]], [("AUD", charge)])
+        # 7.24: the reconcile by currency: AUD should come back as AUD, NPR carries the float.
+        by = {x["currency"]: x for x in mine["reconcile"]["by_currency"]}
+        self.assertEqual((by["AUD"]["sold"], by["AUD"]["expected"], by["AUD"]["counted"]), (charge, charge, None))
+        self.assertEqual(by["NPR"]["sold"], 0)
+        self.assertIsNone(mine["reconcile"]["closing"])          # not saved yet: no 0.00
+        status, _ = call("PUT", f"/cash/flights/{leg['id']}/blocks", CREW[0],
+                         {"section": "collection", "denominations": {}, "fcy": [{"currency": "AUD", "amount": charge - 1, "rate": rate}]})
+        self.assertEqual(status, 200)
+        mine = (call("GET", f"/cash/flights/{leg['id']}", "MGT001")[1]["blocks"])[0]
+        by = {x["currency"]: x for x in mine["reconcile"]["by_currency"]}
+        self.assertEqual((by["AUD"]["counted"], by["AUD"]["difference"]), (charge - 1, -1))
+        self.assertAlmostEqual(by["AUD"]["difference_npr"], -rate)
         summary = call("GET", f"/sales/flights/{leg['id']}/summary", "MGT001")
         if summary[0] == 200:
             self.assertEqual([c["currency"] for c in summary[1]["by_currency"]], ["AUD"])
