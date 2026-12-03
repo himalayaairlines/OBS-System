@@ -856,3 +856,203 @@ def delete_test_data(data: TestDataIn, user: dict = Depends(requires("users"))):
                "flight", None, metadata={"removed": counts, "backup": backup.name})
     return {"removed": counts, "restored_units": restored, "backup": backup.name, "orphans": orphan_tables,
             "from": start, "to": end}
+
+
+# --------------------------------------------------------------------------- #
+# 7.24: the administrator corrects or removes any record, always with remarks
+# --------------------------------------------------------------------------- #
+def _remarks(text):
+    value = " ".join(str(text or "").split())
+    if len(value) < 3:
+        raise HTTPException(status_code=400, detail="Remarks are required: say why.")
+    return value[:500]
+
+
+def _backup(connection, label):
+    from database import DB_PATH as _DB
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = Path(_DB).resolve().parent / f"obs-before-{label}-{stamp}.db"
+    target = sqlite3.connect(str(path))
+    connection.backup(target)
+    target.close()
+    return path.name
+
+
+class FlightEditIn(BaseModel):
+    flight_number: str | None = Field(default=None, max_length=12)
+    flight_date: str | None = None
+    origin: str | None = Field(default=None, max_length=3)
+    destination: str | None = Field(default=None, max_length=3)
+    departure_time: str | None = Field(default=None, max_length=5)
+    aircraft_type: str | None = Field(default=None, max_length=20)
+    aircraft: str | None = Field(default=None, max_length=20)
+    passengers: int | None = Field(default=None, ge=0, le=1000)
+    status: str | None = Field(default=None, pattern="^(OPEN|FLOWN|CLOSED)$")
+    remarks: str
+
+
+@router.put("/admin/flights/{flight_id}")
+def admin_edit_flight(flight_id: int, data: FlightEditIn, user: dict = Depends(requires("users"))):
+    """Correct any field of a flight (sector). Every change is in the audit log."""
+    from security import validate_date
+    import time_bands
+    remarks = _remarks(data.remarks)
+    connection = get_connection()
+    try:
+        before = connection.execute("SELECT * FROM flights WHERE id=?", (flight_id,)).fetchone()
+        if not before:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        changes = {}
+        if data.flight_number is not None and data.flight_number.strip():
+            changes["flight_number"] = data.flight_number.strip().upper()
+        if data.flight_date:
+            changes["flight_date"] = validate_date(data.flight_date, "flight date")
+        for key in ("origin", "destination"):
+            value = getattr(data, key)
+            if value is not None and value.strip():
+                code = value.strip().upper()
+                if not re.fullmatch(r"[A-Z]{3}", code):
+                    raise HTTPException(status_code=400, detail=f"{key.title()} must be a 3-letter airport code.")
+                changes[key] = code
+        if data.departure_time is not None:
+            try:
+                changes["departure_time"] = time_bands.clean_time(data.departure_time)
+            except ValueError as error:
+                raise HTTPException(status_code=400, detail=str(error))
+        for key in ("aircraft_type", "aircraft"):
+            value = getattr(data, key)
+            if value is not None:
+                changes[key] = value.strip().upper() or None
+        if data.passengers is not None:
+            changes["passengers"] = data.passengers
+        if data.status:
+            changes["status"] = data.status
+        changes = {k: v for k, v in changes.items() if before[k] != v}
+        if not changes:
+            raise HTTPException(status_code=400, detail="Nothing changed.")
+        if changes.get("origin", before["origin"]) == changes.get("destination", before["destination"]):
+            raise HTTPException(status_code=400, detail="Origin and destination must be different.")
+        connection.execute(f"UPDATE flights SET {', '.join(f'{k}=?' for k in changes)} WHERE id=?",
+                           [*changes.values(), flight_id])
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "ADMIN", "EDIT_FLIGHT",
+               f"Flight {before['flight_number']} {before['origin']}-{before['destination']} ({before['flight_date']}): "
+               + ", ".join(f"{k} {before[k]} → {v}" for k, v in changes.items()) + f". Remarks: {remarks}",
+               "flight", flight_id, metadata={"before": {k: before[k] for k in changes}, "after": changes, "remarks": remarks})
+    return {"status": "success", "changed": changes}
+
+
+class RemarksIn(BaseModel):
+    remarks: str
+    restore_stock: bool = True
+
+
+@router.post("/admin/flights/{flight_id}/delete")
+def admin_delete_flight(flight_id: int, data: RemarksIn, user: dict = Depends(requires("users"))):
+    """Remove a trip (both legs of a round trip) with everything on it. A copy
+    of the database is saved first; the trolley stock can go back to the warehouse."""
+    remarks = _remarks(data.remarks)
+    from routers.warehouse import move_stock
+    connection = get_connection()
+    try:
+        row = connection.execute("SELECT * FROM flights WHERE id=?", (flight_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        ids = {flight_id}
+        ids |= {r["id"] for r in connection.execute(
+            "SELECT id FROM flights WHERE linked_flight_id=? OR id=(SELECT linked_flight_id FROM flights WHERE id=?)",
+            (flight_id, flight_id)) if r["id"]}
+        ids = sorted(ids)
+        preview = _test_preview(connection, ids)
+        backup = _backup(connection, f"delete-flight-{flight_id}")
+        marks = ",".join("?" * len(ids))
+        restored = 0
+        if data.restore_stock:
+            for r in connection.execute(
+                    f"SELECT product_id, SUM(loaded_quantity - returned_quantity) qty FROM inventory WHERE flight_id IN ({marks}) GROUP BY product_id",
+                    ids).fetchall():
+                qty = int(r["qty"] or 0)
+                if qty > 0:
+                    move_stock(connection, r["product_id"], qty, "FLIGHT_DELETED",
+                               f"Flight {row['flight_number']} {row['flight_date']} deleted: {remarks}", user["employee_id"])
+                    restored += qty
+        connection.execute(f"UPDATE main_inventory_txn SET flight_id=NULL WHERE flight_id IN ({marks})", ids)
+        counts = {}
+        for table in _tables(connection):
+            if table in KEEP_TABLES:
+                continue
+            cols = {r[1] for r in connection.execute(f"PRAGMA table_info('{table}')")}
+            for column in ("flight_id", "root_flight_id"):
+                if column in cols:
+                    _purge(connection, table, column, ids, counts)
+        connection.execute(f"UPDATE flights SET linked_flight_id=NULL WHERE id IN ({marks})", ids)
+        counts["flights"] = connection.execute(f"DELETE FROM flights WHERE id IN ({marks})", ids).rowcount
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+    log_action(user, "ADMIN", "DELETE_FLIGHT",
+               f"Deleted {', '.join(f['flight_number'] + ' ' + f['origin'] + '-' + f['destination'] for f in preview['flight_list'])} "
+               f"({row['flight_date']}) with {preview['sales']} sale(s), NPR {preview['revenue']:,.2f}; "
+               f"{restored} unit(s) back to the warehouse. Remarks: {remarks}. Backup: {backup}.",
+               "flight", flight_id, metadata={"removed": counts, "backup": backup, "remarks": remarks})
+    return {"removed": counts, "restored_units": restored, "backup": backup}
+
+
+@router.post("/admin/flight-reports/{report_id}/delete")
+def admin_delete_report(report_id: int, data: RemarksIn, user: dict = Depends(requires("users"))):
+    """Remove a filed cabin report (and its revisions)."""
+    remarks = _remarks(data.remarks)
+    connection = get_connection()
+    try:
+        row = connection.execute(
+            """SELECT r.*, f.flight_number, f.flight_date, f.origin, f.destination FROM flight_reports r
+               JOIN flights f ON f.id=r.flight_id WHERE r.id=?""", (report_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Report not found.")
+        counts = {}
+        _purge(connection, "flight_reports", "id", [report_id], counts)
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "ADMIN", "DELETE_REPORT",
+               f"Deleted the {row['report_type']} report of {row['flight_number']} {row['origin']}-{row['destination']} "
+               f"({row['flight_date']}), status {row['status']}. Remarks: {remarks}",
+               "flight_report", report_id, metadata={"removed": counts, "remarks": remarks})
+    return {"removed": counts}
+
+
+@router.post("/admin/sales/{order_ref}/delete")
+def admin_delete_sale(order_ref: str, data: RemarksIn, user: dict = Depends(requires("users"))):
+    """Remove a whole sale (every line of the transaction). The stock it took
+    goes back on the trolley while the flight is open."""
+    from security import trip_root
+    remarks = _remarks(data.remarks)
+    connection = get_connection()
+    try:
+        lines = connection.execute("SELECT * FROM sales WHERE order_ref=?", (order_ref,)).fetchall()
+        if not lines:
+            raise HTTPException(status_code=404, detail="Sale not found.")
+        flight = connection.execute("SELECT * FROM flights WHERE id=?", (lines[0]["flight_id"],)).fetchone()
+        root = trip_root(connection, lines[0]["flight_id"])
+        total = sum(float(r["npr_amount"] or 0) for r in lines if r["sale_type"] == "NORMAL")
+        for r in lines:
+            if r["product_id"] and r["sale_type"] in ("NORMAL", "COMPLEMENTARY"):
+                connection.execute(
+                    "UPDATE inventory SET sold_quantity = MAX(0, sold_quantity - ?) WHERE flight_id=? AND product_id=?",
+                    (r["quantity"], root, r["product_id"]))
+        ids = [r["id"] for r in lines]
+        counts = {}
+        _purge(connection, "sales", "id", ids, counts)
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "ADMIN", "DELETE_SALE",
+               f"Deleted sale {order_ref} on {flight['flight_number']} {flight['flight_date']} "
+               f"({len(lines)} line(s), NPR {total:,.2f}, seat {lines[0]['seat_number']}, by {lines[0]['crew_id']}). Remarks: {remarks}",
+               "sale", ids[0], metadata={"order_ref": order_ref, "removed": counts, "remarks": remarks})
+    return {"removed": counts, "revenue_removed": round(total, 2)}

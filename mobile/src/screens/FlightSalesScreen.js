@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
 import { DiversionList } from './CrewScreen';
+import { AdminDelete } from './AdminActions';
 
 import { api } from '../api';
 import { usePaged } from '../paging';
@@ -194,6 +195,7 @@ export default function FlightSalesScreen({ user, online, openCash, focusFlightI
 /* One sector in full                                                  */
 /* ------------------------------------------------------------------ */
 function FlightDetail({ flightId, user, canEdit, online, onBack, openCash }) {
+  const isAdmin = (user?.permissions || []).includes('users');
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState(null);
   const [message, setMessage] = useState(null);
@@ -482,6 +484,11 @@ function FlightDetail({ flightId, user, canEdit, online, onBack, openCash }) {
               )}
               {!!sale.edit_count && (
                 <Button title={history[sale.id] ? 'Hide corrections' : `${sale.edit_count} correction(s)`} tone="ghost" small onPress={() => toggleHistory(sale.id)} />
+              )}
+              {isAdmin && (
+                <AdminDelete title="Delete sale" endpoint={`/admin/sales/${encodeURIComponent(sale.order_ref)}/delete`}
+                  what={`Sale ${sale.order_ref}: every line of this transaction (seat ${sale.seat_number}, ${sale.transaction_currency} ${sale.transaction_currency_amount}). The stock goes back on the trolley.`}
+                  onMessage={setMessage} onDone={() => { sales.reload(); load(); }} />
               )}
             </View>
             {!!history[sale.id] && (

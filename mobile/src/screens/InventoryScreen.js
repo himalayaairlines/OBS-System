@@ -10,6 +10,7 @@ import { usePaged } from '../paging';
 import { confirm } from '../dialog';
 import { COLORS, MONTHS, npr, styles, todayString } from '../theme';
 import SealFields, { placeLabel } from './SealFields';
+import { AdminDelete, AdminEditFlight } from './AdminActions';
 import {
   Banner, Button, CalendarModal, Card, Chip, Field, FrozenTable, KeyValue, Notice, OptionModal,
   PageHeader, Pagination, Pill, SearchBar, SectionTitle, Select,
@@ -46,7 +47,7 @@ export default function InventoryScreen({ user }) {
       </View>
       {message && <Notice message={message} />}
 
-      {tab === 'flights' && <FlightsTab notify={setMessage} />}
+      {tab === 'flights' && <FlightsTab notify={setMessage} user={user} />}
       {tab === 'products' && <ProductsTab notify={setMessage} user={user} />}
       {tab === 'load' && <LoadTab notify={setMessage} />}
       {tab === 'groups' && <GroupsTab notify={setMessage} user={user} />}
@@ -58,7 +59,9 @@ export default function InventoryScreen({ user }) {
 }
 
 /* ------------------------------- flights ------------------------------- */
-function FlightsTab({ notify }) {
+function FlightsTab({ notify, user }) {
+  // 7.24: the administrator edits or removes any flight, with remarks.
+  const isAdmin = (user?.permissions || []).includes('users');
   // Trips accumulate every day, so the list is paged on the server.
   const [tripStatus, setTripStatus] = useState('');
   // 7.24: the same period filter as the Sales page; opens on today.
@@ -278,6 +281,7 @@ function FlightsTab({ notify }) {
                   {' '}{leg.duty_group_size ? `${leg.duty_group_size} crew on board` : 'crew not entered yet'} ·
                   {' '}{leg.aircraft_type || 'aircraft pending'} · PAX {leg.passengers || '—'}
                 </Text>
+                {isAdmin && <AdminEditFlight leg={leg} onMessage={notify} onDone={() => trips.reload()} />}
                 {timeEdit?.id === leg.id ? (
                   <>
                     <TextInput
@@ -297,6 +301,15 @@ function FlightsTab({ notify }) {
                 )}
               </View>
             ))}
+            {isAdmin && (
+              <AdminDelete
+                title={trip.round_trip ? 'Delete trip' : 'Delete flight'}
+                what={`${trip.route} · ${trip.flight_numbers} · ${trip.flight_date}: the ${trip.round_trip ? 'two sectors' : 'flight'} with every sale, load, stock return, form and cash sheet on ${trip.round_trip ? 'them' : 'it'}. What the trolley still holds goes back to the warehouse.`}
+                endpoint={`/admin/flights/${trip.root_id}/delete`}
+                onMessage={notify}
+                onDone={() => trips.reload()}
+              />
+            )}
           </View>
         ))}
         {!trips.items.length && !trips.loading && <Text style={styles.empty}>No trips in this period.</Text>}

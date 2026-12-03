@@ -849,6 +849,38 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((r["cart_status"]["1"]["by"], r["cart_status"]["2"]["by"]), (A, B))
         self.assertEqual(call("POST", "/reconciliations", A, {"flight_id": leg["id"], "cart": 3, "lines": []})[0], 422)
 
+    def test_08k_admin_corrects_and_removes(self):
+        """7.24: the administrator edits a flight, removes a sale, a report and a
+        whole trip, always with remarks, and it is all in the audit log."""
+        (out, back), product, price = self.trip(crew=CREW[:1], days=460)
+        self.open_leg(out)
+        sale = self.offline_sale(CREW[0], out, product, qty=2)
+        body = {"flight_number": "h9999", "departure_time": "6:15", "passengers": 99, "remarks": "Wrong schedule"}
+        self.assertEqual(call("PUT", f"/admin/flights/{out['id']}", "MGT001", body)[0], 403)
+        self.assertEqual(call("PUT", f"/admin/flights/{out['id']}", "ADMIN001", {**body, "remarks": " "})[0], 400)
+        status, r = call("PUT", f"/admin/flights/{out['id']}", "ADMIN001", body)
+        self.assertEqual((status, r["changed"]), (200, {"flight_number": "H9999", "departure_time": "06:15", "passengers": 99}), r)
+        inv = lambda: [i for i in call("GET", f"/inventory/{out['id']}", "INV001")[1] if i["product_id"] == product][0]  # noqa: E731
+        self.assertEqual(inv()["sold_quantity"], 2)
+        status, r = call("POST", f"/admin/sales/{sale['order_ref']}/delete", "ADMIN001", {"remarks": "Test sale"})
+        self.assertEqual(status, 200, r)
+        self.assertEqual(inv()["sold_quantity"], 0)
+        self.assertEqual(call("POST", f"/admin/sales/{sale['order_ref']}/delete", "ADMIN001", {"remarks": "again"})[0], 404)
+        t = REPORT_TYPES[0]
+        status, rep = call("POST", "/flight-reports", CREW[0], {"flight_id": out["id"], "report_type": t, "payload": {}, "submit": False})
+        self.assertEqual(status, 200, rep)
+        self.assertEqual(call("POST", f"/admin/flight-reports/{rep['id']}/delete", "INV001", {"remarks": "dup"})[0], 403)
+        self.assertEqual(call("POST", f"/admin/flight-reports/{rep['id']}/delete", "ADMIN001", {"remarks": "Duplicate form"})[0], 200)
+        stock_before = [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == product][0]["quantity"]
+        status, r = call("POST", f"/admin/flights/{back['id']}/delete", "ADMIN001", {"remarks": "Cancelled flight"})
+        self.assertEqual((status, r["removed"]["flights"], r["restored_units"]), (200, 2, 10), r)
+        stock_after = [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == product][0]["quantity"]
+        self.assertEqual(stock_after - stock_before, 10)
+        logs = call("GET", "/logs?page=1&page_size=50", "MGT001")[1]
+        text = json.dumps(logs)
+        for phrase in ("Wrong schedule", "Test sale", "Duplicate form", "Cancelled flight"):
+            self.assertIn(phrase, text)
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

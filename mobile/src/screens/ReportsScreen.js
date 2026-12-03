@@ -6,6 +6,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import { api, cached, downloadReport, openDocument, readCache, writeCache } from '../api';
+import { AdminDelete } from './AdminActions';
 import FormLibraryCard from './FormLibrary';
 import {
   applyJournalToFlights, applyJournalToSector, buildLocalSector, journalLeg, readJournal, tripAction,
@@ -642,6 +643,11 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
           )}
         />
         {message && <Notice message={message} />}
+        {!!report?.id && !report.local && (user?.permissions || []).includes('users') && (
+          <AdminDelete title="Delete this report" endpoint={`/admin/flight-reports/${report.id}/delete`}
+            what={`${form.title} (${report.status}) of this sector, with its revision history.`}
+            onMessage={setMessage} onDone={() => { closeForm(); loadForms(); }} />
+        )}
 
         <Card>
           <View style={styles.wrap}>
