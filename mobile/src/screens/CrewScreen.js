@@ -68,6 +68,9 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   // 7.21: after the crew list, "Where each crew member works" is asked next;
   // once it is saved (or skipped) the card folds up and the page goes to the top.
   const [placesPending, setPlacesPending] = useState(false);
+  // 7.24: the cart (1 or 2) this phone sells from, kept on the phone per trip.
+  const [trolley, setTrolley] = useState(null);
+  const [trolleyPicker, setTrolleyPicker] = useState(false);
   const scrollRef = useRef(null);
 
   const [flightPicker, setFlightPicker] = useState(false);
@@ -83,6 +86,26 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   const sellableFlights = flights.filter(isSellable);
   const activeFlights = flights.filter((f) => (f.status === 'OPEN' || f.status === 'FLOWN') && !f.trip_completed_at && !f.my_completed_at);
   const flight = flights.find((f) => f.id === flightId) || null;
+  // 7.24: Cart 1 / Cart 2. The trip is "per cart" when Inventory loaded it that way.
+  const cartMode = inventory.some((r) => !!r.carts);
+  const tripKey = flight ? rootOf(flight) : null;
+  useEffect(() => {
+    let live = true;
+    setTrolley(null);
+    if (tripKey) readCacheEntry(`trolley.${tripKey}`).then((e) => { if (live && e?.data) setTrolley(Number(e.data)); }).catch(() => {});
+    return () => { live = false; };
+  }, [tripKey]);
+  async function chooseTrolley(n, fold = true) {
+    if (n !== trolley) setCart({});
+    setTrolley(n);
+    setTrolleyPicker(false);
+    if (tripKey) await writeCache(`trolley.${tripKey}`, n);
+    if (fold) {
+      setInfoTouched(false);
+      setInfoOpen(false);
+      setTimeout(() => scrollRef.current?.scrollTo?.({ y: 0, animated: true }), 50);
+    }
+  }
   const selling = isSellable(flight);
   const [trip, setTrip] = useState(null);
   // An iPad account works the trip Inventory assigned to it: no flight picker (7.11).
@@ -153,15 +176,29 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
       const queued = (await readQueue()).filter((q) => legs.has(q.payload.flight_id) && q.payload.sale_type !== 'CANCELLATION');
       if (queued.length) {
         const used = {};
+        const usedCart = {};   // 7.24: per cart, "productId:cart"
+        const add = (pid, q, c) => {
+          used[pid] = (used[pid] || 0) + q;
+          const k = `${pid}:${c || 1}`;
+          usedCart[k] = (usedCart[k] || 0) + q;
+        };
         queued.forEach((q) => q.payload.lines.forEach((l) => {
-          if (l.product_id) used[l.product_id] = (used[l.product_id] || 0) + l.quantity;
+          if (l.product_id) add(l.product_id, l.quantity, q.payload.cart);
           else if (l.bundle_id) {
             (bundles.find((b) => b.id === l.bundle_id)?.items || []).forEach((item) => {
-              used[item.product_id] = (used[item.product_id] || 0) + item.quantity * l.quantity;
+              add(item.product_id, item.quantity * l.quantity, q.payload.cart);
             });
           }
         }));
-        rows = rows.map((r) => (used[r.product_id] ? { ...r, remaining_quantity: Math.max(0, r.remaining_quantity - used[r.product_id]) } : r));
+        rows = rows.map((r) => {
+          if (!used[r.product_id]) return r;
+          const out = { ...r, remaining_quantity: Math.max(0, r.remaining_quantity - used[r.product_id]) };
+          if (r.carts) {
+            out.carts = Object.fromEntries(Object.entries(r.carts).map(([c, v]) => [c,
+              { ...v, remaining: Math.max(0, Number(v.remaining || 0) - (usedCart[`${r.product_id}:${c}`] || 0)) }]));
+          }
+          return out;
+        });
       }
       // Every leg of the trip starts from the same copy.
       for (const legId of tripLegIds(id)) await writeCache(`inventory.${legId}`, rows);
@@ -227,7 +264,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
 
   // Everything the sector needs before selling. Until it is all there the card
   // stays open; once saved it hides by itself.
-  const infoComplete = !!flight && !!flight.aircraft_type && !!flight.passengers && !!dutyGroup;
+  const infoComplete = !!flight && !!flight.aircraft_type && !!flight.passengers && !!dutyGroup && (!cartMode || !!trolley);
   useEffect(() => { setInfoTouched(false); setPlacesPending(false); }, [flightId]);
   useEffect(() => {
     if (!infoTouched) setInfoOpen(!infoComplete || placesPending);
@@ -235,6 +272,8 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
 
   function finishPlaces() {
     setPlacesPending(false);
+    // 7.24: the cart comes next; the card folds up once it is chosen.
+    if (cartMode && !trolley) { setInfoTouched(false); return; }
     setInfoTouched(false);
     setInfoOpen(false);
     setTimeout(() => scrollRef.current?.scrollTo?.({ y: 0, animated: true }), 50);
@@ -337,9 +376,11 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
   const stockFor = useCallback(
     (productId) => {
       const line = inventory.find((i) => Number(i.product_id) === Number(productId));
+      // 7.24: with two carts, what is left in the cart this phone sells from.
+      if (line?.carts) return trolley ? Math.max(0, Number(line.carts[String(trolley)]?.remaining || 0)) : 0;
       return Math.max(0, Number(line?.remaining_quantity || 0));
     },
-    [inventory],
+    [inventory, trolley],
   );
 
   // Units already committed by the cart, so the same trolley stock is not
@@ -580,6 +621,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
         message: 'Enter the crew working this sector before recording a sale.',
       });
     }
+    if (cartMode && !trolley) return notify({ title: 'Choose your cart', message: 'Choose Cart 1 or Cart 2 in Flight info before selling.' });
     if (!seat.trim()) return notify({ title: 'Seat required', message: 'Choose the passenger seat.' });
     // 7.11: normal sales pay into the sector's pooled commission, so no seller is
     // picked. A combo names who sold it, because that person earns its commission.
@@ -619,6 +661,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
       sale_type: saleType,
       remarks: saleType === 'NORMAL' ? null : remarks.trim(),
       transaction_time: new Date().toISOString(),
+      cart: cartMode ? trolley : null,
     };
 
     setBusy(true);
@@ -645,7 +688,13 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
     if (saleType !== 'CANCELLATION') {
       const reduced = inventory.map((row) => {
         const used = committed[row.product_id] || 0;
-        return used ? { ...row, remaining_quantity: row.remaining_quantity - used } : row;
+        if (!used) return row;
+        const out = { ...row, remaining_quantity: row.remaining_quantity - used };
+        if (row.carts && trolley) {
+          const k = String(trolley);
+          out.carts = { ...row.carts, [k]: { ...row.carts[k], remaining: Number(row.carts[k]?.remaining || 0) - used } };
+        }
+        return out;
       });
       setInventory(reduced);
       for (const legId of tripLegIds(flight.id)) await writeCache(`inventory.${legId}`, reduced);
@@ -982,6 +1031,18 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
               onSaved={(g) => { setDutyGroup(g); finishPlaces(); }}
               onSkip={placesPending ? finishPlaces : null} />
           )}
+          {!!dutyGroup && !amending && cartMode && !placesPending && (
+            <View style={{ marginBottom: 10, padding: 12, borderRadius: 10, borderWidth: 2, borderColor: trolley ? COLORS.border : COLORS.primary }}>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>Which cart do you sell from?</Text>
+              <Text style={[styles.mono, { marginBottom: 6 }]}>Both carts are on this phone, also offline. You can change it any time.</Text>
+              <View style={[styles.row, { gap: 8 }]}>
+                {[1, 2].map((n) => (
+                  <Button key={n} title={`Cart ${n}${trolley === n ? ' \u2713' : ''}`} tone={trolley === n ? 'primary' : 'secondary'}
+                    style={{ flex: 1 }} onPress={() => chooseTrolley(n)} />
+                ))}
+              </View>
+            </View>
+          )}
 
           {!dutyGroup && (
             <Button
@@ -1085,6 +1146,10 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
               description={`Sold-out items are hidden. Prices in NPR${currency !== 'NPR' ? `, charged in ${currency}` : ''}.`}
               right={<Pill label={`${sellable.length} available`} tone="info" />}
             />
+            {cartMode && (
+              <Select label="Selling from" valueLabel={trolley ? `Cart ${trolley}` : null} placeholder="Choose Cart 1 or Cart 2"
+                onPress={() => setTrolleyPicker(true)} />
+            )}
             <SearchBar value={search} onChangeText={setSearch} placeholder="Search product…" />
             <View style={styles.tileGrid}>
               {sellable.map((entry) => (
@@ -1186,6 +1251,17 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
         <Banner tone="warning" message="Enter the PAX load above before recording any sale." />
       )}
 
+      <OptionModal
+        visible={trolleyPicker}
+        title="Which cart do you sell from?"
+        options={[1, 2].map((n) => {
+          const left = inventory.reduce((t, r) => t + Math.max(0, Number(r.carts?.[String(n)]?.remaining || 0)), 0);
+          return { value: n, label: `Cart ${n}`, sub: `${left} unit(s) left` };
+        })}
+        selectedValue={trolley}
+        onSelect={(n) => chooseTrolley(n, false)}
+        onClose={() => setTrolleyPicker(false)}
+      />
       <OptionModal
         visible={dutyPicker}
         title={dutyMode === 'amend'

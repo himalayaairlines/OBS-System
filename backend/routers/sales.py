@@ -80,6 +80,8 @@ class SaleTransaction(BaseModel):
     # it (the NPR price converted and rounded UP to a whole unit). Kept as the
     # cash actually collected; worked out here when the phone does not send it.
     payment_amount: float | None = Field(default=None, ge=0, le=10_000_000)
+    # 7.24: the cart (1 or 2) the crew member sold from.
+    cart: int | None = Field(default=None, ge=1, le=2)
 
 
 class SyncRequest(BaseModel):
@@ -404,14 +406,14 @@ def _record(connection, transaction: SaleTransaction, user: dict, replay: bool =
                 product_id,bundle_id,crew_id,
                 seat_number,quantity,unit_price,payment_method,transaction_time,
                 transaction_currency,exchange_rate_to_npr,transaction_currency_amount,
-                npr_amount,sale_type,remarks)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                npr_amount,sale_type,remarks,cart)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 f"{transaction.order_ref}-{index + 1}", transaction.order_ref,
                 transaction.flight_id, duty_group["id"], seller["id"] if seller else None, line["product_id"],
                 line["bundle_id"], user["employee_id"], seat, line["quantity"],
                 line["unit_price"], transaction.payment_method, transaction.transaction_time,
-                currency, rate, line_amounts[index], npr_amount, sale_type, remarks,
+                currency, rate, line_amounts[index], npr_amount, sale_type, remarks, transaction.cart,
             ),
         ).lastrowid)
 

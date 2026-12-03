@@ -289,6 +289,14 @@ function LoadTab({ notify }) {
   const [plan, setPlan] = useState(null);
   // 7.21: the warehouse seal number of each case on the trolley, case 1 first.
   const [seals, setSeals] = useState(['', '', '']);
+  // 7.24: the trip has two carts, loaded separately.
+  const [cartNo, setCartNo] = useState(1);
+  const cartLoaded = (row, n) => (row ? (row.carts ? Number(row.carts[String(n)]?.loaded || 0) : (n === 1 ? Number(row.loaded_quantity || 0) : 0)) : 0);
+  const fillLines = (rows, n) => {
+    const initial = {};
+    rows.forEach((row) => { initial[row.product_id] = String(cartLoaded(row, n)); });
+    setLines(initial);
+  };
 
   useEffect(() => {
     (async () => {
@@ -310,9 +318,8 @@ function LoadTab({ notify }) {
     (async () => {
       const rows = await api(`/inventory/${flightId}`);
       setInventory(rows);
-      const initial = {};
-      rows.forEach((row) => { initial[row.product_id] = String(row.loaded_quantity); });
-      setLines(initial);
+      setCartNo(1);
+      fillLines(rows, 1);
       try { setPlan(await api(`/stock-plan/${flightId}`)); } catch { setPlan(null); }
       try {
         const sealed = await api(`/seals/${flightId}`);
@@ -359,6 +366,7 @@ function LoadTab({ notify }) {
         method: 'POST',
         body: {
           flight_id: flightId,
+          cart: cartNo,
           lines: stock.map((item) => ({
             product_id: item.product_id,
             loaded_quantity: Number(lines[item.product_id] || 0),
@@ -368,9 +376,10 @@ function LoadTab({ notify }) {
         },
       });
       setInventory(rows);
+      fillLines(rows, cartNo);
       setStock(await api('/main-inventory'));
       const sealText = seals.map((x, i) => (x.trim() ? `${placeLabel(i + 1)} ${x.trim()}` : '')).filter(Boolean);
-      notify({ tone: 'success', text: `Trolley loaded. Main inventory has been adjusted automatically.${sealText.length ? ` Warehouse seals saved with ${trip ? trip.route : 'the trip'}: ${sealText.join(' · ')}.` : ''}` });
+      notify({ tone: 'success', text: `Cart ${cartNo} loaded. Main inventory has been adjusted automatically.${sealText.length ? ` Warehouse seals saved with ${trip ? trip.route : 'the trip'}: ${sealText.join(' · ')}.` : ''}` });
     } catch (error) {
       notify({ tone: 'danger', text: error.message });
     }
@@ -397,6 +406,25 @@ function LoadTab({ notify }) {
             <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>Warehouse seals (OBS team)</Text>
             <Text style={[styles.mono, { marginBottom: 4 }]}>Saved with the load, against this flight and destination. The crew enter their closing seals at the end of the trip.</Text>
             <SealFields values={seals} onChange={setSeals} placeholder="e.g. 154636, 154637" labelPrefix="Warehouse seal" />
+          </View>
+        )}
+        {!!flightId && (
+          <View style={{ padding: 12, borderRadius: 10, borderWidth: 2, borderColor: COLORS.primary, marginBottom: 10 }}>
+            <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text, marginBottom: 6 }}>Which cart are you loading?</Text>
+            <View style={styles.wrap}>
+              {[1, 2].map((n) => {
+                const units = inventory.reduce((t, r) => t + cartLoaded(r, n), 0);
+                return <Chip key={n} label={`Cart ${n}${units ? ` · ${units} units` : ''}`} active={cartNo === n} onPress={() => { setCartNo(n); fillLines(inventory, n); }} />;
+              })}
+            </View>
+            <Text style={[styles.mono, { marginTop: 4 }]}>
+              The quantities below are for Cart {cartNo} only. Save, then choose the other cart and load it. The crew pick the cart they sell from on their phone.
+            </Text>
+            {inventory.some((r) => !r.carts && Number(r.loaded_quantity) > 0) && (
+              <Text style={[styles.mono, { color: COLORS.warning, marginTop: 4 }]}>
+                This trip was loaded as one trolley before carts were used. Its quantities are shown as Cart 1; saving each cart replaces it.
+              </Text>
+            )}
           </View>
         )}
         {trip?.round_trip && (
@@ -426,7 +454,7 @@ function LoadTab({ notify }) {
           .map((item) => {
           const onBoard = inventory.find((i) => i.product_id === item.product_id);
           const value = lines[item.product_id] ?? '0';
-          const delta = Number(value || 0) - Number(onBoard?.loaded_quantity || 0);
+          const delta = Number(value || 0) - cartLoaded(onBoard, cartNo);
           return (
             <View key={item.product_id} style={styles.listRow}>
               <View style={styles.rowBetween}>
@@ -441,6 +469,7 @@ function LoadTab({ notify }) {
               </View>
               <Text style={styles.mono}>
                 Warehouse {item.quantity} {item.unit} · {npr(item.selling_price)}
+                {onBoard?.carts ? ` · Cart 1 ${cartLoaded(onBoard, 1)} · Cart 2 ${cartLoaded(onBoard, 2)}` : ''}
                 {onBoard ? ` · sold ${onBoard.sold_quantity}` : ''}
               </Text>
               {!!planFor(item.product_id)?.recommended && (

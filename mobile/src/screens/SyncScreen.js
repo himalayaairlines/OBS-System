@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import SealFields from './SealFields';
+import CartReturns from './CartReturns';
 
 import {
   api, editQueuedSale, readCache, readQueue, readReconQueue, readRejected, withQueueLock, writeCache,
@@ -167,7 +168,11 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
         submitted_devices: trip.stock_return_at ? [user.employee_id] : [], waiting_for: [],
         my_submitted: !!(trip.stock_return_at || trip.return_by_other_at), submitted: false,
         by_other: !!trip.return_by_other_at && !trip.stock_return_at,
+        // 7.24: the carts, as this phone last saw them.
+        carts: [1, 2].filter((n) => inventory.some((row) => Number(row.carts?.[String(n)]?.loaded || 0) > 0)),
+        cart_status: {},
         items: inventory.map((row) => ({
+          carts: row.carts || {},
           product_id: row.product_id, product_name: row.product_name, loaded_quantity: row.loaded_quantity,
           sold_quantity: Math.max(0, (row.loaded_quantity || 0) - (row.remaining_quantity || 0)),
           expected_remaining: Math.max(0, row.remaining_quantity || 0),
@@ -964,6 +969,7 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
               />
             )}
 
+            {!(trip.carts || []).length && (<>
             <View style={[styles.rowBetween, { marginBottom: 4 }]}>
               <Text style={[styles.label, { flex: 2, marginBottom: 0 }]}>Product</Text>
               <Text style={[styles.label, { width: 48, textAlign: 'right', marginBottom: 0 }]}>Loaded</Text>
@@ -1015,6 +1021,7 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 </View>
               );
             })}
+            </>)}
             <View style={styles.divider} />
 
             <Text style={[styles.label, { marginBottom: 2 }]}>Crew closing seals</Text>
@@ -1037,6 +1044,17 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 onPress={() => saveSeals(trip)} />
             )}
 
+            {(trip.carts || []).length ? (
+              <CartReturns
+                trip={trip}
+                online={online}
+                user={user}
+                extra={() => ({ seals: Object.fromEntries((sealTyped[trip.flight_id] || [])
+                  .map((v, idx) => [String(idx + 1), String(v || '').trim()]).filter(([, v]) => v)) })}
+                onMessage={setMessage}
+                onChanged={() => { refreshLocal(); onQueueChange?.(); loadPending(); }}
+              />
+            ) : (<>
             <Field
               label="Remarks (optional)"
               value={countRemarks[trip.flight_id] || ''}
@@ -1073,11 +1091,14 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 )}
               </>
             )}
+            </>)}
+            {!(trip.carts || []).length && (
             <Text style={[styles.mono, { marginTop: 6 }]}>
               The Expected column is what the system works out from the load and every sale on the
               trip. Type what is actually in the trolley. Anything that differs is flagged for the
               Inventory.
             </Text>
+            )}
           </Card>
           );
         }) : (

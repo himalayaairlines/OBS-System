@@ -1064,7 +1064,8 @@ function ReturnDetail({ recon, canAdjust, onChanged, onMessage }) {
   const [editing, setEditing] = useState(null);     // product_id
   const [value, setValue] = useState('');
   const [remarks, setRemarks] = useState('');
-  const devices = recon.devices || [];
+  // 7.24: a trip loaded per cart is counted per cart (CART1, CART2) and added up.
+  const devices = (recon.carts || []).length ? recon.carts.map((c) => `CART${c}`) : (recon.devices || []);
 
   async function save(item) {
     if (!remarks.trim()) return onMessage({ tone: 'danger', text: 'Remarks are mandatory when correcting a return.' });
@@ -1088,6 +1089,14 @@ function ReturnDetail({ recon, canAdjust, onChanged, onMessage }) {
       <Text style={[styles.mono, { marginTop: 2 }]}>
         {(recon.legs || []).map((l) => `${l.flight_number} ${l.origin}\u2192${l.destination}`).join('  |  ')}
       </Text>
+      {(recon.carts || []).map((c) => {
+        const st = recon.cart_status?.[String(c)] || {};
+        return (
+          <Text key={`cart${c}`} style={styles.mono}>
+            Cart {c}: {st.submitted ? `counted by ${st.by}` : 'not counted yet'}{st.remarks ? ` \u00b7 remarks: ${st.remarks}` : ''}
+          </Text>
+        );
+      })}
       {Object.entries(recon.device_sectors || {}).map(([device, sectors]) => (
         <Text key={device} style={styles.mono}>
           iPad {device}: {sectors.join(', ')}{(recon.submitted_devices || []).includes(device) ? ' \u00b7 declared' : ' \u00b7 not declared'}
@@ -1097,7 +1106,7 @@ function ReturnDetail({ recon, canAdjust, onChanged, onMessage }) {
       <View style={[styles.rowBetween, { paddingVertical: 6, marginTop: 6, borderBottomWidth: 1, borderBottomColor: COLORS.border }]}>
         <Text style={[styles.mono, { flex: 2 }]}>Product</Text>
         <Text style={[styles.mono, { width: 60, textAlign: 'right' }]}>Expected</Text>
-        {devices.map((d) => <Text key={d} style={[styles.mono, { width: 64, textAlign: 'right' }]} numberOfLines={1}>{d}</Text>)}
+        {devices.map((d) => <Text key={d} style={[styles.mono, { width: 64, textAlign: 'right' }]} numberOfLines={1}>{d.startsWith('CART') ? `Cart ${d.slice(4)}` : d}</Text>)}
         <Text style={[styles.mono, { width: 56, textAlign: 'right' }]}>Total</Text>
         <Text style={[styles.mono, { width: 56, textAlign: 'right' }]}>Diff</Text>
       </View>

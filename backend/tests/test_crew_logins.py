@@ -145,10 +145,10 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual(status, 200, group)
         return group
 
-    def offline_sale(self, who, leg, product, qty=1, currency="NPR", amount=None, seat="12A"):
+    def offline_sale(self, who, leg, product, qty=1, currency="NPR", amount=None, seat="12A", cart=None):
         CrewSystemTests.seq += 1
         tx = {"order_ref": f"OFF-{who}-{leg['id']}-{CrewSystemTests.seq:04d}", "flight_id": leg["id"],
-              "seat_number": seat, "lines": [{"product_id": product, "quantity": qty}],
+              "seat_number": seat, "lines": [{"product_id": product, "quantity": qty}], "cart": cart,
               "payment_currency": currency, "transaction_time": f"{date.today().isoformat()}T10:00:00"}
         if amount is not None:
             tx["payment_amount"] = amount
@@ -800,6 +800,43 @@ class CrewSystemTests(unittest.TestCase):
         self.assertIn(f"{year + 1}{month[4:]}", filled["filled"])
         nxt = [m for m in filled["months"] if m["month"] == f"{year + 1}{month[4:]}"][0]
         self.assertAlmostEqual(nxt["budget"]["revenue"], round(3 * price * 1.1, 2))
+
+    def test_08j_two_carts(self):
+        """7.24: Cart 1 and Cart 2 loaded separately, sold from separately and
+        returned separately; the trip is the two added up."""
+        A, B = CREW[0], CREW[1]
+        (leg,), product, price = self.trip("ONE_WAY", loaded=0, crew=[A, B], days=450)
+        load = lambda cart, q: call("POST", "/inventory/load", "INV001", {"flight_id": leg["id"], "cart": cart,  # noqa: E731
+                                                                          "lines": [{"product_id": product, "loaded_quantity": q}]})
+        self.assertEqual(load(1, 10)[0], 200)
+        status, rows = load(2, 6)
+        self.assertEqual(status, 200, rows)
+        row = [r for r in rows if r["product_id"] == product][0]
+        self.assertEqual((row["loaded_quantity"], row["carts"]["1"]["loaded"], row["carts"]["2"]["loaded"]), (16, 10, 6))
+        self.assertEqual(call("POST", "/inventory/load", "INV001", {"flight_id": leg["id"], "lines": [{"product_id": product, "loaded_quantity": 3}]})[0], 400)
+        self.open_leg(leg)
+        self.offline_sale(A, leg, product, qty=2, cart=1)
+        self.offline_sale(B, leg, product, qty=1, cart=2)
+        self.offline_sale(B, leg, product, qty=1)          # an older app: counts against Cart 1
+        carts = [r for r in call("GET", f"/inventory/{leg['id']}", A)[1] if r["product_id"] == product][0]["carts"]
+        self.assertEqual((carts["1"]["remaining"], carts["2"]["remaining"]), (7, 5))
+        self.assertEqual(load(2, 0)[0], 400)                # 1 already sold from Cart 2
+        for who in (A, B):
+            self.assertEqual(call("PUT", f"/flights/{leg['id']}/finish", who)[0], 200)
+        pend = [p for p in call("GET", "/reconciliations/pending", A)[1] if p["flight_id"] == leg["id"]][0]
+        self.assertEqual((pend["carts"], pend["waiting_for"]), ([1, 2], ["Cart 1", "Cart 2"]))
+        self.assertEqual(call("POST", "/reconciliations", A, {"flight_id": leg["id"], "lines": []})[0], 400)
+        status, r = call("POST", "/reconciliations", A, {"flight_id": leg["id"], "cart": 1, "lines": [{"product_id": product, "declared_remaining": 7}]})
+        self.assertEqual((status, r["status"], r["waiting_for"]), (200, "WAITING", ["Cart 2"]), r)
+        # B counted Cart 1 differently on another phone: A's stands, B's is a difference.
+        status, r = call("POST", "/reconciliations", B, {"flight_id": leg["id"], "cart": 1, "lines": [{"product_id": product, "declared_remaining": 6}]})
+        self.assertEqual((status, r.get("conflict")), (200, True), r)
+        status, r = call("POST", "/reconciliations", B, {"flight_id": leg["id"], "cart": 2, "lines": [{"product_id": product, "declared_remaining": 4}]})
+        self.assertEqual((status, r["status"]), (200, "PENDING"), r)
+        item = [i for i in r["items"] if i["product_id"] == product][0]
+        self.assertEqual((item["expected_remaining"], item["declared_remaining"], item["by_device"]), (12, 11, {"CART1": 7, "CART2": 4}))
+        self.assertEqual((r["cart_status"]["1"]["by"], r["cart_status"]["2"]["by"]), (A, B))
+        self.assertEqual(call("POST", "/reconciliations", A, {"flight_id": leg["id"], "cart": 3, "lines": []})[0], 422)
 
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year

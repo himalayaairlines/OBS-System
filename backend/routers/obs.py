@@ -10,6 +10,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+import carts as cart_book
 import seals as seal_book
 import trip_flow
 from database import CREW_ROLES, get_connection
@@ -33,6 +34,8 @@ class LoadRequest(BaseModel):
     flight_id: int
     lines: list[LoadLine]
     remarks: str | None = None
+    # 7.24: which cart these quantities are for (1 or 2); None = the whole trolley.
+    cart: int | None = Field(default=None, ge=1, le=2)
     # 7.21: the warehouse seal number of each case, case 1 first. None = unchanged.
     seals: list[str | None] | None = Field(default=None, max_length=seal_book.MAX_CASES)
 
@@ -60,6 +63,8 @@ class ReconSubmit(BaseModel):
     remarks: str | None = None
     # 7.21: crew closing seal numbers, {case_no: seal}; one crew member types them.
     seals: dict[str, str | None] = {}
+    # 7.24: the count of one cart (1 or 2); the trip's return is the carts added up.
+    cart: int | None = Field(default=None, ge=1, le=2)
 
 
 class ReconAdjust(BaseModel):
@@ -84,12 +89,17 @@ def _inventory_rows(connection, flight_id):
         (flight_id,),
     ).fetchall()
     result = []
+    # 7.24: Cart 1 and Cart 2, when the trip was loaded per cart.
+    per_cart = cart_book.cart_stock(connection, flight_id, trip_legs(connection, flight_id))
     for row in rows:
         item = dict(row)
         item["remaining_quantity"] = (
             item["loaded_quantity"] - item["sold_quantity"]
             - item["returned_quantity"] - item["wasted_quantity"]
         )
+        if per_cart:
+            item["carts"] = {str(c): v for c, v in per_cart.get(item["product_id"], {}).items()} or \
+                {str(c): {"loaded": 0, "sold": 0, "remaining": 0} for c in cart_book.CARTS}
         result.append(item)
     return result
 
@@ -119,7 +129,28 @@ def load_flight(data: LoadRequest, user: dict = Depends(requires("inventory"))):
             raise HTTPException(status_code=400, detail="This flight is closed and cannot be reloaded.")
 
         changes = []
-        for line in data.lines:
+        if data.cart is None and cart_book.loaded_carts(connection, root_id):
+            raise HTTPException(status_code=400, detail="This trip is loaded per cart: choose Cart 1 or Cart 2.")
+        lines = data.lines
+        if data.cart is not None:
+            # 7.24: the quantities are this cart's; the trolley total is both carts.
+            per_cart = cart_book.cart_stock(connection, root_id, trip_legs(connection, root_id))
+            total_lines = []
+            for line in data.lines:
+                cell = per_cart.get(line.product_id, {}).get(data.cart, {"sold": 0})
+                if line.loaded_quantity < cell.get("sold", 0):
+                    name = connection.execute("SELECT product_name FROM products WHERE id=?", (line.product_id,)).fetchone()
+                    raise HTTPException(status_code=400, detail=f"{name['product_name'] if name else 'Product'}: "
+                                        f"{cell['sold']} already sold from Cart {data.cart}, so its load cannot drop below that.")
+                other = sum(int(v.get("loaded", 0)) for c, v in per_cart.get(line.product_id, {}).items() if c != data.cart)
+                connection.execute(
+                    """INSERT INTO cart_loads(flight_id,cart,product_id,loaded_quantity,updated_by,updated_at) VALUES (?,?,?,?,?,?)
+                       ON CONFLICT(flight_id,cart,product_id) DO UPDATE SET loaded_quantity=excluded.loaded_quantity,
+                       updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+                    (root_id, data.cart, line.product_id, line.loaded_quantity, user["employee_id"], now_iso()))
+                total_lines.append(LoadLine(product_id=line.product_id, loaded_quantity=other + line.loaded_quantity))
+            lines = total_lines
+        for line in lines:
             product = connection.execute(
                 "SELECT * FROM products WHERE id=? AND active=1", (line.product_id,)
             ).fetchone()
@@ -175,11 +206,12 @@ def load_flight(data: LoadRequest, user: dict = Depends(requires("inventory"))):
         log_action(user, "OBS INVENTORY", "WAREHOUSE_SEAL",
                    f"Warehouse seal for {flight['flight_number']} ({flight['flight_date']}): {seal_text or 'cleared'}.",
                    "flight", root_id)
-    if changes:
-        summary = ", ".join(f"{name} {delta:+d}" for name, delta in changes)
+    if changes or data.cart:
+        summary = ", ".join(f"{name} {delta:+d}" for name, delta in changes) or "no change to the trolley total"
         log_action(user, "OBS INVENTORY", "LOAD_FLIGHT",
-                   f"Loaded {flight['flight_number']} ({flight['flight_date']}): {summary}.",
-                   "flight", data.flight_id, metadata={"remarks": data.remarks})
+                   f"Loaded {flight['flight_number']} ({flight['flight_date']})"
+                   + (f", Cart {data.cart}: " + ", ".join(f"product {l.product_id} = {l.loaded_quantity}" for l in data.lines) + ". Trolley " if data.cart else ": ")
+                   + f"{summary}.", "flight", data.flight_id, metadata={"remarks": data.remarks, "cart": data.cart})
     return result
 
 
@@ -311,6 +343,18 @@ def _recon(connection, recon_id=None, flight_id=None):
             "override_remarks": override["override_remarks"] if override else None,
             "by_device": by_device.get(line["product_id"], {}),
         })
+    # 7.24: the carts of the trip and who counted each.
+    recon["carts"] = cart_book.loaded_carts(connection, root_id)
+    recon["cart_status"] = {
+        str(c): ({"submitted": True, "by": device_rows[f"CART{c}"].get("submitted_by"), "at": device_rows[f"CART{c}"].get("submitted_at"),
+                  "remarks": device_rows[f"CART{c}"].get("remarks")}
+                 if f"CART{c}" in device_rows else {"submitted": False})
+        for c in recon["carts"]}
+    if recon["carts"]:
+        recon["waiting_for"] = [f"Cart {c}" for c in recon["carts"] if f"CART{c}" not in device_rows]
+        stock = {line["product_id"]: line.get("carts") or {} for line in _inventory_rows(connection, root_id)}
+        for item in items:
+            item["carts"] = stock.get(item["product_id"], {})
     recon["items"] = items
     recon["total_expected"] = sum(i["expected_remaining"] for i in items)
     recon["total_declared"] = sum(i["declared_remaining"] for i in items)
@@ -432,6 +476,7 @@ def _pending_entry(connection, root_id, user):
                 "variance": 0,
                 "counted": False,
                 "overridden": False,
+                "carts": line.get("carts") or {},
             }
             for line in _inventory_rows(connection, root_id)
         ]
@@ -454,8 +499,13 @@ def _pending_entry(connection, root_id, user):
             "total_variance": 0,
             "has_variance": False,
         }
+        recon["carts"] = cart_book.loaded_carts(connection, root_id)
+        recon["cart_status"] = {str(c): {"submitted": False} for c in recon["carts"]}
+        if recon["carts"]:
+            recon["waiting_for"] = [f"Cart {c}" for c in recon["carts"]]
 
     recon["seals"] = seal_book.seals_for(connection, root_id)
+    recon["my_carts"] = [int(c) for c, st in (recon.get("cart_status") or {}).items() if st.get("by") == user["employee_id"]]
     recon["submitted"] = recon["status"] not in ("NOT_SUBMITTED", "WAITING")
     recon["my_submitted"] = user["employee_id"] in recon.get("submitted_devices", [])
     # 7.18: every phone sells from the same trolley. Once their sales are on
@@ -545,7 +595,34 @@ def submit_reconciliation(
         is_device = user["employee_id"] in devices
         device = user["employee_id"] if is_device else "*"
         same_submitter = False
-        if is_device and user["role"] == "crew":
+        carts_loaded = cart_book.loaded_carts(connection, root_id)
+        if data.cart is not None:
+            # 7.24: one count per cart, by whichever crew member counted it.
+            if data.cart not in carts_loaded:
+                raise HTTPException(status_code=400, detail=f"Cart {data.cart} was not loaded on this trip.")
+            device = f"CART{data.cart}"
+            mine_row = connection.execute(
+                "SELECT * FROM stock_return_devices WHERE reconciliation_id=? AND device=?",
+                (header["id"], device)).fetchone() if header else None
+            if mine_row and header["status"] in ("PENDING", "WAITING") and mine_row["submitted_by"] \
+                    and mine_row["submitted_by"] != user["employee_id"] and "reconcile_approve" not in permissions_for(user["role"]):
+                current = _recon(connection, recon_id=header["id"])
+                theirs = {i["product_id"]: int(i["by_device"].get(device, 0)) for i in current["items"]}
+                typed = {line.product_id: line.declared_remaining for line in data.lines}
+                mine = {pid: int(typed.get(pid, theirs[pid] if not typed else 0)) for pid in theirs}
+                if mine != theirs:
+                    names = {i["product_id"]: i["product_name"] for i in current["items"]}
+                    text = lambda v: ", ".join(f"{names[p]} {q}" for p, q in v.items() if q) or "nothing left"  # noqa: E731
+                    trip_flow.record_conflict(connection, root_id, user["employee_id"], f"stock_return_cart{data.cart}",
+                                              text(theirs), mine_row["submitted_by"], text(mine), now_iso())
+                    connection.commit()
+                    current["conflict"] = True
+                current["my_submitted"] = True
+                return current
+            same_submitter = bool(mine_row) or "reconcile_approve" in permissions_for(user["role"])
+        elif is_device and user["role"] == "crew" and carts_loaded:
+            raise HTTPException(status_code=400, detail="This trip has two carts: submit the return of each cart.")
+        elif is_device and user["role"] == "crew":
             # 7.18: one trolley, one count. Whichever crew member counts it
             # submits the return for the trip ("*"). A second, different count
             # from another phone is kept as a difference for Management; the
@@ -595,6 +672,15 @@ def submit_reconciliation(
         expected_by_product = {
             line["product_id"]: line for line in _inventory_rows(connection, root_id)
         }
+        if data.cart is not None:
+            per_cart = cart_book.cart_stock(connection, root_id, trip_legs(connection, root_id))
+            for pid, line in expected_by_product.items():
+                line = dict(line)
+                line["remaining_quantity"] = max(0, int(per_cart.get(pid, {}).get(data.cart, {}).get("remaining", 0)))
+                expected_by_product[pid] = line
+            # A count for the whole trolley is replaced by the per-cart counts.
+            connection.execute("DELETE FROM stock_return_device_items WHERE reconciliation_id=? AND device NOT LIKE 'CART%'", (recon_id,))
+            connection.execute("DELETE FROM stock_return_devices WHERE reconciliation_id=? AND device NOT LIKE 'CART%'", (recon_id,))
         # This device's own lines. No lines at all = confirm the system figure
         # less what the other device(s) already declared.
         others = {}
@@ -602,16 +688,18 @@ def submit_reconciliation(
                 "SELECT device, product_id, declared_remaining FROM stock_return_device_items "
                 "WHERE reconciliation_id=? AND device<>?", (recon_id, device)):
             others[r["product_id"]] = others.get(r["product_id"], 0) + int(r["declared_remaining"])
-        if device == "*":
+        if data.cart is not None:
+            others = {}
+        elif device == "*":
             others = {}
             connection.execute("DELETE FROM stock_return_device_items WHERE reconciliation_id=?", (recon_id,))
             connection.execute("DELETE FROM stock_return_devices WHERE reconciliation_id=?", (recon_id,))
         typed = {line.product_id: line.declared_remaining for line in data.lines}
         connection.execute(
-            """INSERT INTO stock_return_devices(reconciliation_id,device,submitted_at,remarks) VALUES (?,?,?,?)
+            """INSERT INTO stock_return_devices(reconciliation_id,device,submitted_at,remarks,submitted_by) VALUES (?,?,?,?,?)
                ON CONFLICT(reconciliation_id,device) DO UPDATE SET submitted_at=excluded.submitted_at,
-               remarks=excluded.remarks""",
-            (recon_id, device, now, (data.remarks or "").strip() or None))
+               remarks=excluded.remarks, submitted_by=excluded.submitted_by""",
+            (recon_id, device, now, (data.remarks or "").strip() or None, user["employee_id"]))
         for product_id, line in expected_by_product.items():
             expected = line["remaining_quantity"]
             mine = typed.get(product_id, max(0, expected - others.get(product_id, 0)) if not typed else 0)
@@ -625,7 +713,10 @@ def submit_reconciliation(
         submitted = {r["device"] for r in connection.execute(
             "SELECT device FROM stock_return_devices WHERE reconciliation_id=?", (recon_id,))}
         required = _trip_devices(connection, root_id, required=True)
-        complete = "*" in submitted or (bool(required) and all(d in submitted for d in required))
+        if data.cart is not None:
+            complete = all(f"CART{c}" in submitted for c in carts_loaded)
+        else:
+            complete = "*" in submitted or (bool(required) and all(d in submitted for d in required))
         connection.execute(
             """UPDATE reconciliations SET status=?, submitted_by=?, submitted_at=?, review_remarks=NULL WHERE id=?""",
             ("PENDING" if complete else "WAITING", user["employee_id"], now, recon_id))
@@ -634,6 +725,15 @@ def submit_reconciliation(
                 "SELECT product_id, SUM(declared_remaining) q FROM stock_return_device_items "
                 "WHERE reconciliation_id=? GROUP BY product_id", (recon_id,)):
             totals[r["product_id"]] = int(r["q"] or 0)
+        if data.cart is not None:
+            expected_by_product = {line["product_id"]: line for line in _inventory_rows(connection, root_id)}
+            if not complete:
+                # Until every cart is in, a cart not yet counted stands at the system figure.
+                per_cart = cart_book.cart_stock(connection, root_id, trip_legs(connection, root_id))
+                for c in carts_loaded:
+                    if f"CART{c}" not in submitted:
+                        for pid in expected_by_product:
+                            totals[pid] = totals.get(pid, 0) + max(0, int(per_cart.get(pid, {}).get(c, {}).get("remaining", 0)))
         for product_id, line in expected_by_product.items():
             expected = line["remaining_quantity"]
             declared = totals.get(product_id, expected)
