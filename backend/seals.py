@@ -69,13 +69,17 @@ def seals_for(connection, root_id):
     return rows
 
 
-def save_warehouse(connection, root_id, seals, who):
+def save_warehouse(connection, root_id, seals, who, keep_none=False):
     """Replace the warehouse seal numbers; `seals` is in case order (case 1 first).
 
     Returns True when anything changed. A case that already has a crew closing
     seal is kept even if its warehouse number is removed.
     """
     initialize_seals(connection)
+    if keep_none:
+        # 7.24: null = leave that place as it is (the Load tab sends only the pouch and extras).
+        current = {r["case_no"]: r["warehouse_seal"] for r in seals_for(connection, root_id)}
+        seals = [current.get(i + 1) if v is None else v for i, v in enumerate(seals or [])]
     values = [clean(s) for s in (seals or [])][:MAX_CASES]
     while values and values[-1] is None:
         values.pop()

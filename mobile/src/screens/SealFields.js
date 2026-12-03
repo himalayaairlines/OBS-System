@@ -28,7 +28,7 @@ export function sealNumbers(text) {
  * One row per place: label, what is already there (`known`, optional) and an
  * input. `values` is indexed by place (0 = FWD). `known[i]` = { numbers, by }.
  */
-export default function SealFields({ values, onChange, known = [], placeholder = 'Seal no(s).', editable = true, labelPrefix = 'Seal' }) {
+export default function SealFields({ values, onChange, known = [], placeholder = 'Seal no(s).', editable = true, labelPrefix = 'Seal', hide = [] }) {
   const count = Math.max(PLACES.length, values.length, known.length);
   const set = (i, v) => {
     const next = Array.from({ length: Math.max(count, i + 1) }, (_, j) => values[j] || '');
@@ -42,6 +42,7 @@ export default function SealFields({ values, onChange, known = [], placeholder =
   return (
     <View>
       {Array.from({ length: count }, (_, i) => {
+        if (hide.includes(i)) return null;
         const k = known[i] || [];
         const typed = sealNumbers(values[i]);
         return (

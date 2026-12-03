@@ -283,6 +283,11 @@ class CrewSystemTests(unittest.TestCase):
         self.assertTrue(any(t["flight_id"] == out["id"] and t["crew_sealed"] == 1 for t in listed["items"]), listed)
         self.assertEqual(call("GET", "/seals", CREW[0])[0], 403)
         self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", CREW[2], {"seals": {"1": "3124", "3": "77 78"}})[1]["seals"][0]["crew_seal"], "3124")
+        # 7.24: FWD/AFT entered on their own later; the pouch and the crew seals stay.
+        status, sealed = call("PUT", f"/seals/{back['id']}/warehouse", "INV001", {"seals": ["F1 F2", "A1", "123", "9"]})
+        self.assertEqual(status, 200, sealed)
+        self.assertEqual({x["place"]: x["warehouse_seal"] for x in sealed["seals"]}["FWD"], "F1, F2")
+        self.assertEqual(call("PUT", f"/seals/{out['id']}/warehouse", CREW[0], {"seals": ["x"]})[0], 403)
         pouch = [x for x in call("GET", f"/seals/{out['id']}", "INV001")[1]["seals"] if x["place"] == "Pouch"][0]
         self.assertEqual(pouch["crew_numbers"], ["77", "78"])
         self.assertEqual(call("PUT", f"/seals/{out['id']}/crew", "FIN001", {"seals": {"1": "9"}})[0], 403)

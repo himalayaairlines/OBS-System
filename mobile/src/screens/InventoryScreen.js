@@ -437,13 +437,14 @@ function LoadTab({ notify }) {
             loaded_quantity: Number(lines[item.product_id] || 0),
           })).filter((line) => line.loaded_quantity > 0
             || inventory.some((i) => i.product_id === line.product_id)),
-          seals: seals.map((x) => x.trim()),
+          // FWD and AFT are entered on the Seal detail tab: null leaves them as they are.
+          seals: seals.map((x, i) => (i < 2 ? null : x.trim())),
         },
       });
       setInventory(rows);
       fillLines(rows, cartNo);
       setStock(await api('/main-inventory'));
-      const sealText = seals.map((x, i) => (x.trim() ? `${placeLabel(i + 1)} ${x.trim()}` : '')).filter(Boolean);
+      const sealText = seals.map((x, i) => (i >= 2 && x.trim() ? `${placeLabel(i + 1)} ${x.trim()}` : '')).filter(Boolean);
       notify({ tone: 'success', text: `Cart ${cartNo} loaded. Main inventory has been adjusted automatically.${sealText.length ? ` Warehouse seals saved with ${trip ? trip.route : 'the trip'}: ${sealText.join(' · ')}.` : ''}` });
     } catch (error) {
       notify({ tone: 'danger', text: error.message });
@@ -468,9 +469,9 @@ function LoadTab({ notify }) {
         />
         {!!flightId && (
           <View style={{ padding: 12, borderRadius: 10, backgroundColor: COLORS.surfaceAlt, marginBottom: 10 }}>
-            <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>Warehouse seals (OBS team)</Text>
-            <Text style={[styles.mono, { marginBottom: 4 }]}>Saved with the load, against this flight and destination. The crew enter their closing seals at the end of the trip.</Text>
-            <SealFields values={seals} onChange={setSeals} placeholder="e.g. 154636, 154637" labelPrefix="Warehouse seal" />
+            <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>Warehouse seal (OBS team)</Text>
+            <Text style={[styles.mono, { marginBottom: 4 }]}>The pouch seal is saved with the load. FWD and AFT seals are entered separately on the Seal detail tab.</Text>
+            <SealFields values={seals} onChange={setSeals} placeholder="e.g. 157527" labelPrefix="Warehouse seal" hide={[0, 1]} />
           </View>
         )}
         {!!flightId && (
@@ -1517,9 +1518,21 @@ function SealTab() {
   const trips = usePaged(`/seals${query ? `?q=${encodeURIComponent(query)}` : ''}`);
   const [open, setOpen] = useState(null);
   const when = (v) => String(v || '').replace('T', ' ').slice(0, 16);
+  // 7.24: the warehouse seals entered on their own (FWD, AFT, Pouch, extras).
+  const [editSeals, setEditSeals] = useState(null);   // { flight_id, values }
+  const [sealMsg, setSealMsg] = useState(null);
+  async function saveSeals() {
+    try {
+      await api(`/seals/${editSeals.flight_id}/warehouse`, { method: 'PUT', body: { seals: editSeals.values.map((v) => String(v || '').trim()) } });
+      setSealMsg({ tone: 'success', text: 'Warehouse seals saved.' });
+      setEditSeals(null);
+      trips.reload();
+    } catch (e) { setSealMsg({ tone: 'danger', text: e.message }); }
+  }
   return (
     <Card>
-      <SectionTitle title="Seal detail" description="Every flight, newest first. Tap a flight to see its seal numbers." />
+      <SectionTitle title="Seal detail" description="Every flight, newest first. Tap a flight to see its seal numbers, or to enter the FWD and AFT warehouse seals." />
+      {sealMsg && <Notice message={sealMsg} />}
       <SearchBar value={q} onChangeText={setQ} placeholder="Search flight number, station, date or seal number…" />
       {trips.items.map((t) => {
         const expanded = open === t.flight_id;
@@ -1537,6 +1550,22 @@ function SealTab() {
                 />
               </View>
             </Pressable>
+            {expanded && (editSeals?.flight_id === t.flight_id ? (
+              <View style={{ padding: 12, borderRadius: 10, backgroundColor: COLORS.surfaceAlt, marginTop: 8 }}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.text }}>Warehouse seals · {t.flight_number} {t.route}</Text>
+                <SealFields values={editSeals.values} onChange={(v) => setEditSeals({ ...editSeals, values: v })} placeholder="e.g. 154636, 154637" labelPrefix="Warehouse seal" />
+                <View style={[styles.row, styles.gap8, { marginTop: 8 }]}>
+                  <Button title="Save seals" onPress={saveSeals} />
+                  <Button title="Cancel" tone="ghost" onPress={() => setEditSeals(null)} />
+                </View>
+              </View>
+            ) : (
+              <Button title="Enter / edit warehouse seals" small tone="secondary" style={{ alignSelf: 'flex-start', marginTop: 8 }}
+                onPress={() => {
+                  const n = Math.max(3, ...t.seals.map((x) => x.case_no));
+                  setEditSeals({ flight_id: t.flight_id, values: Array.from({ length: n }, (_, i) => t.seals.find((x) => x.case_no === i + 1)?.warehouse_seal || '') });
+                }} />
+            ))}
             {expanded && (
               <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
                 <View style={[sealStyles.table, { minWidth: 560, flexGrow: 1, marginTop: 8 }]}>

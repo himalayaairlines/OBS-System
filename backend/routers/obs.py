@@ -194,7 +194,7 @@ def load_flight(data: LoadRequest, user: dict = Depends(requires("inventory"))):
                      user["employee_id"], now_iso()),
                 )
         seals_changed = data.seals is not None and seal_book.save_warehouse(
-            connection, root_id, data.seals, user["employee_id"])
+            connection, root_id, data.seals, user["employee_id"], keep_none=True)
         connection.commit()
         result = _inventory_rows(connection, root_id)
         seal_text = ", ".join(f"{r['place']} {r['warehouse_seal']}"
@@ -1140,5 +1140,32 @@ def save_crew_seals(flight_id: int, data: CrewSealsIn, user: dict = Depends(curr
         log_action(user, "OBS INVENTORY", "CREW_SEAL",
                    f"Crew closing seal for {row['flight_number']} ({row['flight_date']}): "
                    + ", ".join(f"{seal_book.place(c)} {seal_book.clean(data.seals.get(str(c)))}" for c in sealed) + ".",
+                   "flight", root_id)
+    return result
+
+
+class WarehouseSealsIn(BaseModel):
+    seals: list[str | None] = Field(default=[], max_length=seal_book.MAX_CASES)
+
+
+@router.put("/seals/{flight_id}/warehouse")
+def save_warehouse_seals(flight_id: int, data: WarehouseSealsIn, user: dict = Depends(requires("inventory"))):
+    """7.24: the warehouse seals (FWD, AFT, Pouch, extras) entered on their own,
+    apart from the load (Seal detail tab)."""
+    connection = get_connection()
+    try:
+        root_id = trip_root(connection, flight_id)
+        row = connection.execute("SELECT * FROM flights WHERE id=?", (root_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        changed = seal_book.save_warehouse(connection, root_id, data.seals, user["employee_id"])
+        connection.commit()
+        result = _seal_trip(connection, row)
+    finally:
+        connection.close()
+    if changed:
+        log_action(user, "OBS INVENTORY", "WAREHOUSE_SEAL",
+                   f"Warehouse seals for {row['flight_number']} ({row['flight_date']}): "
+                   + (", ".join(f"{x['place']} {x['warehouse_seal']}" for x in result["seals"] if x["warehouse_seal"]) or "cleared") + ".",
                    "flight", root_id)
     return result
