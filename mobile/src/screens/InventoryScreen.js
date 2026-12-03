@@ -8,7 +8,7 @@ import * as Sharing from 'expo-sharing';
 import { api, downloadReport, uploadFile } from '../api';
 import { usePaged } from '../paging';
 import { confirm } from '../dialog';
-import { COLORS, npr, styles, todayString } from '../theme';
+import { COLORS, MONTHS, npr, styles, todayString } from '../theme';
 import SealFields, { placeLabel } from './SealFields';
 import {
   Banner, Button, CalendarModal, Card, Chip, Field, FrozenTable, KeyValue, Notice, OptionModal,
@@ -61,7 +61,28 @@ export default function InventoryScreen({ user }) {
 function FlightsTab({ notify }) {
   // Trips accumulate every day, so the list is paged on the server.
   const [tripStatus, setTripStatus] = useState('');
-  const trips = usePaged(`/trips${tripStatus ? `?status=${tripStatus}` : ''}`);
+  // 7.24: the same period filter as the Sales page; opens on today.
+  const now = new Date();
+  const [tf, setTf] = useState({ year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate(), destination: '', flight: '' });
+  const [tfPicker, setTfPicker] = useState(null);
+  const [tfCalendar, setTfCalendar] = useState(false);
+  const [stations, setStations] = useState([]);
+  const tripQuery = [
+    tripStatus && `status=${tripStatus}`, tf.year && `year=${tf.year}`, tf.month && `month=${tf.month}`, tf.day && `day=${tf.day}`,
+    tf.destination && `destination=${tf.destination}`, tf.flight.trim() && `flight_number=${encodeURIComponent(tf.flight.trim())}`,
+  ].filter(Boolean).join('&');
+  const trips = usePaged(`/trips${tripQuery ? `?${tripQuery}` : ''}`);
+  useEffect(() => {
+    api('/trips').then((list) => setStations([...new Set((list || []).flatMap((t) => t.legs.flatMap((l) => [l.origin, l.destination])))].sort()))
+      .catch(() => {});
+  }, []);
+  const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const setTfDay = (d) => setTf((f) => ({ ...f, year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }));
+  const shiftTf = (n) => {
+    const base = tf.day && tf.month ? new Date(tf.year, tf.month - 1, tf.day) : new Date();
+    base.setDate(base.getDate() + n);
+    setTfDay(base);
+  };
   const [form, setForm] = useState({
     flight_number: '', flight_date: todayString(), origin: '', destination: '',
     trip_type: 'ONE_WAY', return_flight_number: '', return_flight_date: '',
@@ -113,6 +134,7 @@ function FlightsTab({ notify }) {
           : 'Flight created.',
       });
       setForm({ ...form, flight_number: '', origin: '', destination: '', return_flight_number: '', departure_time: '', return_departure_time: '' });
+      setTfDay(new Date(`${form.flight_date}T00:00:00`));   // show the day of the new flight
       load();
     } catch (error) {
       notify({ tone: 'danger', text: error.message });
@@ -206,6 +228,22 @@ function FlightsTab({ notify }) {
           title="Scheduled trips"
           description="A round trip is one trip with two legs, loaded once and reconciled once."
         />
+        <View style={[styles.wrap, styles.gap8, { marginBottom: 10, alignItems: 'center' }]}>
+          <Button title={'\u2039 Previous day'} small tone="ghost" onPress={() => shiftTf(-1)} />
+          <Button title={tf.day ? `${tf.day} ${MONTHS[tf.month - 1]?.slice(0, 3)} ${tf.year}` : 'Pick a date'} small tone="secondary" onPress={() => setTfCalendar(true)} />
+          <Button title={'Next day \u203a'} small tone="ghost" onPress={() => shiftTf(1)} />
+          <Button title="Today" small tone="ghost" onPress={() => setTfDay(new Date())} />
+          {!!tf.day && <Button title="Whole month" small tone="ghost" onPress={() => setTf({ ...tf, day: '' })} />}
+        </View>
+        <View style={[styles.wrap, styles.gap8, { marginBottom: 10 }]}>
+          <Select label="Year" valueLabel={tf.year ? String(tf.year) : 'All'} onPress={() => setTfPicker('year')} style={{ flex: 1, minWidth: 100, marginBottom: 0 }} />
+          <Select label="Month" valueLabel={tf.month ? MONTHS[tf.month - 1] : 'All'} onPress={() => setTfPicker('month')} style={{ flex: 1, minWidth: 100, marginBottom: 0 }} />
+          <Select label="Day" valueLabel={tf.day ? String(tf.day) : 'All'} onPress={() => setTfPicker('day')} style={{ flex: 1, minWidth: 80, marginBottom: 0 }} />
+          <Select label="Destination" valueLabel={tf.destination || 'All'} onPress={() => setTfPicker('destination')} style={{ flex: 1, minWidth: 110, marginBottom: 0 }} />
+          <View style={{ flex: 1, minWidth: 120 }}>
+            <Field label="Flight no." value={tf.flight} onChangeText={(v) => setTf({ ...tf, flight: v })} placeholder="H9" autoCapitalize="characters" style={{ marginBottom: 0 }} />
+          </View>
+        </View>
         <View style={[styles.wrap, { marginBottom: 8 }]}>
           {[['', 'All'], ['OPEN', 'Open'], ['FLOWN', 'Flown'], ['CLOSED', 'Closed']].map(([value, label]) => (
             <Chip key={label} label={label} active={tripStatus === value} onPress={() => setTripStatus(value)} />
@@ -261,9 +299,36 @@ function FlightsTab({ notify }) {
             ))}
           </View>
         ))}
-        {!trips.items.length && !trips.loading && <Text style={styles.empty}>No trips yet.</Text>}
+        {!trips.items.length && !trips.loading && <Text style={styles.empty}>No trips in this period.</Text>}
         <Pagination pager={trips} label="trips" />
       </Card>
+
+      <CalendarModal
+        visible={tfCalendar}
+        title="Trips of the day"
+        value={tf.day && tf.month ? isoOf(new Date(tf.year, tf.month - 1, tf.day)) : isoOf(new Date())}
+        onSelect={(v) => { if (v) setTfDay(new Date(`${v}T00:00:00`)); setTfCalendar(false); }}
+        onClose={() => setTfCalendar(false)}
+      />
+      <OptionModal
+        visible={!!tfPicker}
+        title={{ year: 'Year', month: 'Month', day: 'Day', destination: 'Destination' }[tfPicker] || ''}
+        options={tfPicker === 'year'
+          ? [{ value: '', label: 'All years' }, ...Array.from({ length: 4 }, (_, i) => now.getFullYear() + 1 - i).map((y) => ({ value: y, label: String(y) }))]
+          : tfPicker === 'month'
+            ? [{ value: '', label: 'All months' }, ...MONTHS.map((m, i) => ({ value: i + 1, label: m }))]
+            : tfPicker === 'day'
+              ? [{ value: '', label: 'All days' }, ...Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))]
+              : [{ value: '', label: 'All destinations' }, ...stations.map((c) => ({ value: c, label: c }))]}
+        selectedValue={tf[tfPicker]}
+        onSelect={(v) => {
+          if (tfPicker === 'year') setTf({ ...tf, year: v, ...(v ? {} : { month: '', day: '' }) });
+          else if (tfPicker === 'month') setTf({ ...tf, month: v, ...(v ? {} : { day: '' }) });
+          else setTf({ ...tf, [tfPicker]: v });
+          setTfPicker(null);
+        }}
+        onClose={() => setTfPicker(null)}
+      />
 
       <CalendarModal
         visible={!!calendar}

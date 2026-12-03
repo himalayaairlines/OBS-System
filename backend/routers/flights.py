@@ -1380,7 +1380,9 @@ def _trip_rows(connection, where="", params=()):
 
 @router.get("/trips")
 def list_trips(page: int | None = PageParam, page_size: int = PageSizeParam,
-               status: str | None = None, user: dict = Depends(current_user)):
+               status: str | None = None, year: int | None = None, month: int | None = None,
+               day: int | None = None, destination: str | None = None, flight_number: str | None = None,
+               user: dict = Depends(current_user)):
     connection = get_connection()
     try:
         # Trips are assembled from legs in Python, so they are paged after grouping.
@@ -1396,6 +1398,23 @@ def list_trips(page: int | None = PageParam, page_size: int = PageSizeParam,
             trips = _trip_rows(connection)
         if status:
             trips = [t for t in trips if t["status"] == status.strip().upper()]
+        # 7.24: the same period filter as the Sales page (day, month, year,
+        # destination, flight number), on the date of the trip's first leg.
+        prefix = ""
+        if year:
+            prefix = f"{int(year):04d}"
+            if month:
+                prefix += f"-{int(month):02d}"
+                if day:
+                    prefix += f"-{int(day):02d}"
+        if prefix:
+            trips = [t for t in trips if str(t["flight_date"] or "").startswith(prefix)]
+        if destination:
+            code = destination.strip().upper()
+            trips = [t for t in trips if any(code in (l["origin"], l["destination"]) for l in t["legs"])]
+        if flight_number:
+            text = flight_number.strip().upper()
+            trips = [t for t in trips if text in t["flight_numbers"].upper()]
         if page:
             return paginate_list(trips, page, page_size)
         return trips

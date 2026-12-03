@@ -641,6 +641,12 @@ class CrewSystemTests(unittest.TestCase):
         self.assertEqual((legs[out["id"]], sorted(legs[back["id"]].split(","))), (A, sorted([B, D])))
         # D cannot travel: Inventory takes D off the return sector.
         self.assertEqual(call("POST", url, "INV001", {"legs": {str(back["id"]): [B]}})[0], 200)
+        # 7.24: the trips list filters by day, destination and flight number.
+        d = out["flight_date"]
+        listed = call("GET", f"/trips?year={d[:4]}&month={int(d[5:7])}&day={int(d[8:])}&destination=DXB&page=1", "INV001")[1]["items"]
+        self.assertIn(out["id"], [t["root_id"] for t in listed])
+        self.assertEqual(call("GET", f"/trips?year={d[:4]}&month={int(d[5:7])}&day={int(d[8:])}&destination=ZZZ&page=1", "INV001")[1]["items"], [])
+        self.assertIn(out["id"], [t["root_id"] for t in call("GET", f"/trips?flight_number={out['flight_number']}&page=1", "INV001")[1]["items"]])
         self.assertNotIn(back["id"], [f["id"] for f in call("GET", "/flights", D)[1]])
         # Outbound: A forms the group with C added on board -> C gets the sector.
         self.assertEqual(call("PUT", f"/flights/{out['id']}/pax-load", A, {"passengers": 150})[0], 200)
