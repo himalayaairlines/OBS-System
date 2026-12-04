@@ -19,6 +19,7 @@ import {
   RemarkLine, SectionTitle, Select,
 } from '../ui';
 import { SectorStockList } from './StockCards';
+import SealFields from './SealFields';
 
 /*
  * The cabin reports.
@@ -330,6 +331,72 @@ function FormField({ field, value, onChange, readOnly, onPickDate }) {
  * is still missing. Inventory reads only; Admin alone switches forms off.
  */
 const sectorLabel = (s) => `${s.flight_number} · ${s.origin}-${s.destination} · ${s.flight_date}`;
+
+/**
+ * 7.24: the crew closing seal numbers, moved here from the stock return.
+ * Optional: one crew member can type them any time (also offline) and save;
+ * nobody has to. Kept against the trip, so both sectors show the same seals.
+ */
+function ClosingSeals({ rootId, flight, online, onMessage }) {
+  const [known, setKnown] = useState([]);
+  const [typed, setTyped] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    const got = await cached(`seals.${rootId}`, `/seals/${rootId}`, null);
+    setKnown(got.data?.seals || []);
+  }, [rootId]);
+  useEffect(() => { setTyped([]); load(); }, [load]);
+  const places = Math.max(3, typed.length, ...known.map((x) => x.case_no));
+  async function save() {
+    const seals = Object.fromEntries(typed.map((v, i) => [String(i + 1), String(v || '').trim()]).filter(([, v]) => v));
+    if (!Object.keys(seals).length) return onMessage({ tone: 'warning', text: 'Type at least one seal number, or leave it: the seals are optional.' });
+    setBusy(true);
+    try {
+      const { queued } = await tripAction({ method: 'PUT', endpoint: `/seals/${rootId}/crew`, body: { seals },
+        label: `Closing seal ${flight.flight_number}`, flightId: flight.flight_id });
+      onMessage({ tone: queued ? 'info' : 'success', text: queued ? 'Closing seal saved on this phone; it uploads on Wi-Fi.' : 'Closing seal saved.' });
+      if (queued) {
+        // Show it as saved here until it uploads.
+        setKnown((cur) => {
+          const next = [...cur];
+          Object.entries(seals).forEach(([k, v]) => {
+            const i = next.findIndex((x) => x.case_no === Number(k));
+            const row = { ...(i >= 0 ? next[i] : { case_no: Number(k) }), crew_numbers: v.split(/[,/;|\s]+/).filter(Boolean), crew_by: 'this phone' };
+            if (i >= 0) next[i] = row; else next.push(row);
+          });
+          return next;
+        });
+      } else {
+        await load();
+      }
+      setTyped([]);
+    } catch (error) {
+      onMessage({ tone: 'danger', text: error.message });
+    }
+    setBusy(false);
+  }
+  return (
+    <Card>
+      <SectionTitle title="Closing seals (optional)"
+        description="FWD, AFT, the pouch and any extra seal. One crew member can enter them any time and save; leaving them empty is fine." />
+      <SealFields
+        values={typed}
+        onChange={setTyped}
+        known={Array.from({ length: places }, (_, i) => {
+          const x = known.find((y) => y.case_no === i + 1) || {};
+          return [
+            { title: 'Warehouse', numbers: x.warehouse_numbers || (x.warehouse_seal ? [x.warehouse_seal] : []) },
+            { title: 'Closing saved', numbers: x.crew_numbers || (x.crew_seal ? [x.crew_seal] : []), by: x.crew_by },
+          ];
+        })}
+        placeholder="Closing seal no(s)."
+        labelPrefix="Crew closing seal"
+      />
+      <Button title={busy ? 'Saving…' : online ? 'Save closing seals' : 'Save closing seals (uploads on Wi-Fi)'}
+        tone="secondary" onPress={save} disabled={busy || !typed.some((v) => String(v || '').trim())} style={{ marginTop: 8 }} />
+    </Card>
+  );
+}
 
 export default function ReportsScreen({ user, online, initialFlightId, onHandled }) {
   const perms = user.permissions || [];
@@ -837,6 +904,9 @@ export default function ReportsScreen({ user, online, initialFlightId, onHandled
             )}
             {!online && <Text style={[styles.mono, { marginTop: 8 }]}>No signal: everything is saved on this phone and uploads on Wi-Fi.</Text>}
           </Card>
+        )}
+        {!!sector && !!rootId && (
+          <ClosingSeals rootId={rootId} flight={sector} online={online} onMessage={setMessage} />
         )}
         {!sector && <Text style={styles.empty}>{sectors.length ? 'Select a sector.' : 'No sector has been assigned to you yet.'}</Text>}
 

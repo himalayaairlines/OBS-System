@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Text, TextInput } from '../text';
-import SealFields from './SealFields';
 import CartReturns from './CartReturns';
 
 import {
@@ -126,8 +125,6 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
   // What the crew physically counted, per trip and product, before submitting.
   const [counts, setCounts] = useState({});
   const [countRemarks, setCountRemarks] = useState({});
-  // 7.22: crew closing seal numbers per place (FWD, AFT, Pouch, extras), typed by one crew member.
-  const [sealTyped, setSealTyped] = useState({});
   const [adjusting, setAdjusting] = useState(null);
   const [pendingError, setPendingError] = useState(null);
   // Every return ever submitted: paged on the server, newest first.
@@ -500,20 +497,6 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
     }
   }
 
-  async function saveSeals(trip) {
-    const seals = Object.fromEntries((sealTyped[trip.flight_id] || [])
-      .map((v, idx) => [String(idx + 1), String(v || '').trim()]).filter(([, v]) => v));
-    try {
-      const { queued } = await tripAction({ method: 'PUT', endpoint: `/seals/${trip.flight_id}/crew`, body: { seals },
-        label: `Closing seal ${trip.flight_number}`, flightId: trip.flight_id });
-      setMessage({ tone: queued ? 'info' : 'success', text: queued ? 'Closing seal saved on this phone; it uploads on Wi-Fi.' : 'Closing seal saved.' });
-      onQueueChange?.();
-      if (!queued) loadPending();
-    } catch (error) {
-      setMessage({ tone: 'danger', text: error.message });
-    }
-  }
-
   async function confirmReturn(trip) {
     const sure = await confirm({
       title: 'Submit the stock return?',
@@ -532,9 +515,8 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
     if (lines.some((l) => Number.isNaN(l.declared_remaining) || l.declared_remaining < 0)) {
       return setMessage({ tone: 'danger', text: 'Counts must be whole numbers, zero or more.' });
     }
-    const typedSeals = Object.fromEntries((sealTyped[trip.flight_id] || [])
-      .map((v, idx) => [String(idx + 1), String(v || '').trim()]).filter(([, v]) => v));
-    const payload = { flight_id: trip.flight_id, lines, remarks: countRemarks[trip.flight_id] || null, seals: typedSeals };
+    // 7.24: closing seals are entered on the Reports page now, any time (optional).
+    const payload = { flight_id: trip.flight_id, lines, remarks: countRemarks[trip.flight_id] || null };
 
     try {
       // Goes in the ordered outbox with the other trip steps when there is no
@@ -1102,33 +1084,11 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
             </>)}
             <View style={styles.divider} />
 
-            <Text style={[styles.label, { marginBottom: 2 }]}>Crew closing seals</Text>
-            <Text style={[styles.mono, { marginBottom: 6 }]}>FWD, AFT and the pouch, plus any extra seal. Only one crew member needs to enter them; the others can leave them empty.</Text>
-            <SealFields
-              values={sealTyped[trip.flight_id] || []}
-              onChange={(v) => setSealTyped((cur) => ({ ...cur, [trip.flight_id]: v }))}
-              known={Array.from({ length: Math.max(3, ...(trip.seals || []).map((x) => x.case_no)) }, (_, i) => {
-                const x = (trip.seals || []).find((y) => y.case_no === i + 1) || {};
-                return [
-                  { title: 'Warehouse', numbers: x.warehouse_numbers || (x.warehouse_seal ? [x.warehouse_seal] : []) },
-                  { title: 'Crew closing saved', numbers: x.crew_numbers || (x.crew_seal ? [x.crew_seal] : []), by: x.crew_by },
-                ];
-              })}
-              placeholder="Closing seal no(s)."
-              labelPrefix="Crew closing seal"
-            />
-            {locked && (sealTyped[trip.flight_id] || []).some((v) => String(v || '').trim()) && (
-              <Button title="Save closing seal" tone="secondary" small style={{ alignSelf: 'flex-start', marginBottom: 6 }}
-                onPress={() => saveSeals(trip)} />
-            )}
-
             {(trip.carts || []).length ? (
               <CartReturns
                 trip={trip}
                 online={online}
                 user={user}
-                extra={() => ({ seals: Object.fromEntries((sealTyped[trip.flight_id] || [])
-                  .map((v, idx) => [String(idx + 1), String(v || '').trim()]).filter(([, v]) => v)) })}
                 onMessage={setMessage}
                 onChanged={() => { refreshLocal(); onQueueChange?.(); loadPending(); }}
               />
