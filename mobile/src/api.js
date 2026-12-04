@@ -58,7 +58,8 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
     // 4xx means the request itself is wrong, so retrying will not help.
-    this.permanent = status >= 400 && status < 500;
+    // 7.24: 429 (too many requests) and 408 are worth retrying later, not rejected.
+    this.permanent = status >= 400 && status < 500 && status !== 429 && status !== 408;
   }
 }
 

@@ -650,3 +650,123 @@ def save_review(key: str, data: ReviewIn, user: dict = Depends(requires("plannin
         connection.close()
     log_action(user, "PLANNING", "REVIEW", f"Performance review {key} saved.", "obs_reviews", None)
     return row
+
+
+# ------------------------------------------------------------ route targets --
+# 7.24: targets per route and per time band (route_targets.py).
+class RouteTargetIn(BaseModel):
+    route: str = Field(default="*", max_length=15)
+    band: str = Field(default="*", max_length=20)
+    month: str = Field(default="*", max_length=7)
+    target_rpp: float | None = Field(default=None, gt=0, le=100000)
+    target_revenue: float | None = Field(default=None, gt=0, le=1_000_000_000)
+    notes: str | None = Field(default=None, max_length=300)
+
+
+def _clean_target(data: RouteTargetIn, bands):
+    import re
+    route = (data.route or "*").strip().upper().replace(" ", "")
+    if route != "*" and not re.fullmatch(r"[A-Z]{3}-[A-Z]{3}", route):
+        raise HTTPException(status_code=400, detail="Route must look like KTM-DXB, or * for every route.")
+    band = (data.band or "*").strip().upper()
+    if band != "*" and band not in {b["key"] for b in bands}:
+        raise HTTPException(status_code=400, detail="Unknown time band.")
+    month = (data.month or "*").strip()
+    if month != "*":
+        month = _month(month)
+    if data.target_rpp is None and data.target_revenue is None:
+        raise HTTPException(status_code=400, detail="Give an RPP target, a revenue target per flight, or both.")
+    return route, band, month
+
+
+@router.get("/planning/targets")
+def list_route_targets(user: dict = Depends(requires_any("planning", "planning_products"))):
+    import route_targets
+    import time_bands
+    connection = get_connection()
+    try:
+        bands = time_bands.settings(connection)["bands"]
+        routes = [r["route"] for r in connection.execute(
+            """SELECT origin || '-' || destination AS route, COUNT(*) n FROM flights
+               GROUP BY origin, destination ORDER BY n DESC LIMIT 60""")]
+        return {"targets": route_targets.rows(connection),
+                "bands": [{"key": b["key"], "label": b["label"]} for b in bands],
+                "routes": routes,
+                "can_edit": "planning_edit" in permissions_for(user["role"])}
+    finally:
+        connection.close()
+
+
+@router.put("/planning/targets")
+def save_route_target(data: RouteTargetIn, user: dict = Depends(requires("planning_edit"))):
+    import route_targets
+    import time_bands
+    connection = get_connection()
+    try:
+        route, band, month = _clean_target(data, time_bands.settings(connection)["bands"])
+        target_id = route_targets.save(connection, route, band, month, data.target_rpp, data.target_revenue,
+                                       (data.notes or "").strip() or None, user["employee_id"])
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "PLANNING", "ROUTE_TARGET",
+               f"Target {route} / {band} / {month}: RPP {data.target_rpp or '-'}, per flight {data.target_revenue or '-'}.",
+               "route_target", target_id)
+    return list_route_targets(user)
+
+
+@router.delete("/planning/targets/{target_id}")
+def delete_route_target(target_id: int, user: dict = Depends(requires("planning_edit"))):
+    import route_targets
+    connection = get_connection()
+    try:
+        route_targets.initialize(connection)
+        row = connection.execute("SELECT * FROM route_targets WHERE id=?", (target_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Target not found.")
+        connection.execute("DELETE FROM route_targets WHERE id=?", (target_id,))
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "PLANNING", "ROUTE_TARGET_DELETE", f"Target {row['route']} / {row['band']} / {row['month']} removed.",
+               "route_target", target_id)
+    return list_route_targets(user)
+
+
+def flight_target_for(connection, flight_id):
+    """The target of one sector and how far its sales have got (crew phones)."""
+    import route_targets
+    import time_bands
+    from routers.analytics import targets_for
+    f = connection.execute(
+        """SELECT f.*, (SELECT MIN(substr(s.transaction_time, 12, 5)) FROM sales s WHERE s.flight_id=f.id) AS first_sale,
+                  COALESCE((SELECT SUM(s.npr_amount) FROM sales s WHERE s.flight_id=f.id AND s.sale_type='NORMAL'),0) AS revenue
+           FROM flights f WHERE f.id=?""", (flight_id,)).fetchone()
+    if not f:
+        raise HTTPException(status_code=404, detail="Flight not found.")
+    bands = time_bands.settings(connection)["bands"]
+    band = time_bands.band_of(f["departure_time"] or f["first_sale"], bands)
+    month = f["flight_date"][:7]
+    y, m = int(month[:4]), int(month[5:7])
+    month_rpp = targets_for(connection, f"{month}-01", f"{month}-{calendar.monthrange(y, m)[1]:02d}")["target_rpp"]
+    route = route_targets.route_of(f["origin"], f["destination"])
+    found = route_targets.resolver(connection)(f["flight_date"], route, band)
+    target, rpp = route_targets.flight_target(f["passengers"], month_rpp, found)
+    actual = float(f["revenue"] or 0)
+    pax = int(f["passengers"] or 0)
+    return {"flight_id": f["id"], "route": route, "band": band,
+            "band_label": next((b["label"] for b in bands if b["key"] == band), band.title()),
+            "passengers": pax, "target_rpp": round(float(rpp or 0), 2), "target": round(target, 2),
+            "actual": round(actual, 2), "rpp": round(actual / pax, 2) if pax else None,
+            "achievement": _pct(actual, target) if target else None,
+            "to_go": round(max(0.0, target - actual), 2),
+            "source": found["source"] if found else f"month target {month}"}
+
+
+@router.get("/flights/{flight_id}/target")
+def flight_target(flight_id: int, user: dict = Depends(current_user)):
+    connection = get_connection()
+    try:
+        return flight_target_for(connection, flight_id)
+    finally:
+        connection.close()

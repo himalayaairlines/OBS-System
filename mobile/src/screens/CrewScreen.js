@@ -1140,6 +1140,7 @@ export default function CrewScreen({ user, online, onQueueChange, goToReports, g
 
       {canSell && (
         <>
+          <SectorTarget flightId={flightId} online={online} />
           <Card>
             <SectionTitle
               title="Products"
@@ -1593,5 +1594,47 @@ export function DiversionList({ items = [], origin }) {
         </View>
       ))}
     </View>
+  );
+}
+
+
+/**
+ * 7.24: this sector's sales target (set by Management per route and time of
+ * day) and how far the uploaded sales have got. Kept on the phone, so it also
+ * shows with no signal; the figure moves as the phones sync.
+ */
+function SectorTarget({ flightId, online }) {
+  const [t, setT] = useState(null);
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (!flightId) return undefined;
+    let alive = true;
+    const load = () => cached(`target.${flightId}`, `/flights/${flightId}/target`, null)
+      .then((r) => { if (alive) { setT(r.data); setStale(!!r.stale); } }).catch(() => {});
+    load();
+    const timer = online === false ? null : setInterval(load, 60000);
+    return () => { alive = false; if (timer) clearInterval(timer); };
+  }, [flightId, online]);
+  if (!t || !t.target) return null;
+  const ratio = Math.min(1, t.actual / t.target);
+  const done = t.actual >= t.target;
+  return (
+    <Card>
+      <View style={styles.rowBetween}>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: COLORS.text }}>Sector target {npr(t.target)}</Text>
+        <Text style={{ fontSize: 15, fontWeight: '800', color: done ? COLORS.success : COLORS.primary }}>
+          {t.achievement != null ? `${Math.round(t.achievement)}%` : ''}
+        </Text>
+      </View>
+      <View style={{ height: 10, borderRadius: 10, backgroundColor: COLORS.surfaceAlt, overflow: 'hidden', marginVertical: 6 }}>
+        <View style={{ width: `${ratio * 100}%`, height: 10, backgroundColor: done ? COLORS.success : COLORS.primary }} />
+      </View>
+      <Text style={styles.mono}>
+        Sold {npr(t.actual)}{done ? ' · target reached' : ` · ${npr(t.to_go)} to go`} · {t.passengers} pax × {npr(t.target_rpp)} per passenger · {t.band_label}
+      </Text>
+      <Text style={[styles.mono, { fontSize: 11 }]}>
+        {stale ? 'Last figures received; they update on Wi-Fi.' : 'Uploaded sales from every phone on this sector.'}
+      </Text>
+    </Card>
   );
 }

@@ -9,7 +9,8 @@ Domestic, INR -> Indian, CNY -> Chinese, USD/EUR/GBP/AUD -> Western, AED/QAR/
 SAR/KWD/OMR/BHD -> Gulf, anything else -> Other). Names and currencies are
 placeholders the administrator can change.
 
-Target of a flight = its passengers x the RPP target of its month, so
+Target of a flight = its passengers x the RPP target of its month (7.24: or
+the route / time-band target Management set for it, route_targets.py), so
 Variation = actual - target and Variation % = variation / target.
 Only OBS sales are used: the manual records before the OBS start have no
 departure time or payment currency.
@@ -202,6 +203,9 @@ def stats(connection, start, end, station=None, flight_number=None, trend_start=
     ranges = band_ranges(bands)
     live = _live_condition(connection)
     target_rpp = _month_rpp(connection)
+    # 7.24: a route / time-band target set by Management wins over the month's RPP.
+    import route_targets
+    find = route_targets.resolver(connection)
 
     def collect(a, b):
         out = []
@@ -210,7 +214,8 @@ def stats(connection, start, end, station=None, flight_number=None, trend_start=
             f["time"] = time
             f["time_source"] = "scheduled" if f["departure_time"] else "first sale" if f["first_sale"] else None
             f["band"] = band_of(time, bands)
-            f["target"] = int(f["passengers"] or 0) * float(target_rpp(f["flight_date"][:7]))
+            found = find(f["flight_date"], route_targets.route_of(f["origin"], f["destination"]), f["band"])
+            f["target"], _ = route_targets.flight_target(f["passengers"], target_rpp(f["flight_date"][:7]), found)
             out.append(f)
         return out
 

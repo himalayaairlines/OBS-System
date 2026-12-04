@@ -27,6 +27,101 @@ const tone = (v, good = 100) => (v == null ? 'default' : v >= good ? 'success' :
 const colorOf = (v) => (v == null ? COLORS.muted : v >= 0 ? COLORS.success : COLORS.danger);
 const THIS_YEAR = new Date().getFullYear();
 
+/**
+ * 7.24: targets per route and time band. The most specific row wins (route,
+ * then time band, then month); with none, the month's RPP target applies.
+ * Crew see their sector's target on the Sales page.
+ */
+const EMPTY_TARGET = { route: '*', band: '*', month: '*', target_rpp: '', target_revenue: '', notes: '' };
+
+function TargetsTab() {
+  const [data, setData] = useState(null);
+  const [form, setForm] = useState(EMPTY_TARGET);
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setData(await api('/planning/targets')); } catch (e) { setMessage({ tone: 'danger', text: e.message }); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return <>{message && <Notice message={message} />}<Text style={styles.empty}>Loading the targets…</Text></>;
+  const bandLabel = (k) => (k === '*' ? 'All times' : (data.bands.find((b) => b.key === k)?.label || k));
+  async function save() {
+    setBusy(true);
+    try {
+      const body = {
+        route: form.route.trim().toUpperCase() || '*', band: form.band, month: form.month.trim() || '*',
+        target_rpp: form.target_rpp ? Number(form.target_rpp) : null,
+        target_revenue: form.target_revenue ? Number(form.target_revenue) : null,
+        notes: form.notes.trim() || null,
+      };
+      setData(await api('/planning/targets', { method: 'PUT', body }));
+      setMessage({ tone: 'success', text: `Target saved: ${body.route === '*' ? 'all routes' : body.route}, ${bandLabel(body.band)}, ${body.month === '*' ? 'every month' : body.month}.` });
+      setForm(EMPTY_TARGET);
+    } catch (e) {
+      setMessage({ tone: 'danger', text: e.message });
+    }
+    setBusy(false);
+  }
+  async function remove(t) {
+    const sure = await confirm({ title: 'Remove this target?', message: `${t.route} · ${bandLabel(t.band)} · ${t.month}`, confirmText: 'Remove', tone: 'danger' });
+    if (!sure) return;
+    try { setData(await api(`/planning/targets/${t.id}`, { method: 'DELETE' })); } catch (e) { setMessage({ tone: 'danger', text: e.message }); }
+  }
+  return (
+    <>
+      {message && <Notice message={message} />}
+      <Card>
+        <SectionTitle title="Targets by route and time of day"
+          description="The most specific target wins: a route beats all routes, a time band beats all times, a month beats every month. Without one, the month's RPP target from the budget applies." />
+        <Table
+          head={['Route', 'Time', 'Month', 'RPP target', 'Per flight', 'Notes', '']}
+          widths={[1, 0.9, 0.9, 0.9, 1, 1.4, 0.7]}
+          rows={data.targets.map((t) => [
+            { text: t.route === '*' ? 'All routes' : t.route, bold: t.route !== '*' },
+            bandLabel(t.band),
+            t.month === '*' ? 'Every month' : t.month,
+            t.target_rpp != null ? npr(t.target_rpp) : '—',
+            t.target_revenue != null ? npr(t.target_revenue) : '—',
+            { text: t.notes || '', sub: t.updated_by ? `by ${t.updated_by}` : '' },
+            data.can_edit ? <Button title="Remove" small tone="ghost" onPress={() => remove(t)} /> : '',
+          ])}
+        />
+        {!data.targets.length && <Text style={styles.empty}>No route targets yet: every flight uses the month's RPP target.</Text>}
+      </Card>
+      {data.can_edit && (
+        <Card>
+          <SectionTitle title="Add or change a target" description="Saving the same route, time and month again replaces it." />
+          <Text style={styles.label}>Route</Text>
+          <View style={[styles.wrap, { marginBottom: 8 }]}>
+            {['*', ...data.routes.slice(0, 16)].map((r) => (
+              <Chip key={r} label={r === '*' ? 'All routes' : r} active={form.route === r} onPress={() => setForm({ ...form, route: r })} />
+            ))}
+          </View>
+          <Field label="Or type a route (e.g. KTM-DXB)" value={form.route === '*' ? '' : form.route}
+            onChangeText={(v) => setForm({ ...form, route: v.toUpperCase().replace(/[^A-Z-]/g, '').slice(0, 7) || '*' })} autoCapitalize="characters" />
+          <Text style={styles.label}>Time of day</Text>
+          <View style={[styles.wrap, { marginBottom: 8 }]}>
+            {[{ key: '*', label: 'All times' }, ...data.bands].map((b) => (
+              <Chip key={b.key} label={b.label} active={form.band === b.key} onPress={() => setForm({ ...form, band: b.key })} />
+            ))}
+          </View>
+          <View style={[styles.row, styles.gap8, { flexWrap: 'wrap' }]}>
+            <Field label="Month (YYYY-MM, empty = every month)" value={form.month === '*' ? '' : form.month}
+              onChangeText={(v) => setForm({ ...form, month: v.replace(/[^0-9-]/g, '').slice(0, 7) || '*' })} style={{ flex: 1, minWidth: 180 }} />
+            <Field label="RPP target (NPR per passenger)" value={form.target_rpp} keyboardType="decimal-pad"
+              onChangeText={(v) => setForm({ ...form, target_rpp: v.replace(/[^0-9.]/g, '') })} style={{ flex: 1, minWidth: 180 }} />
+            <Field label="Revenue per flight (optional)" value={form.target_revenue} keyboardType="decimal-pad"
+              onChangeText={(v) => setForm({ ...form, target_revenue: v.replace(/[^0-9.]/g, '') })} style={{ flex: 1, minWidth: 180 }} />
+          </View>
+          <Field label="Notes (optional)" value={form.notes} onChangeText={(v) => setForm({ ...form, notes: v })} placeholder="e.g. Gulf routes sell more drinks at night" />
+          <Text style={[styles.mono, { marginBottom: 8 }]}>A revenue-per-flight target, when given, is used instead of passengers × RPP.</Text>
+          <Button title={busy ? 'Saving…' : 'Save target'} onPress={save} disabled={busy || (!form.target_rpp && !form.target_revenue)} />
+        </Card>
+      )}
+    </>
+  );
+}
+
 export default function PlanningScreen({ user }) {
   const perms = user.permissions || [];
   const full = perms.includes('planning');
@@ -34,6 +129,7 @@ export default function PlanningScreen({ user }) {
     ...(full ? [['budget', 'Budget']] : []),
     ['products', 'Product strategy'],
     ...(full ? [['review', 'Performance review']] : []),
+    ...(full ? [['targets', 'Route & time targets']] : []),
   ];
   const [tab, setTab] = useState(tabs[0][0]);
   const [year, setYear] = useState(THIS_YEAR);
@@ -46,14 +142,17 @@ export default function PlanningScreen({ user }) {
       <View style={[styles.wrap, { marginBottom: 8 }]}>
         {tabs.map(([k, l]) => <Chip key={k} label={l} active={tab === k} onPress={() => setTab(k)} />)}
       </View>
-      <View style={[styles.wrap, { marginBottom: 12 }]}>
-        {[THIS_YEAR - 2, THIS_YEAR - 1, THIS_YEAR, THIS_YEAR + 1].map((y) => (
-          <Chip key={y} label={String(y)} active={year === y} onPress={() => setYear(y)} />
-        ))}
-      </View>
+      {tab !== 'targets' && (
+        <View style={[styles.wrap, { marginBottom: 12 }]}>
+          {[THIS_YEAR - 2, THIS_YEAR - 1, THIS_YEAR, THIS_YEAR + 1].map((y) => (
+            <Chip key={y} label={String(y)} active={year === y} onPress={() => setYear(y)} />
+          ))}
+        </View>
+      )}
       {tab === 'budget' && <BudgetTab year={year} />}
       {tab === 'products' && <ProductsTab year={year} />}
       {tab === 'review' && <ReviewTab year={year} />}
+      {tab === 'targets' && <TargetsTab />}
     </ScrollView>
   );
 }

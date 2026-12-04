@@ -16,8 +16,8 @@ from fastapi.responses import JSONResponse
 
 from database import DB_PATH, ROLE_PERMISSIONS, initialize_database
 from routers import (
-    admin, analytics, auth, cash, catalog, communication, detailed_report, flight_reports, flights, history, notifications,
-    planning,
+    admin, analytics, auth, cash, catalog, communication, detailed_report, executive, flight_reports, flights, history,
+    notifications, planning,
     menu_chat, obs, qr_menu, rates, register, reports, sales, security_admin, settings_smtp, stock_alert_settings, tools, warehouse,
 )
 import security
@@ -42,6 +42,10 @@ app = FastAPI(
 # Set OBS_ALLOWED_ORIGINS="https://ops.example.com,https://admin.example.com" in
 # production; the wildcard fallback is for local development only.
 _origins = os.getenv("OBS_ALLOWED_ORIGINS", "").strip()
+# 7.24: rate limits sit inside CORS, so a browser can read a 429 answer.
+from ratelimit import RateLimit  # noqa: E402
+
+app.add_middleware(RateLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in _origins.split(",") if o.strip()] or ["*"],
@@ -148,7 +152,7 @@ initialize_database()
 
 for module in (auth, admin, flights, catalog, warehouse, obs, register, sales, rates,
                analytics, reports, flight_reports, settings_smtp, communication, stock_alert_settings,
-               notifications, security_admin, qr_menu, menu_chat, history, cash, detailed_report, tools, planning):
+               notifications, security_admin, qr_menu, menu_chat, history, cash, detailed_report, tools, planning, executive):
     app.include_router(module.router)
 
 

@@ -35,6 +35,7 @@ import FlightSalesScreen from './src/screens/FlightSalesScreen';
 import SalesHub from './src/screens/SalesHub';
 import DashboardScreen from './src/screens/DashboardScreen';
 import PlanningScreen from './src/screens/PlanningScreen';
+import CeoScreen from './src/screens/CeoScreen';
 import FinanceScreen from './src/screens/FinanceScreen';
 import InventoryScreen from './src/screens/InventoryScreen';
 import LogsScreen from './src/screens/LogsScreen';
@@ -58,6 +59,8 @@ const NAV = [
   { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', short: 'Insights', permission: 'dashboard' },
   // 7.18: any two periods side by side (Management and the administrator).
   { key: 'compare', label: 'Sales comparison', icon: 'compare', short: 'Compare', permission: 'compare' },
+  // 7.24: one page for the CEO: today, month, year, forecast and the top problems.
+  { key: 'ceo', label: 'CEO view', icon: 'activity', short: 'CEO', permission: 'planning' },
   // 7.23: budget, product strategy and performance reviews.
   { key: 'planning', label: 'Revenue Planning', icon: 'target', short: 'Planning', anyPermission: ['planning', 'planning_products'] },
   // 7.18: the crew's upload queue, live commission and the stock return; and
@@ -83,7 +86,7 @@ const NAV = [
 
 /** Sidebar sections on laptops and larger screens. */
 const GROUPS = [
-  { title: 'Overview', keys: ['overview', 'dashboard', 'compare', 'planning'] },
+  { title: 'Overview', keys: ['overview', 'ceo', 'dashboard', 'compare', 'planning'] },
   { title: 'Operations', keys: ['crew', 'inventory', 'warehouse', 'sync', 'cash', 'logs', 'rates', 'reports'] },
   { title: 'Communication', keys: ['comms', 'smtp'] },
   { title: 'Administration', keys: ['admin', 'audit', 'qrmenu', 'account'] },
@@ -532,6 +535,7 @@ function AppContent() {
       {page === 'dashboard' && <DashboardScreen {...screenProps} />}
       {page === 'compare' && <CompareScreen {...screenProps} />}
       {page === 'planning' && <PlanningScreen {...screenProps} />}
+      {page === 'ceo' && <CeoScreen {...screenProps} />}
       {page === 'sync' && <SyncScreen {...screenProps} />}
       {page === 'logs' && <LogsScreen {...screenProps} salesMoved={SALES_HUB_ROLES.includes(user.role)} focusCrew={logsFocus} onFocused={() => setLogsFocus(null)} />}
       {page === 'rates' && <FinanceScreen {...screenProps} />}

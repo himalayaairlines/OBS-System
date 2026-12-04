@@ -898,6 +898,79 @@ class CrewSystemTests(unittest.TestCase):
         for phrase in ("Wrong schedule", "Test sale", "Duplicate form", "Cancelled flight"):
             self.assertIn(phrase, text)
 
+    def test_08m_rate_limits(self):
+        """7.24: sign-in and API requests are rate limited per address / per token."""
+        import ratelimit
+        saved = (ratelimit.AUTH_PER_MINUTE, ratelimit.API_PER_MINUTE, ratelimit.ANON_PER_MINUTE)
+        a, b = login(CREW[0]), login("INV001")
+        try:
+            ratelimit.reset()
+            ratelimit.AUTH_PER_MINUTE, ratelimit.API_PER_MINUTE, ratelimit.ANON_PER_MINUTE = 3, 5, 4
+            for _ in range(3):
+                self.assertEqual(raw("POST", "/login", body={"employee_id": "NOBODY9", "password": "x"})[0], 401)
+            status, out = raw("POST", "/login", body={"employee_id": "NOBODY9", "password": "x"})
+            self.assertEqual(status, 429, out)
+            self.assertIn("sign-in", out["detail"])
+            self.assertEqual(raw("GET", "/health")[0], 200)            # never limited
+            for _ in range(5):
+                self.assertEqual(raw("GET", "/me", a)[0], 200)
+            self.assertEqual(raw("GET", "/me", a)[0], 429)
+            self.assertEqual(raw("GET", "/me", b)[0], 200)             # another session is not affected
+            # The window slides: a minute later the same key is allowed again.
+            self.assertEqual(ratelimit.check("k", 1, now=1000.0), 0)
+            self.assertGreater(ratelimit.check("k", 1, now=1030.0), 0)
+            self.assertEqual(ratelimit.check("k", 1, now=1061.0), 0)
+        finally:
+            ratelimit.AUTH_PER_MINUTE, ratelimit.API_PER_MINUTE, ratelimit.ANON_PER_MINUTE = saved
+            ratelimit.reset()
+
+    def test_08n_route_targets_and_ceo_view(self):
+        """7.24: targets per route / time band; the crew see theirs; the CEO view."""
+        (out, back), product, price = self.trip(crew=[CREW[0]], days=520)
+        self.open_leg(out)
+        self.offline_sale(CREW[0], out, product, qty=2)
+        body = {"route": "ktm-dxb", "band": "*", "month": "*", "target_rpp": 500}
+        self.assertEqual(call("PUT", "/planning/targets", "INV001", body)[0], 403)
+        self.assertEqual(call("PUT", "/planning/targets", "MGT001", {**body, "route": "KTMDXB"})[0], 400)
+        self.assertEqual(call("PUT", "/planning/targets", "MGT001", {"route": "*", "target_rpp": None})[0], 400)
+        status, listed = call("PUT", "/planning/targets", "MGT001", body)
+        self.assertEqual(status, 200, listed)
+        self.assertIn("KTM-DXB", [t["route"] for t in listed["targets"]])
+        status, t = call("GET", f"/flights/{out['id']}/target", CREW[0])
+        self.assertEqual(status, 200, t)
+        pax = t["passengers"]
+        self.assertEqual((t["target_rpp"], t["target"], t["actual"]), (500, pax * 500, 2 * price))
+        self.assertIn("KTM-DXB", t["source"])
+        # A more specific row (this month) wins; a revenue target per flight wins over RPP.
+        month = out["flight_date"][:7]
+        call("PUT", "/planning/targets", "MGT001", {"route": "KTM-DXB", "month": month, "target_revenue": 90000})
+        t = call("GET", f"/flights/{out['id']}/target", CREW[0])[1]
+        self.assertEqual(t["target"], 90000)
+        self.assertEqual(t["to_go"], round(90000 - 2 * price, 2))
+        # The return sector (DXB-KTM) still uses the month's RPP target.
+        self.assertNotIn("KTM-DXB", call("GET", f"/flights/{back['id']}/target", CREW[0])[1]["source"])
+        # Time-band analysis uses the same target.
+        import time_bands
+        connection = get_connection()
+        try:
+            st = time_bands.stats(connection, out["flight_date"], out["flight_date"], flight_number=out["flight_number"])
+        finally:
+            connection.close()
+        self.assertEqual(sum(r["target"] for r in st["flights"] if r["sector"] == "KTM-DXB"), 90000)
+        for row in listed["targets"]:
+            self.assertEqual(call("DELETE", f"/planning/targets/{row['id']}", "MGT001")[0], 200)
+        # CEO view.
+        self.assertEqual(call("GET", "/executive/summary", "INV001")[0], 403)
+        status, ceo = call("GET", "/executive/summary", "MGT001")
+        self.assertEqual(status, 200, ceo)
+        self.assertEqual(set(ceo["today"]) >= {"revenue", "passengers", "flights", "rpp"}, True)
+        self.assertEqual(len(ceo["last_14_days"]), 14)
+        self.assertLessEqual(len(ceo["problems"]), 3)
+        self.assertGreaterEqual(ceo["problem_count"], len(ceo["problems"]))
+        for p in ceo["problems"]:
+            self.assertIn(p["page"], ("cash", "warehouse", "planning", "inventory"))
+        self.assertIn("forecast", ceo["year"])
+
     def test_08l_float_per_cart(self):
         """7.24: each cart has its own float; the return crew's opening of a cart
         starts from the same cart's closing; foreign currency in a float needs
@@ -970,7 +1043,7 @@ class CrewSystemTests(unittest.TestCase):
         status, plan = call("GET", f"/stock-plan/{nxt[0]['id']}", "INV001")
         self.assertEqual(status, 200, plan)
         line = [l for l in plan["lines"] if l["product_id"] == product][0]
-        self.assertGreaterEqual(plan["trips_used"], 1)
+        self.assertGreaterEqual(plan["trips_used"], 1, {k: plan[k] for k in ("station", "trips_used", "trip_dates")})
         self.assertGreaterEqual(line["suggested"], 1)
         self.assertEqual(call("GET", f"/stock-plan/{nxt[0]['id']}", CREW[0])[0], 403)
         self.assertEqual(call("PUT", f"/stock-plan/station/{plan['station']}", "INV001",
