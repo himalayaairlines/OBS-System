@@ -9,6 +9,7 @@ import { api, downloadReport } from '../api';
 import { confirm } from '../dialog';
 import { usePaged } from '../paging';
 import { BarChart } from '../charts';
+import SuppliersTab, { ReorderSuggestions } from './SuppliersTab';
 import { COLORS, compact, npr, styles, todayString } from '../theme';
 import {
   Banner, Button, CalendarModal, Card, Chip, DataTable, Field, FrozenTable, Metric, Notice,
@@ -39,6 +40,11 @@ export default function WarehouseScreen({ user }) {
   const [receiveBatch, setReceiveBatch] = useState({});
   const [receiptPicker, setReceiptPicker] = useState(false);
   const [orderMode, setOrderMode] = useState('existing');
+  // 7.24: the supplier of the order being raised, and the suppliers to choose from.
+  const [orderSupplier, setOrderSupplier] = useState(null);
+  const [supplierList, setSupplierList] = useState([]);
+  const [supplierPicker, setSupplierPicker] = useState(false);
+  const [receiveExtra, setReceiveExtra] = useState({ invoice_no: '', damaged: {} });
   const [stockSearch, setStockSearch] = useState('');
   const [orderForm, setOrderForm] = useState({
     po_code: 'ANC', supply_type: 'OBS',
@@ -90,6 +96,22 @@ export default function WarehouseScreen({ user }) {
   }, [canApprove]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (tab === 'order') api('/suppliers').then(setSupplierList).catch(() => setSupplierList([]));
+  }, [tab]);
+
+  // 7.24: reorder suggestions onto the order being raised (existing products), with the supplier and its price.
+  function applySuggestions(rows) {
+    setRequest((previous) => {
+      const next = { ...previous };
+      rows.forEach((r) => { next[r.product_id] = { quantity: String(r.suggested), unit_cost: String(r.unit_cost ?? '') }; });
+      return next;
+    });
+    const sups = [...new Set(rows.map((r) => r.supplier_id).filter(Boolean))];
+    if (sups.length === 1 && !orderSupplier) setOrderSupplier(sups[0]);
+    setOrderMode('existing');
+    setMessage({ tone: 'info', text: `${rows.length} product(s) put on the order below. Check the quantities, then submit.` });
+  }
 
   // After any change: summary, pending lists and whichever paged list is open.
   const refresh = () => { load(); po.reload(); moves.reload(); };
@@ -138,11 +160,13 @@ export default function WarehouseScreen({ user }) {
           items: receiveFor.items.map((item) => ({
             product_id: item.product_id,
             received_quantity: Number(receiveLines[item.product_id] ?? item.received_quantity),
+            damaged_quantity: Number(receiveExtra.damaged[item.product_id] ?? item.damaged_quantity ?? 0),
             batch_no: (receiveBatch[item.product_id]?.batch_no || '').trim() || null,
             expiry_date: (receiveBatch[item.product_id]?.expiry_date || '').trim() || null,
           })),
           received_date: receiveMeta.received_date,
           received_location: receiveMeta.received_location,
+          invoice_no: receiveExtra.invoice_no.trim() || null,
         },
       });
       setMessage({
@@ -206,6 +230,7 @@ export default function WarehouseScreen({ user }) {
         body: {
           items,
           remarks,
+          supplier_id: orderSupplier,
           po_code: orderForm.po_code,
           supply_type: orderForm.supply_type,
           order_placement_date: orderForm.order_placement_date,
@@ -220,7 +245,7 @@ export default function WarehouseScreen({ user }) {
             ? ' The new product(s) will be created once the Inventory approves it.'
             : ''),
       });
-      setRequest({}); setRemarks(''); setNewLines([]); setExisting(EMPTY_EXISTING);
+      setRequest({}); setRemarks(''); setNewLines([]); setExisting(EMPTY_EXISTING); setOrderSupplier(null);
       refresh();
     } catch (error) {
       setMessage({ tone: 'danger', text: error.message });
@@ -229,14 +254,15 @@ export default function WarehouseScreen({ user }) {
 
   async function reviewOrder(order, approve) {
     try {
-      await api(`/orders/${order.id}/review`, {
+      const done = await api(`/orders/${order.id}/review`, {
         method: 'PUT',
         body: { approve, review_remarks: approve ? 'Approved' : 'Rejected on review' },
       });
       setMessage({
         tone: approve ? 'success' : 'info',
         text: approve
-          ? `Order ${order.order_no} approved and added to main inventory.`
+          ? `Order ${order.order_no} approved. Stock is added when it is received.`
+            + (done.email_job ? ` The PO was e-mailed to ${done.supplier_name} (${done.emailed_to}).` : done.supplier_name ? ' The PO was not e-mailed (no supplier e-mail or SMTP not set up); download the PDF from the PO register.' : '')
           : `Order ${order.order_no} rejected.`,
       });
       refresh();
@@ -331,6 +357,7 @@ export default function WarehouseScreen({ user }) {
     ...(canApprove ? [{ key: 'add', label: 'Add stock' }] : []),
     { key: 'order', label: 'Request order' },
     { key: 'po', label: 'PO register' },
+    { key: 'suppliers', label: 'Suppliers' },
     { key: 'approvals', label: `Approvals${(dashboard.pending_orders + dashboard.pending_reconciliations) ? ` (${dashboard.pending_orders + dashboard.pending_reconciliations})` : ''}` },
     { key: 'ledger', label: 'Movements' },
   ];
@@ -556,6 +583,7 @@ export default function WarehouseScreen({ user }) {
         </Card>
       )}
 
+      {tab === 'order' && <ReorderSuggestions onUse={applySuggestions} />}
       {tab === 'order' && (
         <Card>
           <SectionTitle
@@ -594,6 +622,13 @@ export default function WarehouseScreen({ user }) {
               style={{ flex: 1 }}
             />
           </View>
+          <Select
+            label="Supplier (optional)"
+            valueLabel={supplierList.find((x) => x.id === orderSupplier)?.name || null}
+            placeholder={supplierList.length ? 'Choose the supplier' : 'No suppliers yet (Suppliers tab)'}
+            onPress={() => setSupplierPicker(true)}
+            hint="Once approved, the PO is e-mailed to the supplier as a PDF."
+          />
           <Text style={styles.label}>What are you ordering?</Text>
           <View style={[styles.wrap, { marginBottom: 12 }]}>
             <Chip label="Existing product" active={orderMode === 'existing'} onPress={() => setOrderMode('existing')} />
@@ -914,10 +949,29 @@ export default function WarehouseScreen({ user }) {
                   </Text>
                 </View>
               ))}
-              {!!order.outstanding && (
+              {!!order.outstanding && !order.total_damaged && (
                 <Text style={{ fontSize: 12, color: COLORS.warning, marginTop: 4 }}>
                   {order.outstanding} pcs still outstanding.
                 </Text>
+              )}
+              {(!!order.supplier_name || !!order.invoice_no || !!order.total_damaged || !!order.total_short) && (
+                <Text style={[styles.mono, { marginTop: 4 }]}>
+                  {[order.supplier_name && `Supplier ${order.supplier_name}`, order.invoice_no && `invoice ${order.invoice_no}`,
+                    order.total_damaged && `${order.total_damaged} damaged`, order.total_short && `${order.total_short} short`,
+                    order.emailed_at && `PO e-mailed ${String(order.emailed_at).slice(0, 10)}`].filter(Boolean).join(' · ')}
+                </Text>
+              )}
+              {order.status !== 'REJECTED' && (
+                <View style={[styles.row, styles.gap8, { marginTop: 6, flexWrap: 'wrap' }]}>
+                  <Button title="PO PDF" small tone="ghost"
+                    onPress={() => downloadReport('', FileSystem, Sharing, `/orders/${order.id}/pdf`).catch((e) => setMessage({ tone: 'danger', text: e.message }))} />
+                  {canApprove && !!order.supplier?.email && ['APPROVED', 'PARTIAL', 'RECEIVED'].includes(order.status) && (
+                    <Button title={order.emailed_at ? 'E-mail the PO again' : 'E-mail the PO to the supplier'} small tone="ghost"
+                      onPress={() => api(`/orders/${order.id}/email`, { method: 'POST' })
+                        .then((r) => { setMessage({ tone: 'success', text: `PO queued for ${r.to}.` }); po.reload(); })
+                        .catch((e) => setMessage({ tone: 'danger', text: e.message }))} />
+                  )}
+                </View>
               )}
               {!!order.edited_by && (
                 <RemarkLine label={`Edited by ${order.edited_by}`} text={order.edit_remarks} />
@@ -944,6 +998,7 @@ export default function WarehouseScreen({ user }) {
                     const lines = {};
                     order.items.forEach((item) => { lines[item.product_id] = String(item.received_quantity); });
                     setReceiveLines(lines);
+                    setReceiveExtra({ invoice_no: order.invoice_no || '', damaged: Object.fromEntries(order.items.map((i) => [i.product_id, String(i.damaged_quantity || 0)])) });
                   }}
                 />
               )}
@@ -967,6 +1022,19 @@ export default function WarehouseScreen({ user }) {
                           style={[styles.input, { width: 82, textAlign: 'center', paddingVertical: 7 }]}
                         />
                       </View>
+                      <View style={[styles.row, styles.gap8, { alignItems: 'center' }]}>
+                        <Text style={[styles.mono, { width: 120 }]}>Arrived damaged</Text>
+                        <TextInput value={receiveExtra.damaged[item.product_id] ?? '0'} keyboardType="number-pad"
+                          accessibilityLabel={`Damaged ${item.product_name}`}
+                          onChangeText={(v) => setReceiveExtra((x) => ({ ...x, damaged: { ...x.damaged, [item.product_id]: v.replace(/[^0-9]/g, '') } }))}
+                          style={[styles.input, { width: 82, textAlign: 'center', paddingVertical: 6 }]} />
+                        <Text style={[styles.mono, { flex: 1 }]}>
+                          {(() => {
+                            const short = item.quantity - Number(receiveLines[item.product_id] ?? item.received_quantity) - Number(receiveExtra.damaged[item.product_id] ?? 0);
+                            return short > 0 ? `${short} short` : '';
+                          })()}
+                        </Text>
+                      </View>
                       <View style={[styles.row, styles.gap8]}>
                         <TextInput value={receiveBatch[item.product_id]?.batch_no || ''} placeholder="Batch no. (optional)"
                           placeholderTextColor={COLORS.faint} accessibilityLabel={`Batch of ${item.product_name}`}
@@ -986,6 +1054,13 @@ export default function WarehouseScreen({ user }) {
                     style={{ marginTop: 10 }}
                   />
                   <Field
+                    label="Supplier invoice number"
+                    value={receiveExtra.invoice_no}
+                    onChangeText={(v) => setReceiveExtra({ ...receiveExtra, invoice_no: v.slice(0, 60) })}
+                    placeholder="e.g. INV-2026-0418"
+                  />
+                  <Text style={[styles.mono, { marginBottom: 6 }]}>Good pieces go into stock; damaged pieces are recorded for the claim and do not.</Text>
+                  <Field
                     label="Order received location"
                     value={receiveMeta.received_location}
                     onChangeText={(v) => setReceiveMeta({ ...receiveMeta, received_location: v })}
@@ -998,6 +1073,8 @@ export default function WarehouseScreen({ user }) {
           ))}
         </>
       )}
+
+      {tab === 'suppliers' && <SuppliersTab products={dashboard.items} canEdit={canApprove} />}
 
       {tab === 'approvals' && (
         <>
@@ -1103,6 +1180,14 @@ export default function WarehouseScreen({ user }) {
         </Card>
       )}
 
+      <OptionModal
+        visible={supplierPicker}
+        title="Supplier"
+        options={[{ value: null, label: 'No supplier' }, ...supplierList.map((x) => ({ value: x.id, label: x.name, sub: x.email || x.phone || '' }))]}
+        selectedValue={orderSupplier}
+        onSelect={(value) => { setOrderSupplier(value); setSupplierPicker(false); }}
+        onClose={() => setSupplierPicker(false)}
+      />
       <OptionModal
         visible={productPicker}
         searchable

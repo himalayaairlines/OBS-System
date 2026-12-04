@@ -1079,6 +1079,13 @@ def initialize_database():
         initialize_planning(connection)
         from carts import initialize_carts
         initialize_carts(connection)
+        # 7.24: suppliers, batches with expiry dates, route targets.
+        import suppliers
+        suppliers.initialize(connection)
+        import batches
+        batches.initialize(connection)
+        import route_targets
+        route_targets.initialize(connection)
         # 7.21: where each crew member works the cabin (FWD or AFT galley).
         dgm_cols = {r[1] for r in connection.execute("PRAGMA table_info(duty_group_members)")}
         if "station" not in dgm_cols:

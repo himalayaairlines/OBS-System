@@ -516,7 +516,7 @@ function AppContent() {
       onNote={(note) => {
         setBellOpen(false);
         api(`/notifications/${note.id}/read`, { method: 'POST' }).then(refreshUnread).catch(() => {});
-        if (['ORDER_REQUEST', 'EXPIRY'].includes(note.kind)) setPage('warehouse');
+        if (['ORDER_REQUEST', 'ORDER_UPDATE', 'EXPIRY'].includes(note.kind)) setPage('warehouse');
         else if (note.incident_id) { setAlertFocus(note.incident_id); setPage('comms'); }
         else setPage('notifications');
       }} />
@@ -1224,7 +1224,7 @@ function BellPanel({ visible, onClose, cashAlerts, unread, onCash, onAll, onNote
                   <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>{note.title}</Text>
                   <Text style={{ fontSize: 12.5, color: COLORS.muted, marginTop: 2 }} numberOfLines={3}>{note.body}</Text>
                   <Text style={{ fontSize: 12, color: COLORS.primary, marginTop: 2 }}>
-                    {['ORDER_REQUEST', 'EXPIRY'].includes(note.kind) ? 'Open Main Inventory ›' : note.incident_id ? 'Open the alert ›' : 'Open ›'}
+                    {['ORDER_REQUEST', 'ORDER_UPDATE', 'EXPIRY'].includes(note.kind) ? 'Open Main Inventory ›' : note.incident_id ? 'Open the alert ›' : 'Open ›'}
                   </Text>
                 </View>
               </Pressable>

@@ -36,6 +36,7 @@ class OrderItemIn(BaseModel):
 
 class OrderIn(BaseModel):
     items: list[OrderItemIn]
+    supplier_id: int | None = None
     po_code: str = "ANC"
     fiscal_year: str | None = None
     supply_type: str = "OBS"
@@ -55,6 +56,8 @@ class ReceiptItem(BaseModel):
     # 7.24: the delivery's batch number and expiry date (optional).
     batch_no: str | None = Field(default=None, max_length=40)
     expiry_date: str | None = None
+    # 7.24: pieces that arrived damaged (not put into stock), so far.
+    damaged_quantity: int = Field(default=0, ge=0)
 
 
 class OrderReceipt(BaseModel):
@@ -62,6 +65,7 @@ class OrderReceipt(BaseModel):
     received_date: str
     received_location: str
     remarks: str | None = None
+    invoice_no: str | None = Field(default=None, max_length=60)
 
 
 class OrderEdit(BaseModel):
@@ -336,6 +340,11 @@ def _order(connection, order_id):
     if not row:
         raise HTTPException(status_code=404, detail="Order not found.")
     order = dict(row)
+    # 7.24: the supplier, if one was named.
+    sup = connection.execute("SELECT id, name, email, contact_person, phone FROM suppliers WHERE id=?",
+                             (order.get("supplier_id"),)).fetchone() if order.get("supplier_id") else None
+    order["supplier"] = dict(sup) if sup else None
+    order["supplier_name"] = sup["name"] if sup else None
     order["items"] = []
     for row in connection.execute(
         """SELECT oi.*, p.product_code, p.product_name, p.unit
@@ -354,7 +363,10 @@ def _order(connection, order_id):
     order["total_cost"] = round(sum(i["quantity"] * float(i["unit_cost"]) for i in order["items"]), 2)
     order["total_units"] = sum(i["quantity"] for i in order["items"])
     order["total_received"] = sum(i["received_quantity"] for i in order["items"])
+    order["total_damaged"] = sum(int(i.get("damaged_quantity") or 0) for i in order["items"])
     order["outstanding"] = order["total_units"] - order["total_received"]
+    # Short = not delivered at all (damaged pieces did arrive).
+    order["total_short"] = max(0, order["outstanding"] - order["total_damaged"]) if order["status"] in ("RECEIVED", "PARTIAL") else 0
     # Columns matching the PO register sheet, collapsed to one line each.
     order["purchase_items"] = " / ".join(
         f"{i['product_name']}{' (new)' if i['is_new_product'] else ''}" for i in order["items"])
@@ -480,12 +492,15 @@ def create_order(data: OrderIn, user: dict = Depends(requires("warehouse"))):
         cur = connection.execute(
             """INSERT INTO purchase_orders
                    (order_no,po_code,po_number,fiscal_year,supply_type,order_placement_date,
-                    expected_delivery_date,requested_by,requested_at,status,remarks)
-               VALUES (?,?,?,?,?,?,?,?,?, 'PENDING', ?)""",
+                    expected_delivery_date,requested_by,requested_at,status,remarks,supplier_id)
+               VALUES (?,?,?,?,?,?,?,?,?, 'PENDING', ?, ?)""",
             (order_no, code, po_number, fiscal, data.supply_type, placement, expected,
-             user["employee_id"], now_iso(), (data.remarks or "").strip() or None),
+             user["employee_id"], now_iso(), (data.remarks or "").strip() or None, data.supplier_id),
         )
         order_id = cur.lastrowid
+        if data.supplier_id and not connection.execute(
+                "SELECT 1 FROM suppliers WHERE id=? AND active=1", (data.supplier_id,)).fetchone():
+            raise HTTPException(status_code=400, detail="Unknown supplier.")
         for item in data.items:
             if item.product_id:
                 product = connection.execute(
@@ -585,8 +600,21 @@ def review_order(order_id: int, data: OrderReview, user: dict = Depends(requires
             "UPDATE purchase_orders SET status=?, reviewed_by=?, reviewed_at=?, review_remarks=? WHERE id=?",
             (status, user["employee_id"], now_iso(), (data.review_remarks or "").strip() or None, order_id),
         )
+        result = _order(connection, order_id)
+        # 7.24: the agreed prices go into the price history; the supplier gets the PO
+        # by e-mail; the person who raised the order is told.
+        import suppliers
+        emailed = None
+        if data.approve:
+            for item in result["items"]:
+                if item["product_id"]:
+                    suppliers.record_price(connection, result.get("supplier_id"), item["product_id"], item["unit_cost"],
+                                           "PO", result["order_no"], user["employee_id"])
+            emailed = suppliers.email_po(connection, result, result.get("supplier"), user["employee_id"])
+        suppliers.notify_requester(connection, result, status, user)
         connection.commit()
         result = _order(connection, order_id)
+        result["email_job"] = emailed
     finally:
         connection.close()
 
@@ -627,14 +655,20 @@ def receive_order(order_id: int, data: OrderReceipt,
             if not item:
                 raise HTTPException(status_code=400, detail="A product is not on this order.")
             delta = entry.received_quantity - item["received_quantity"]
-            if delta == 0:
-                continue
-            if entry.received_quantity > item["quantity"]:
+            damaged = int(entry.damaged_quantity or 0)
+            if entry.received_quantity + damaged > item["quantity"]:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"{item['product_name']}: received {entry.received_quantity} pcs "
-                           f"exceeds the ordered {item['quantity']} pcs.",
+                    detail=f"{item['product_name']}: received {entry.received_quantity} pcs"
+                           + (f" + {damaged} damaged" if damaged else "")
+                           + f" exceeds the ordered {item['quantity']} pcs.",
                 )
+            if damaged != int(item.get("damaged_quantity") or 0):
+                connection.execute("UPDATE purchase_order_items SET damaged_quantity=? WHERE order_id=? AND product_id=?",
+                                   (damaged, order_id, entry.product_id))
+                moved.append(f"{item['product_name']} damaged {damaged}")
+            if delta == 0:
+                continue
             move_stock(connection, entry.product_id, delta, "ORDER_RECEIPT",
                        f"{order['order_no']} @ {location}", user["employee_id"],
                        batch=_batch(entry.batch_no, entry.expiry_date) if delta > 0 else None)
@@ -645,17 +679,20 @@ def receive_order(order_id: int, data: OrderReceipt,
             moved.append(f"{item['product_name']} {delta:+d}")
 
         totals = connection.execute(
-            "SELECT SUM(quantity) q, SUM(received_quantity) r FROM purchase_order_items WHERE order_id=?",
+            # 7.24: everything arrived (damaged pieces included) = received; damage is claimed separately.
+            "SELECT SUM(quantity) q, SUM(received_quantity + COALESCE(damaged_quantity,0)) r FROM purchase_order_items WHERE order_id=?",
             (order_id,),
         ).fetchone()
         status = "RECEIVED" if int(totals["r"] or 0) >= int(totals["q"] or 0) else "PARTIAL"
         connection.execute(
             """UPDATE purchase_orders SET status=?, received_date=?, received_location=?,
-                   delivery_date=?, remarks=COALESCE(?, remarks) WHERE id=?""",
+                   delivery_date=?, remarks=COALESCE(?, remarks), invoice_no=COALESCE(?, invoice_no) WHERE id=?""",
             # The actual delivery date is the date the goods were received.
             (status, received_date, location, received_date,
-             (data.remarks or "").strip() or None, order_id),
+             (data.remarks or "").strip() or None, (data.invoice_no or "").strip() or None, order_id),
         )
+        import suppliers
+        suppliers.notify_requester(connection, _order(connection, order_id), status, user)
         connection.commit()
         result = _order(connection, order_id)
     finally:
@@ -763,3 +800,196 @@ def movements(product_id: int | None = None, limit: int = 200,
         return [dict(r) for r in connection.execute(sql, params).fetchall()]
     finally:
         connection.close()
+
+
+# --------------------------------------------------------------------------- #
+# 7.24: suppliers, reorder suggestions, price history, PO PDF and e-mail
+# --------------------------------------------------------------------------- #
+class SupplierIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    contact_person: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=200)
+    address: str | None = Field(default=None, max_length=300)
+    notes: str | None = Field(default=None, max_length=500)
+    active: bool = True
+
+
+class SupplierProductIn(BaseModel):
+    product_id: int
+    price: float | None = Field(default=None, ge=0, le=10_000_000)
+    lead_time_days: int | None = Field(default=None, ge=0, le=365)
+    preferred: bool = False
+
+
+class SupplierProductsIn(BaseModel):
+    products: list[SupplierProductIn] = Field(max_length=2000)
+
+
+def _clean_supplier(data: SupplierIn):
+    import re
+    email = (data.email or "").strip() or None
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=400, detail="That e-mail address does not look right.")
+    return {"name": data.name.strip(), "contact_person": (data.contact_person or "").strip() or None,
+            "phone": (data.phone or "").strip() or None, "email": email,
+            "address": (data.address or "").strip() or None, "notes": (data.notes or "").strip() or None,
+            "active": 1 if data.active else 0}
+
+
+@router.get("/suppliers")
+def list_suppliers(include_inactive: bool = False, user: dict = Depends(requires("warehouse"))):
+    import suppliers
+    connection = get_connection()
+    try:
+        return suppliers.suppliers(connection, include_inactive)
+    finally:
+        connection.close()
+
+
+@router.post("/suppliers")
+def create_supplier(data: SupplierIn, user: dict = Depends(requires("warehouse_approve"))):
+    import sqlite3
+    import suppliers
+    row = _clean_supplier(data)
+    connection = get_connection()
+    try:
+        suppliers.initialize(connection)
+        try:
+            sid = connection.execute(
+                """INSERT INTO suppliers(name,contact_person,phone,email,address,notes,active,created_by,created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (*row.values(), user["employee_id"], now_iso())).lastrowid
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=400, detail="A supplier with that name already exists.")
+        connection.commit()
+        result = next(s for s in suppliers.suppliers(connection, True) if s["id"] == sid)
+    finally:
+        connection.close()
+    log_action(user, "SUPPLIERS", "CREATE_SUPPLIER", f"Supplier {row['name']} added.", "supplier", sid)
+    return result
+
+
+@router.put("/suppliers/{supplier_id}")
+def update_supplier(supplier_id: int, data: SupplierIn, user: dict = Depends(requires("warehouse_approve"))):
+    import sqlite3
+    import suppliers
+    row = _clean_supplier(data)
+    connection = get_connection()
+    try:
+        suppliers.initialize(connection)
+        if not connection.execute("SELECT 1 FROM suppliers WHERE id=?", (supplier_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        try:
+            connection.execute(
+                """UPDATE suppliers SET name=?, contact_person=?, phone=?, email=?, address=?, notes=?, active=?,
+                   updated_by=?, updated_at=? WHERE id=?""", (*row.values(), user["employee_id"], now_iso(), supplier_id))
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=400, detail="A supplier with that name already exists.")
+        connection.commit()
+        result = next(s for s in suppliers.suppliers(connection, True) if s["id"] == supplier_id)
+    finally:
+        connection.close()
+    log_action(user, "SUPPLIERS", "UPDATE_SUPPLIER", f"Supplier {row['name']} updated.", "supplier", supplier_id)
+    return result
+
+
+@router.put("/suppliers/{supplier_id}/products")
+def set_supplier_products(supplier_id: int, data: SupplierProductsIn, user: dict = Depends(requires("warehouse_approve"))):
+    """The products a supplier supplies, with price and lead time (replaces the list)."""
+    import suppliers
+    connection = get_connection()
+    try:
+        suppliers.initialize(connection)
+        sup = connection.execute("SELECT * FROM suppliers WHERE id=?", (supplier_id,)).fetchone()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+        keep = []
+        for p in data.products:
+            if not connection.execute("SELECT 1 FROM products WHERE id=?", (p.product_id,)).fetchone():
+                raise HTTPException(status_code=400, detail="Unknown product.")
+            keep.append(p.product_id)
+            connection.execute(
+                """INSERT INTO supplier_products(supplier_id,product_id,price,lead_time_days,preferred,updated_by,updated_at)
+                   VALUES (?,?,?,?,?,?,?) ON CONFLICT(supplier_id,product_id) DO UPDATE SET price=excluded.price,
+                   lead_time_days=excluded.lead_time_days, preferred=excluded.preferred,
+                   updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+                (supplier_id, p.product_id, p.price, p.lead_time_days, 1 if p.preferred else 0, user["employee_id"], now_iso()))
+            if p.preferred:
+                # One preferred supplier per product.
+                connection.execute("UPDATE supplier_products SET preferred=0 WHERE product_id=? AND supplier_id<>?",
+                                   (p.product_id, supplier_id))
+            suppliers.record_price(connection, supplier_id, p.product_id, p.price, "PRICE_LIST", sup["name"], user["employee_id"])
+        marks = ",".join("?" * len(keep)) or "NULL"
+        connection.execute(f"DELETE FROM supplier_products WHERE supplier_id=? AND product_id NOT IN ({marks})",
+                           (supplier_id, *keep))
+        connection.commit()
+        result = next(s for s in suppliers.suppliers(connection, True) if s["id"] == supplier_id)
+    finally:
+        connection.close()
+    log_action(user, "SUPPLIERS", "SUPPLIER_PRODUCTS", f"{sup['name']}: {len(keep)} product(s) with prices.", "supplier", supplier_id)
+    return result
+
+
+@router.get("/orders/reorder-suggestions")
+def reorder_suggestions(user: dict = Depends(requires("warehouse"))):
+    import suppliers
+    connection = get_connection()
+    try:
+        return suppliers.reorder_suggestions(connection)
+    finally:
+        connection.close()
+
+
+@router.get("/products/{product_id}/cost-history")
+def product_cost_history(product_id: int, user: dict = Depends(requires("warehouse"))):
+    import suppliers
+    connection = get_connection()
+    try:
+        product = connection.execute("SELECT id, product_name, product_code, cost FROM products WHERE id=?", (product_id,)).fetchone()
+        if not product:
+            raise HTTPException(status_code=404, detail="Product not found.")
+        rows = suppliers.price_history(connection, product_id)
+        return {"product": dict(product), "history": rows,
+                "first": rows[0]["price"] if rows else None, "latest": rows[-1]["price"] if rows else None,
+                "change_pct": round((rows[-1]["price"] - rows[0]["price"]) / rows[0]["price"] * 100, 1)
+                if len(rows) > 1 and rows[0]["price"] else None}
+    finally:
+        connection.close()
+
+
+@router.get("/orders/{order_id}/pdf")
+def order_pdf(order_id: int, user: dict = Depends(requires("warehouse"))):
+    from fastapi.responses import Response
+    import suppliers
+    connection = get_connection()
+    try:
+        order = _order(connection, order_id)
+        pdf = suppliers.po_pdf(order, order.get("supplier"))
+    finally:
+        connection.close()
+    name = f"PO-{order['order_no'].replace('/', '-')}.pdf"
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/orders/{order_id}/email")
+def email_order(order_id: int, user: dict = Depends(requires("warehouse_approve"))):
+    """Send (again) the approved PO to its supplier."""
+    import suppliers
+    connection = get_connection()
+    try:
+        order = _order(connection, order_id)
+        if order["status"] not in ("APPROVED", "PARTIAL", "RECEIVED"):
+            raise HTTPException(status_code=400, detail="Only an approved order is sent to the supplier.")
+        if not order.get("supplier"):
+            raise HTTPException(status_code=400, detail="This order has no supplier.")
+        if not order["supplier"].get("email"):
+            raise HTTPException(status_code=400, detail="The supplier has no e-mail address.")
+        job = suppliers.email_po(connection, order, order["supplier"], user["employee_id"])
+        if not job:
+            raise HTTPException(status_code=400, detail="E-mail is not set up (SMTP Settings).")
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "ORDER", "EMAIL_PO", f"{order['order_no']} e-mailed to {order['supplier']['email']}.", "purchase_order", order_id)
+    return {"queued": job, "to": order["supplier"]["email"]}

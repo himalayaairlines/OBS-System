@@ -301,6 +301,9 @@ def deliver_due(connect, owner: str, limit: int = 20, job_ids: list[int] | None 
         for job in jobs:
             outcome, error, response = "ACCEPTED", None, None
             message = build_message(job, cfg)
+            # 7.24: attachments (a purchase order's PDF).
+            import suppliers
+            suppliers.attach(connection, message, job["id"])
             if connect_error is not None:
                 kind, error = classify_error(connect_error)
                 outcome = "FAILED" if kind == "PERM" else "TEMP_FAILED"

@@ -1029,6 +1029,89 @@ class CrewSystemTests(unittest.TestCase):
         for p in call("GET", "/load-plans", "INV001")[1]:
             self.assertEqual(call("DELETE", f"/load-plans/{p['id']}", "INV001")[0], 200)
 
+    def test_08p_suppliers_orders(self):
+        """7.24: suppliers with prices; reorder suggestions; PO PDF/e-mail; damaged + invoice; price history; notices."""
+        import mailer
+        import suppliers as sup_book
+        products = call("GET", "/main-inventory", "INV001")[1]
+        prod = sorted(products, key=lambda p: p["product_id"])[-1]
+        pid = prod["product_id"]
+        body = {"name": "Kathmandu Beverages", "contact_person": "Ram", "email": "orders@example.com", "phone": "01-555"}
+        self.assertEqual(call("POST", "/suppliers", CREW[0], body)[0], 403)
+        self.assertEqual(call("POST", "/suppliers", "INV001", {**body, "email": "not-an-email"})[0], 400)
+        status, sup = call("POST", "/suppliers", "INV001", body)
+        self.assertEqual(status, 200, sup)
+        self.assertEqual(call("POST", "/suppliers", "INV001", body)[0], 400)            # same name
+        status, sup = call("PUT", f"/suppliers/{sup['id']}/products", "INV001",
+                           {"products": [{"product_id": pid, "price": 50, "lead_time_days": 5, "preferred": True}]})
+        self.assertEqual((status, sup["products"][0]["price"]), (200, 50), sup)
+        # Below the reorder level: suggested, with the preferred supplier and its price.
+        self.assertEqual(call("PUT", "/main-inventory/stock", "INV001",
+                              {"product_id": pid, "quantity": 0, "reorder_level": 10, "remarks": "count"})[0], 200)
+        sug = [x for x in call("GET", "/orders/reorder-suggestions", "INV001")[1] if x["product_id"] == pid][0]
+        self.assertEqual((sug["supplier_id"], sug["unit_cost"]), (sup["id"], 50))
+        self.assertGreaterEqual(sug["suggested"], 20)
+        # Order from the supplier; the administrator approves; the requester is told.
+        status, order = call("POST", "/orders", "INV001", {"supplier_id": sup["id"],
+                             "items": [{"product_id": pid, "quantity": 20, "unit_cost": 52}]})
+        self.assertEqual((status, order["supplier_name"]), (200, "Kathmandu Beverages"), order)
+        self.assertEqual(call("POST", "/orders", "INV001", {"supplier_id": 99999, "items": [{"product_id": pid, "quantity": 1}]})[0], 400)
+        self.assertEqual(call("GET", "/orders/reorder-suggestions", "INV001")[1].__class__, list)
+        self.assertFalse([x for x in call("GET", "/orders/reorder-suggestions", "INV001")[1]
+                          if x["product_id"] == pid and x["suggested"] >= sug["suggested"]])   # now on order
+        status, order = call("PUT", f"/orders/{order['id']}/review", "ADMIN001", {"approve": True, "review_remarks": "ok"})
+        self.assertEqual((status, order["status"]), (200, "APPROVED"), order)
+        smtp_on = order["email_job"] is not None          # another test module may have set SMTP up
+        if smtp_on:
+            self.assertEqual(order["emailed_to"], "orders@example.com")
+            connection = get_connection()
+            connection.execute("UPDATE notification_jobs SET status='CANCELLED' WHERE id=?", (order["email_job"],))
+            connection.commit()
+            connection.close()
+        notes = call("GET", "/notifications", "INV001")[1]["items"]
+        self.assertTrue(any(n["kind"] == "ORDER_UPDATE" and order["order_no"] in n["title"] for n in notes))
+        status, pdf = call("GET", f"/orders/{order['id']}/pdf", "INV001")
+        self.assertEqual(status, 200)
+        self.assertTrue(pdf.startswith("%PDF"))
+        if not smtp_on:
+            self.assertEqual(call("POST", f"/orders/{order['id']}/email", "INV001")[0], 400)      # SMTP is off
+        # With e-mail set up, the PO goes out with its PDF attached.
+        saved = mailer.load_smtp
+        mailer.load_smtp = lambda c: {"enabled": True, "host": "smtp.example.com", "sender_email": "obs@example.com"}
+        connection = get_connection()
+        try:
+            full = connection.execute("SELECT * FROM suppliers WHERE id=?", (sup["id"],)).fetchone()
+            from routers.warehouse import _order
+            job = sup_book.email_po(connection, _order(connection, order["id"]), dict(full), "TEST")
+            connection.commit()
+            row = dict(connection.execute("SELECT * FROM notification_jobs WHERE id=?", (job,)).fetchone())
+            message = mailer.build_message(row, {"sender_email": "obs@example.com"})
+            sup_book.attach(connection, message, job)
+        finally:
+            mailer.load_smtp = saved
+            connection.execute("UPDATE notification_jobs SET status='CANCELLED' WHERE id=?", (job,))
+            connection.commit()
+            connection.close()
+        self.assertEqual(row["recipient_email"], "orders@example.com")
+        files = [p.get_filename() for p in message.iter_attachments()]
+        self.assertEqual(files, [f"PO-{order['order_no'].replace('/', '-')}.pdf"])
+        # Goods received: 15 good + 5 damaged, invoice number; only the good ones go into stock.
+        recv = lambda good, bad: call("PUT", f"/orders/{order['id']}/receive", "INV001", {  # noqa: E731
+            "received_date": date.today().isoformat(), "received_location": "SGG", "invoice_no": "INV-778",
+            "items": [{"product_id": pid, "received_quantity": good, "damaged_quantity": bad}]})
+        self.assertEqual(recv(18, 5)[0], 400)
+        status, order = recv(15, 5)
+        self.assertEqual((status, order["status"], order["total_damaged"], order["invoice_no"]), (200, "RECEIVED", 5, "INV-778"), order)
+        stock = [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == pid][0]["quantity"]
+        self.assertEqual(stock, 15)
+        perf = [s for s in call("GET", "/suppliers", "INV001")[1] if s["id"] == sup["id"]][0]["performance"]
+        self.assertEqual((perf["orders"], perf["damaged_units"], perf["fill_rate_pct"]), (1, 5, 75.0))
+        # Price history: price list 50, PO 52, then a new price list 55.
+        call("PUT", f"/suppliers/{sup['id']}/products", "INV001", {"products": [{"product_id": pid, "price": 55}]})
+        hist = call("GET", f"/products/{pid}/cost-history", "INV001")[1]
+        self.assertEqual([h["price"] for h in hist["history"]], [50, 52, 55])
+        self.assertEqual(hist["change_pct"], 10.0)
+
     def test_08l_float_per_cart(self):
         """7.24: each cart has its own float; the return crew's opening of a cart
         starts from the same cart's closing; foreign currency in a float needs
