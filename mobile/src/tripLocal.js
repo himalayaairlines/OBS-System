@@ -14,7 +14,7 @@
  * online, and the other iPad never comes into it.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api, readCache, withQueueLock, writeCache } from './api';
+import { api, nextAutoRetry, readCache, withQueueLock, writeCache } from './api';
 
 export const TRIP_KEYS = {
   journal: 'obs.tripJournal',
@@ -357,7 +357,7 @@ export async function flushTripActions() {
     } catch (error) {
       if (error.permanent) {
         done.add(entry.ref);
-        failed.push({ ...entry, reason: error.message, failedAt: new Date().toISOString() });
+        failed.push({ ...entry, reason: error.message, failedAt: entry.failedAt || new Date().toISOString() });
         continue;
       }
       break; // no signal (or the server is down): keep the rest for the next try
@@ -493,9 +493,26 @@ export async function retryFailed(refs = null) {
     const again = failed.filter((f) => !refs || refs.includes(f.ref));
     if (!again.length) return 0;
     const outbox = await readOutbox();
-    outbox.push(...again.map(({ reason, failedAt, ...entry }) => ({ ...entry, attempts: 0 })));   // eslint-disable-line no-unused-vars
+    outbox.push(...again.map(({ reason, ...entry }) => ({ ...entry, attempts: 0 })));   // eslint-disable-line no-unused-vars
     await writeOutbox(outbox);
     await AsyncStorage.setItem(TRIP_KEYS.failed, JSON.stringify(failed.filter((f) => !again.includes(f))));
     return again.length;
+  });
+}
+
+/** 7.25: refused trip steps go back in the outbox by themselves, on the same timetable as sales. */
+export async function autoRetryFailed(now = Date.now()) {
+  return withQueueLock(async () => {
+    const failed = await readFailed();
+    const due = failed.filter((f) => nextAutoRetry(f) <= now);
+    if (!due.length) return 0;
+    const outbox = await readOutbox();
+    const stamp = new Date(now).toISOString();
+    outbox.push(...due.map(({ reason, ...entry }) => ({   // eslint-disable-line no-unused-vars
+      ...entry, attempts: 0, autoRetries: (entry.autoRetries || 0) + 1, lastAutoRetryAt: stamp, lastRejection: reason,
+    })));
+    await writeOutbox(outbox);
+    await AsyncStorage.setItem(TRIP_KEYS.failed, JSON.stringify(failed.filter((f) => !due.includes(f))));
+    return due.length;
   });
 }

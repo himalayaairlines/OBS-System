@@ -289,7 +289,9 @@ export async function flushQueue() {
       }
       if (result.status === 'success' || result.status === 'already_recorded') continue;
       if (result.permanent) {
-        newlyRejected.push({ ...item, reason: result.detail, rejectedAt: new Date().toISOString() });
+        // Keep the retry count, so the automatic retries space out (7.25).
+        newlyRejected.push({ ...item, reason: result.detail, rejectedAt: item.rejectedAt || new Date().toISOString(),
+          lastAutoRetryAt: item.lastAutoRetryAt });
       } else {
         stillQueued.push({ ...item, attempts: (item.attempts || 0) + 1, lastError: result.detail });
       }
@@ -624,4 +626,37 @@ export async function fetchBlobUrl(path) {
     reader.readAsDataURL(blob);
   });
   return base64;
+}
+
+/*
+ * 7.25: rejected sales are tried again by themselves. A refusal is often only
+ * the order things reached the server in (a sale before its PAX load, or a
+ * server not yet updated), so nobody has to press Retry: each one goes back
+ * into the queue after 1 min, 5 min, 15 min, 1 h, 3 h and then every 6 h.
+ * Discard stays for a sale that really must not be uploaded.
+ */
+export const AUTO_RETRY_MINUTES = [1, 5, 15, 60, 180, 360];
+
+export function nextAutoRetry(item) {
+  const n = item.autoRetries || 0;
+  const wait = AUTO_RETRY_MINUTES[Math.min(n, AUTO_RETRY_MINUTES.length - 1)];
+  const from = Date.parse(item.lastAutoRetryAt || item.rejectedAt || item.failedAt || 0) || 0;
+  return from + wait * 60000;
+}
+
+/** Moves the rejected sales that are due back into the upload queue. Returns how many. */
+export async function autoRetryRejected(now = Date.now()) {
+  return withQueueLock(async () => {
+    const rejected = await readRejected();
+    const due = rejected.filter((r) => nextAutoRetry(r) <= now);
+    if (!due.length) return 0;
+    const queue = await readQueue();
+    const queued = new Set(queue.map((q) => q.payload?.order_ref));
+    const stamp = new Date(now).toISOString();
+    await writeQueue([...queue, ...due.filter((r) => !queued.has(r.payload?.order_ref)).map(({ reason, ...r }) => ({   // eslint-disable-line no-unused-vars
+      ...r, attempts: 0, autoRetries: (r.autoRetries || 0) + 1, lastAutoRetryAt: stamp, lastRejection: reason,
+    }))]);
+    await writeRejected(rejected.filter((r) => !due.includes(r)));
+    return due.length;
+  });
 }

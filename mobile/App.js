@@ -6,10 +6,10 @@ import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-
 import NetInfo from '@react-native-community/netinfo';
 
 import {
-  API_BASE, KEYS, api, cached, checkBackendVersion, demoVideoUrl, flushAll, readQueue,
+  API_BASE, KEYS, api, autoRetryRejected, cached, checkBackendVersion, demoVideoUrl, flushAll, readQueue,
   readReconQueue, setSessionEndedHandler, setToken,
 } from './src/api';
-import { flushTripActions, outboxCount } from './src/tripLocal';
+import { autoRetryFailed, flushTripActions, outboxCount } from './src/tripLocal';
 import { prefetchCrew } from './src/crewPrefetch';
 import { notify } from './src/dialog';
 import { COLORS, CONTENT_MAX_WIDTH, ROLE_LABELS, initials, styles } from './src/theme';
@@ -337,6 +337,12 @@ function AppContent() {
     // Taken before anything is awaited, so two triggers at once (back online
     // and the timer) never send the same queued step twice.
     autoSyncBusy.current = true;
+    // 7.25: refused sales and trip steps go back in the queue by themselves (spaced out),
+    // so nobody has to press Retry once the phone is back on Wi-Fi.
+    if (online) {
+      await autoRetryRejected().catch(() => 0);
+      await autoRetryFailed().catch(() => 0);
+    }
     const [queue, reconQueue, steps] = await Promise.all([readQueue(), readReconQueue(), outboxCount()]).catch(() => [[], [], 0]);
     if (!queue.length && !reconQueue.length && !steps) { autoSyncBusy.current = false; return; }
     try {
@@ -359,7 +365,7 @@ function AppContent() {
     } finally {
       autoSyncBusy.current = false;
     }
-  }, [user, refreshQueue]);
+  }, [user, refreshQueue, online]);
 
   useEffect(() => {
     if (!user) return undefined;

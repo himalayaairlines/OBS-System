@@ -5,7 +5,7 @@ import CartReturns from './CartReturns';
 import { ReturnPhotos, SealCheck } from './ReturnExtras';
 
 import {
-  api, editQueuedSale, exportTable, readCache, readQueue, readReconQueue, readRejected, withQueueLock, writeCache,
+  api, editQueuedSale, exportTable, nextAutoRetry, readCache, readQueue, readReconQueue, readRejected, withQueueLock, writeCache,
   writeQueue, writeRejected,
 } from '../api';
 import {
@@ -89,6 +89,14 @@ function ReturnsExport({ online }) {
       <Button title={busy === 'pdf' ? 'Preparing…' : 'PDF (all)'} small tone="ghost" onPress={() => run('pdf')} disabled={!online || !!busy} />
     </View>
   );
+}
+
+/** 7.25: when a refused sale or step is sent again by itself. */
+function retryWhen(item) {
+  const at = nextAutoRetry(item);
+  if (at <= Date.now()) return 'on the next sync (when online)';
+  const mins = Math.round((at - Date.now()) / 60000);
+  return mins < 60 ? `in about ${Math.max(1, mins)} min` : `in about ${Math.round(mins / 60)} h`;
 }
 
 export default function SyncScreen({ user, online, onQueueChange, goToReports, goTo, openCash }) {
@@ -678,17 +686,18 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
       {!isInventory && !!failedSteps.length && (
         <Card style={{ borderColor: COLORS.danger }}>
           <SectionTitle
-            title="Trip steps the server refused"
-            description="These were taken on the iPad but the server would not accept them on upload. Send them again (most go through once the rest of the trip has uploaded); if one is still refused, tell Management. The trip itself carries on."
+            title="Trip steps not accepted yet"
+            description="Sent again by themselves on Wi-Fi, after the rest of the trip has uploaded; nothing to press. If one is still listed after a few hours, tell Management. The trip itself carries on."
           />
           {failedSteps.map((item) => (
             <View key={item.ref} style={styles.listRow}>
               <Text style={{ fontSize: 13, fontWeight: '600' }}>{item.label || item.endpoint}</Text>
               <Text style={{ fontSize: 12, color: COLORS.danger, marginTop: 2 }}>{item.reason}</Text>
+              <Text style={[styles.mono, { marginTop: 2 }]}>Next automatic try: {retryWhen(item)}</Text>
             </View>
           ))}
           <View style={[styles.row, styles.gap8, { marginTop: 8 }]}>
-            <Button title="Send them again" tone="secondary" small style={styles.flex1} onPress={async () => {
+            <Button title="Try now" tone="secondary" small style={styles.flex1} onPress={async () => {
               const n = await retryFailed();
               const out = online ? await flushTripActions().catch(() => null) : null;
               refreshLocal(); onQueueChange?.();
@@ -704,8 +713,8 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
       {!isInventory && !!rejected.length && (
         <Card style={{ borderColor: COLORS.danger }}>
           <SectionTitle
-            title="Rejected — needs a decision"
-            description="The server refused these permanently, so they are held here instead of blocking the queue."
+            title="Not accepted yet — tried again automatically"
+            description="The server did not take these yet, often only because other steps of the trip had not arrived. They are sent again by themselves on Wi-Fi; nothing to press. Discard only a sale that really must not be uploaded."
           />
           {rejected.map((item) => (
             <View key={item.payload.order_ref} style={styles.listRow}>
@@ -713,8 +722,9 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 Seat {item.payload.seat_number} · {item.payload.lines.length} item(s)
               </Text>
               <Text style={{ fontSize: 12, color: COLORS.danger, marginTop: 2 }}>{item.reason}</Text>
+              <Text style={[styles.mono, { marginTop: 2 }]}>Next automatic try: {retryWhen(item)}</Text>
               <View style={[styles.row, styles.gap8, { marginTop: 8 }]}>
-                <Button title="Retry" tone="secondary" small style={styles.flex1} onPress={() => requeue(item)} />
+                <Button title="Try now" tone="secondary" small style={styles.flex1} onPress={() => requeue(item)} />
                 <Button title="Discard" tone="danger" small style={styles.flex1} onPress={() => discard(item)} />
               </View>
             </View>
