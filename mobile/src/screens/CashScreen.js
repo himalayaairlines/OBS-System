@@ -534,8 +534,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             {!!block.has_next_leg && (
               <Text style={styles.mono}>Make up Crew 2's opening float from the remaining float and sales cash first, then count and hand in the rest of the sales cash here.</Text>
             )}
+            <CartSales rows={block.legSheet?.by_cart} title={`${block.legTitle}: sales, crew commission and net by cart`} />
             <CrewCounts block={block} user={user} busy={busy} isAdmin={data.is_admin} allUploaded={data.all_uploaded} onSave={saveBlock} />
-            <CartSales rows={block.legSheet?.by_cart} />
             <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
             {!!block.auto?.transactions && (
               <Text style={styles.mono}>The phones recorded {block.auto.transactions} sale(s) on this sector, worth {npr(block.auto.total_npr)} (every crew login together).</Text>
@@ -556,6 +556,18 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         <TotalRow label="Total Cash Collected (NPR)" value={data.totals.collected} strong />
         <TotalRow label={`Crew Commission (${(data.commission_rate * 100).toFixed(0)}%)`} value={data.totals.commission} />
         <TotalRow label="Net Cash" value={data.totals.net_cash} strong />
+        {(() => {
+          // 7.25: the same split by cart, both sectors together.
+          const byCart = {};
+          (sheets || []).forEach((sh) => (sh.by_cart || []).forEach((r) => {
+            const c = byCart[r.cart] || { cart: r.cart, sales_npr: 0, commission: 0, net: 0, transactions: 0 };
+            c.sales_npr += Number(r.sales_npr || 0); c.commission += Number(r.commission || 0);
+            c.net += Number(r.net || 0); c.transactions += Number(r.transactions || 0);
+            byCart[r.cart] = c;
+          }));
+          const rows = Object.values(byCart).sort((a, b) => a.cart - b.cart);
+          return rows.length ? <CartSales rows={rows} title="By cart (every sector)" /> : null;
+        })()}
         <Text style={[styles.mono, { marginTop: 6 }]}>
           {data.sees_float ? `Floating cash: opening ${money(data.totals.float_open)} · closing ${money(data.totals.float_close)} · ` : ''}Sales recorded by the phones {money(data.totals.system_npr_value)}
         </Text>
@@ -873,11 +885,13 @@ function CartFloat({ block, cart, busy, isAdmin, onSave, onRemarks }) {
 }
 
 /** 7.24: sales, crew commission and net cash of each cart on a sector. */
-function CartSales({ rows }) {
+function CartSales({ rows, title }) {
   if (!rows?.length) return null;
   const sum = (k) => rows.reduce((t, r) => t + Number(r[k] || 0), 0);
   return (
-    <View style={[paper.table, { marginTop: 8 }]}>
+    <View style={{ marginTop: 8 }}>
+    {!!title && <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 4 }}>{title}</Text>}
+    <View style={paper.table}>
       <View style={[paper.tr, paper.head]}>
         <Cell><Text style={paper.th}>Cart</Text></Cell>
         <Cell align="right"><Text style={paper.th}>Sales (NPR)</Text></Cell>
@@ -898,6 +912,7 @@ function CartSales({ rows }) {
         <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('commission'))}</Text></Cell>
         <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('net'))}</Text></Cell>
       </View>
+    </View>
     </View>
   );
 }

@@ -709,6 +709,8 @@ def _render(connection, flight, user):
         if not any(x["cart"] == c for x in by_cart):
             by_cart.append({"cart": c, "sales_npr": 0.0, "transactions": 0, "commission": 0.0, "net": 0.0})
     by_cart.sort(key=lambda x: x["cart"])
+    used_carts = connection.execute(
+        "SELECT 1 FROM sales WHERE flight_id=? AND cart IS NOT NULL LIMIT 1", (flight["id"],)).fetchone() is not None
     # 7.19: cash reconcile, per crew. (Opening - closing floating cash) is the
     # float paid out as change; add the sales (every currency at the finance
     # rate, in NPR) and the result must equal the cash sales collection.
@@ -798,7 +800,8 @@ def _render(connection, flight, user):
         "may_section": {x: _may_section(user, x, flight) for x in SECTIONS},
         "opening_from_previous": opening_from_previous, "sees_float": sees_float,
         "may_approve": "cash_approve" in perms and status != "APPROVED",
-        "carts": carts, "by_cart": by_cart if carts else [],
+        # 7.25: per cart whenever the trip used carts, by its loads or by its sales.
+        "carts": carts, "by_cart": by_cart if (carts or used_carts) else [],
         "is_admin": _is_admin(user),
     }
 
