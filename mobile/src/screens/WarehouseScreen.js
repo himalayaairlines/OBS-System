@@ -44,6 +44,9 @@ export default function WarehouseScreen({ user }) {
   });
   const [orderCalendar, setOrderCalendar] = useState(null);
   const [newLines, setNewLines] = useState([]);
+  // 7.24: an existing product is added through the same box as a new one.
+  const EMPTY_EXISTING = { product_id: null, quantity: '', unit_cost: '' };
+  const [existing, setExisting] = useState(EMPTY_EXISTING);
   const [newProduct, setNewProduct] = useState({
     new_product_code: '', new_product_name: '', new_product_category: 'Beverage',
     new_product_unit: 'pcs', new_selling_price: '', unit_cost: '', quantity: '',
@@ -147,6 +150,19 @@ export default function WarehouseScreen({ user }) {
     }
   }
 
+  function addExistingLine() {
+    const quantity = Number(existing.quantity || 0);
+    if (!existing.product_id || quantity <= 0) {
+      return setMessage({ tone: 'warning', text: 'Choose a product and type the quantity.' });
+    }
+    if (request[existing.product_id]) {
+      return setMessage({ tone: 'warning', text: 'This product is already on the order. Change its line below instead.' });
+    }
+    setRequest((previous) => ({ ...previous, [existing.product_id]: { quantity: String(quantity), unit_cost: existing.unit_cost } }));
+    setExisting(EMPTY_EXISTING);
+    setMessage(null);
+  }
+
   function addNewLine() {
     const line = {
       quantity: Number(newProduct.quantity || 0),
@@ -173,8 +189,8 @@ export default function WarehouseScreen({ user }) {
   async function submitOrder() {
     const items = [
       ...Object.entries(request)
-        .filter(([, quantity]) => Number(quantity) > 0)
-        .map(([id, quantity]) => ({ product_id: Number(id), quantity: Number(quantity) })),
+        .filter(([, line]) => Number(line.quantity) > 0)
+        .map(([id, line]) => ({ product_id: Number(id), quantity: Number(line.quantity), unit_cost: Number(line.unit_cost || 0) })),
       ...newLines,
     ];
     if (!items.length) return setMessage({ tone: 'warning', text: 'Add at least one product to the order.' });
@@ -193,11 +209,12 @@ export default function WarehouseScreen({ user }) {
       setMessage({
         tone: 'success',
         text: `Order ${order.order_no} raised and sent for approval.`
+          + (order.notified ? ` ${order.notified} inventory user(s) notified.` : '')
           + (order.has_new_products
             ? ' The new product(s) will be created once the Inventory approves it.'
             : ''),
       });
-      setRequest({}); setRemarks(''); setNewLines([]);
+      setRequest({}); setRemarks(''); setNewLines([]); setExisting(EMPTY_EXISTING);
       refresh();
     } catch (error) {
       setMessage({ tone: 'danger', text: error.message });
@@ -545,9 +562,56 @@ export default function WarehouseScreen({ user }) {
             <Chip label="New product" active={orderMode === 'new'} onPress={() => setOrderMode('new')} />
           </View>
 
-          {orderMode === 'existing' ? (
-            <Button title="Choose products from the warehouse" tone="secondary" onPress={() => setProductPicker(true)} />
-          ) : (
+          {orderMode === 'existing' ? (() => {
+            const item = dashboard.items.find((i) => i.product_id === existing.product_id);
+            return (
+              <View style={{ backgroundColor: COLORS.surfaceAlt, padding: 12, borderRadius: 10 }}>
+                <Select
+                  label="Product"
+                  valueLabel={item ? `${item.product_code} · ${item.product_name}` : 'Choose a product from the warehouse'}
+                  onPress={() => setProductPicker(true)}
+                />
+                {!!item && (
+                  <>
+                    <Text style={[styles.mono, { marginBottom: 10 }]}>
+                      Currently {item.quantity} {item.unit || 'pcs'} in the warehouse · reorder at {item.reorder_level}
+                    </Text>
+                    <View style={[styles.row, styles.gap8]}>
+                      <Field label="Code" value={item.product_code || ''} editable={false} style={{ flex: 1 }} />
+                      <Field label="Product name" value={item.product_name || ''} editable={false} style={{ flex: 2 }} />
+                    </View>
+                    <View style={[styles.row, styles.gap8]}>
+                      <Field label="Category" value={item.category || ''} editable={false} style={{ flex: 1 }} />
+                      <Field label="Unit" value={item.unit || 'pcs'} editable={false} style={{ flex: 1 }} />
+                    </View>
+                  </>
+                )}
+                <View style={[styles.row, styles.gap8]}>
+                  <Field
+                    label="Quantity (pcs)"
+                    value={existing.quantity}
+                    onChangeText={(v) => setExisting({ ...existing, quantity: v.replace(/[^0-9]/g, '') })}
+                    keyboardType="number-pad"
+                    style={{ flex: 1 }}
+                  />
+                  <Field
+                    label="Cost each"
+                    value={existing.unit_cost}
+                    onChangeText={(v) => setExisting({ ...existing, unit_cost: v.replace(/[^0-9.]/g, '') })}
+                    keyboardType="decimal-pad"
+                    style={{ flex: 1 }}
+                  />
+                  <Field
+                    label="Selling price"
+                    value={item ? String(item.selling_price ?? '') : ''}
+                    editable={false}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+                <Button title="Add this line" tone="secondary" small onPress={addExistingLine} />
+              </View>
+            );
+          })() : (
             <View style={{ backgroundColor: COLORS.surfaceAlt, padding: 12, borderRadius: 10 }}>
               <Text style={[styles.mono, { marginBottom: 10 }]}>
                 The product is created only once the Inventory approves this order.
@@ -630,20 +694,32 @@ export default function WarehouseScreen({ user }) {
               />
             </View>
           ))}
-          {Object.entries(request).filter(([, q]) => Number(q) > 0).map(([id, quantity]) => {
+          {Object.entries(request).map(([id, line]) => {
             const item = dashboard.items.find((i) => i.product_id === Number(id));
             return (
               <View key={id} style={[styles.rowBetween, styles.listRow]}>
                 <View style={styles.flex1}>
-                  <Text style={{ fontSize: 14, fontWeight: '600' }}>{item?.product_name}</Text>
-                  <Text style={styles.mono}>Currently {item?.quantity} in warehouse</Text>
+                  <View style={[styles.row, styles.gap8]}>
+                    <Text style={{ fontSize: 14, fontWeight: '600' }}>{item?.product_name}</Text>
+                    <Pill label="IN STOCK" tone="info" />
+                  </View>
+                  <Text style={styles.mono}>
+                    {item?.product_code} · {line.quantity} pcs · cost {npr(Number(line.unit_cost || item?.cost || 0))} · sells {npr(item?.selling_price)} · now {item?.quantity} in warehouse
+                  </Text>
                 </View>
                 <TextInput
-                  value={String(quantity)}
+                  value={String(line.quantity)}
                   onChangeText={(text) =>
-                    setRequest((previous) => ({ ...previous, [id]: text.replace(/[^0-9]/g, '') }))}
+                    setRequest((previous) => ({ ...previous, [id]: { ...previous[id], quantity: text.replace(/[^0-9]/g, '') } }))}
                   keyboardType="number-pad"
+                  accessibilityLabel={`Quantity of ${item?.product_name}`}
                   style={[styles.input, { width: 78, textAlign: 'center', paddingVertical: 7 }]}
+                />
+                <Button
+                  title="Remove"
+                  tone="ghost"
+                  small
+                  onPress={() => setRequest((previous) => { const next = { ...previous }; delete next[id]; return next; })}
                 />
               </View>
             );
@@ -978,20 +1054,19 @@ export default function WarehouseScreen({ user }) {
 
       <OptionModal
         visible={productPicker}
-        multi
-        title="Select products to order"
+        searchable
+        title="Select the product to order"
         options={dashboard.items.map((i) => ({
           value: i.product_id,
           label: i.product_name,
           sub: `${i.quantity} in stock · reorder at ${i.reorder_level}`,
         }))}
-        selectedValue={Object.keys(request).filter((k) => Number(request[k]) > 0).map(Number)}
-        onSelect={(value) => setRequest((previous) => {
-          const next = { ...previous };
-          if (Number(next[value] || 0) > 0) delete next[value];
-          else next[value] = '100';
-          return next;
-        })}
+        selectedValue={existing.product_id}
+        onSelect={(value) => {
+          const item = dashboard.items.find((i) => i.product_id === value);
+          setExisting({ product_id: value, quantity: existing.quantity, unit_cost: item?.cost != null ? String(item.cost) : '' });
+          setProductPicker(false);
+        }}
         onClose={() => setProductPicker(false)}
       />
       <OptionModal

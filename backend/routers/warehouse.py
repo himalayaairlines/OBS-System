@@ -384,6 +384,37 @@ def list_orders(status: str | None = None, supply_type: str | None = None,
         connection.close()
 
 
+ORDER_NOTIFY_ROLES = ("inventory", "inventory_supervisor")
+
+
+def _notify_order_request(connection, order, requester):
+    """7.24: a new order request goes to every inventory user's bell
+    (the one who raised it excepted). Returns how many were notified."""
+    from comms_core import iso, utc_now
+    lines = []
+    for item in order.get("items") or []:
+        name = item.get("product_name") or item.get("new_product_name") or "Product"
+        lines.append(f"{name} {item.get('quantity')} pcs" + (" (new product)" if item.get("is_new_product") else ""))
+    body = (f"{requester['name']} requested {order.get('total_units', 0)} pcs ({order.get('supply_type')}): "
+            + "; ".join(lines[:8]) + (f"; and {len(lines) - 8} more" if len(lines) > 8 else "")
+            + (f". Remarks: {order['remarks']}" if order.get("remarks") else "")
+            + ". Open Main Inventory > Approvals to review it.")[:1000]
+    title = f"New order request {order['order_no']}"
+    marks = ",".join("?" * len(ORDER_NOTIFY_ROLES))
+    users = connection.execute(
+        f"SELECT id FROM users WHERE active=1 AND role IN ({marks}) AND employee_id<>?",
+        (*ORDER_NOTIFY_ROLES, requester["employee_id"])).fetchall()
+    now = iso(utc_now())
+    count = 0
+    for u in users:
+        count += connection.execute(
+            """INSERT OR IGNORE INTO user_notifications
+               (user_id,idempotency_key,incident_id,product_id,kind,severity,title,body,created_at)
+               VALUES (?,?,NULL,NULL,'ORDER_REQUEST',NULL,?,?,?)""",
+            (u["id"], f"ORDER_REQUEST:{order['id']}:{u['id']}", title, body, now)).rowcount
+    return count
+
+
 @router.post("/orders")
 def create_order(data: OrderIn, user: dict = Depends(requires("warehouse"))):
     if not data.items:
@@ -462,6 +493,9 @@ def create_order(data: OrderIn, user: dict = Depends(requires("warehouse"))):
             )
         connection.commit()
         result = _order(connection, order_id)
+        notified = _notify_order_request(connection, result, user)
+        connection.commit()
+        result["notified"] = notified
     finally:
         connection.close()
 

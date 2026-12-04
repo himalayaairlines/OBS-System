@@ -509,7 +509,14 @@ function AppContent() {
   const bellPanel = (
     <BellPanel visible={bellOpen} onClose={() => setBellOpen(false)} cashAlerts={cashAlerts} unread={unread.unread || 0}
       onCash={(alert) => { setBellOpen(false); setCashFocus(alert.flight_id); setPage('cash'); }}
-      onAll={() => { setBellOpen(false); setPage('notifications'); }} />
+      onAll={() => { setBellOpen(false); setPage('notifications'); }}
+      onNote={(note) => {
+        setBellOpen(false);
+        api(`/notifications/${note.id}/read`, { method: 'POST' }).then(refreshUnread).catch(() => {});
+        if (note.kind === 'ORDER_REQUEST') setPage('warehouse');
+        else if (note.incident_id) { setAlertFocus(note.incident_id); setPage('comms'); }
+        else setPage('notifications');
+      }} />
   );
 
   const content = (
@@ -1156,7 +1163,13 @@ function Sidebar({ items, page, onSelect, collapsed, folded, onFold, onToggle, u
 }
 
 /** 7.24: what the bell holds: cash differences first, then the notifications. */
-function BellPanel({ visible, onClose, cashAlerts, unread, onCash, onAll }) {
+function BellPanel({ visible, onClose, cashAlerts, unread, onCash, onAll, onNote }) {
+  // 7.24: the latest unread notifications (order requests, stock alerts...) listed in the drop-down.
+  const [notes, setNotes] = useState([]);
+  useEffect(() => {
+    if (!visible) return;
+    api('/notifications?unread_only=true&limit=8').then((d) => setNotes(d?.items || [])).catch(() => setNotes([]));
+  }, [visible, unread]);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(8,20,38,0.25)' }} accessibilityLabel="Close notifications">
@@ -1187,6 +1200,28 @@ function BellPanel({ visible, onClose, cashAlerts, unread, onCash, onAll }) {
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 13, color: COLORS.text }}>{alert.message}</Text>
                   <Text style={{ fontSize: 12, color: COLORS.primary, marginTop: 2 }}>Open the cash sheet ›</Text>
+                </View>
+              </Pressable>
+            ))}
+            {!!notes.length && (
+              <Text style={[styles.label, { paddingHorizontal: 14, paddingTop: 10, marginBottom: 4 }]}>
+                Unread ({unread})
+              </Text>
+            )}
+            {notes.map((note) => (
+              <Pressable key={note.id} onPress={() => onNote(note)} accessibilityRole="button"
+                style={({ hovered }) => ({
+                  flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 10,
+                  borderBottomWidth: 1, borderBottomColor: COLORS.border, backgroundColor: hovered ? COLORS.surfaceAlt : 'transparent',
+                })}>
+                <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 6,
+                  backgroundColor: ['CRITICAL', 'OUT'].includes(note.severity) ? COLORS.danger : COLORS.info }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>{note.title}</Text>
+                  <Text style={{ fontSize: 12.5, color: COLORS.muted, marginTop: 2 }} numberOfLines={3}>{note.body}</Text>
+                  <Text style={{ fontSize: 12, color: COLORS.primary, marginTop: 2 }}>
+                    {note.kind === 'ORDER_REQUEST' ? 'Open Main Inventory ›' : note.incident_id ? 'Open the alert ›' : 'Open ›'}
+                  </Text>
                 </View>
               </Pressable>
             ))}

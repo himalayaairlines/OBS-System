@@ -9,7 +9,7 @@ import { Banner, Button, Card, Chip, Notice, PageHeader, Pagination } from '../u
 import { Dot, SeverityPill, StatusPill, has, when } from './comms/shared';
 
 /** The signed-in user's own in-app notifications. */
-export default function NotificationsScreen({ user, online, openAlert, onChange }) {
+export default function NotificationsScreen({ user, online, openAlert, onChange, goTo }) {
   const [filter, setFilter] = useState('all');
   const [severity, setSeverity] = useState(null);
   const [message, setMessage] = useState(null);
@@ -108,6 +108,10 @@ export default function NotificationsScreen({ user, online, openAlert, onChange 
                 {!!item.incident_status && <StatusPill status={item.incident_status} />}
                 {canAck && !!item.incident_id && ['OPEN', 'ESCALATED'].includes(item.incident_status) && (
                   <Button title="Acknowledge" tone="success" small onPress={() => acknowledge(item)} />
+                )}
+                {item.kind === 'ORDER_REQUEST' && !!goTo && (
+                  <Button title="Open Main Inventory" tone="ghost" small
+                    onPress={() => { markRead(item); goTo('warehouse'); }} />
                 )}
                 {canOpen && !!item.incident_id && (
                   <Button title="Open alert" tone="ghost" small

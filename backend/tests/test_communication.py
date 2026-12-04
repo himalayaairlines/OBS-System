@@ -758,6 +758,30 @@ class RegressionTests(Base):
             worker.join(timeout=5)
 
 
+class OrderRequestNotificationTests(Base):
+    def test_new_order_request_reaches_every_inventory_user(self):
+        """7.24: a submitted order request lands on the bell of every other inventory user."""
+        before = call("GET", "/notifications", "ISUP001")[1]["unread"]
+        mine = call("GET", "/notifications", "INV001")[1]["unread"]
+        status, order = call("POST", "/orders", "INV001", {
+            "items": [{"product_id": self.p1, "quantity": 24, "unit_cost": 55},
+                      {"quantity": 10, "unit_cost": 30, "new_product_code": "ZZ99N", "new_product_name": "Test Tea"}],
+            "remarks": "Festival stock"})
+        self.assertEqual(status, 200, order)
+        self.assertGreaterEqual(order["notified"], 1)
+        inbox = call("GET", "/notifications", "ISUP001")[1]
+        self.assertEqual(inbox["unread"], before + 1)
+        note = inbox["items"][0]
+        self.assertEqual((note["kind"], note["title"]), ("ORDER_REQUEST", f"New order request {order['order_no']}"))
+        self.assertIn("24 pcs", note["body"])
+        self.assertIn("Test Tea 10 pcs (new product)", note["body"])
+        self.assertIn("Festival stock", note["body"])
+        # The one who raised it is not notified about their own request.
+        self.assertEqual(call("GET", "/notifications", "INV001")[1]["unread"], mine)
+        item = [i for i in order["items"] if i["product_id"] == self.p1][0]
+        self.assertEqual(item["unit_cost"], 55)
+
+
 class PaginationTests(Base):
     """Every growing list pages on the server and stays backward compatible."""
 
