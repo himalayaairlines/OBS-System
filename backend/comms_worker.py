@@ -122,6 +122,17 @@ def run_cycle(connect=get_connection, owner: str = "local") -> dict:
     result = {"outbox": process_outbox(connect)}
     result["scheduled"] = run_scheduled(connect, owner)
     result["delivery"] = mailer.deliver_due(connect, owner)
+    # 7.24: batches about to expire reach every inventory user's bell once.
+    try:
+        import batches
+        connection = connect()
+        try:
+            result["expiry"] = batches.notify_expiring(connection)
+            connection.commit()
+        finally:
+            connection.close()
+    except Exception:  # noqa: BLE001 - never stop the cycle for this
+        logger.exception("Expiry check failed")
     return result
 
 

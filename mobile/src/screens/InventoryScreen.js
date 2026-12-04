@@ -409,6 +409,41 @@ function LoadTab({ notify }) {
   }, [flightId]);
 
   const planFor = (id) => plan?.lines?.find((l) => l.product_id === id);
+  // 7.24: standard load plans per route / aircraft, per cart.
+  const [planForm, setPlanForm] = useState(null);
+
+  function applyPlan(p) {
+    const next = {};
+    stock.forEach((item) => { next[item.product_id] = '0'; });
+    p.lines.filter((l) => l.cart === cartNo).forEach((l) => { next[l.product_id] = String(l.quantity); });
+    setLines(next);
+    notify({ tone: 'info', text: `"${p.name}" filled in for Cart ${cartNo}. Check the quantities, then press Save load.` });
+  }
+
+  async function savePlan() {
+    const other = cartNo === 1 ? 2 : 1;
+    const planLines = [];
+    stock.forEach((item) => {
+      const mine = Number(lines[item.product_id] || 0);
+      const theirs = cartLoaded(inventory.find((i) => i.product_id === item.product_id), other);
+      if (mine > 0) planLines.push({ product_id: item.product_id, cart: cartNo, quantity: mine });
+      if (theirs > 0) planLines.push({ product_id: item.product_id, cart: other, quantity: theirs });
+    });
+    try {
+      await api('/load-plans', { method: 'PUT', body: { name: planForm.name.trim(), route: planForm.route || '*', aircraft_type: planForm.aircraft || '*', lines: planLines } });
+      setPlan(await api(`/stock-plan/${flightId}`));
+      setPlanForm(null);
+      notify({ tone: 'success', text: 'Load plan saved. It is offered on every trip of that route and aircraft.' });
+    } catch (error) {
+      notify({ tone: 'danger', text: error.message });
+    }
+  }
+
+  async function deletePlan(p) {
+    const sure = await confirm({ title: `Remove the load plan "${p.name}"?`, message: 'Loads already saved are not changed.', confirmText: 'Remove', tone: 'danger' });
+    if (!sure) return;
+    try { await api(`/load-plans/${p.id}`, { method: 'DELETE' }); setPlan(await api(`/stock-plan/${flightId}`)); } catch (error) { notify({ tone: 'danger', text: error.message }); }
+  }
 
   function applySuggestion() {
     if (!plan) return;
@@ -518,13 +553,43 @@ function LoadTab({ notify }) {
             <Text style={{ fontSize: 14, fontWeight: '700', color: COLORS.primary }}>Suggested load for {plan.station}</Text>
             <Text style={styles.mono}>
               {plan.trips_used
-                ? `From the last ${plan.trips_used} trip(s) to ${plan.station}: average sold + ${plan.margin_pct}%. A saved standard load replaces the average.`
+                ? `From ${plan.basis || `the last ${plan.trips_used} trip(s) to ${plan.station}`}: ${plan.per_passenger ? `sold per passenger × this trip's ${plan.passengers} passengers` : 'average sold'} + ${plan.margin_pct}%. A saved standard load replaces it.`
                 : `No earlier trip to ${plan.station} yet; save a standard load to have one suggested.`}
             </Text>
+            {!!(plan.load_plans || []).length && (
+              <View style={{ marginTop: 8 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text }}>Standard load plans for {plan.route}{plan.aircraft_type ? ` · ${plan.aircraft_type}` : ''}</Text>
+                {plan.load_plans.map((p) => (
+                  <View key={p.id} style={[styles.row, { gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }]}>
+                    <Button title={`Use "${p.name}" for Cart ${cartNo}`} tone="secondary" small onPress={() => applyPlan(p)} />
+                    <Text style={styles.mono}>{p.route === '*' ? 'all routes' : p.route} · {p.aircraft_type === '*' ? 'any aircraft' : p.aircraft_type} · Cart 1 {p.units['1']} · Cart 2 {p.units['2']} units</Text>
+                    <Button title="Remove" tone="ghost" small onPress={() => deletePlan(p)} />
+                  </View>
+                ))}
+              </View>
+            )}
             <View style={[styles.row, { gap: 8, flexWrap: 'wrap', marginTop: 8 }]}>
               <Button title="Fill with the suggestion" tone="secondary" small onPress={applySuggestion} disabled={!plan.lines.some((l) => l.recommended > 0)} />
               <Button title={`Save these as the standard for ${plan.station}`} tone="ghost" small onPress={saveStandard} />
+              <Button title="Save both carts as a load plan" tone="ghost" small
+                onPress={() => setPlanForm({ name: `${plan.route} standard`, route: plan.route, aircraft: plan.aircraft_type || '*' })} />
             </View>
+            {!!planForm && (
+              <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: COLORS.surface }}>
+                <Text style={[styles.mono, { marginBottom: 4 }]}>Saves Cart {cartNo} as typed below and the other cart as loaded now.</Text>
+                <View style={[styles.row, { gap: 8, flexWrap: 'wrap' }]}>
+                  <Field label="Plan name" value={planForm.name} onChangeText={(v) => setPlanForm({ ...planForm, name: v.slice(0, 60) })} style={{ flex: 2, minWidth: 180 }} />
+                  <Field label="Route (* = all)" value={planForm.route} autoCapitalize="characters"
+                    onChangeText={(v) => setPlanForm({ ...planForm, route: v.toUpperCase().replace(/[^A-Z*-]/g, '').slice(0, 7) })} style={{ flex: 1, minWidth: 120 }} />
+                  <Field label="Aircraft (* = any)" value={planForm.aircraft} autoCapitalize="characters"
+                    onChangeText={(v) => setPlanForm({ ...planForm, aircraft: v.toUpperCase().slice(0, 20) })} style={{ flex: 1, minWidth: 120 }} />
+                </View>
+                <View style={[styles.row, { gap: 8 }]}>
+                  <Button title="Save load plan" small onPress={savePlan} disabled={!planForm.name.trim()} />
+                  <Button title="Cancel" small tone="ghost" onPress={() => setPlanForm(null)} />
+                </View>
+              </View>
+            )}
           </View>
         )}
         <SearchBar value={search} onChangeText={setSearch} placeholder="Search product name…" />
@@ -554,7 +619,17 @@ function LoadTab({ notify }) {
               {!!planFor(item.product_id)?.recommended && (
                 <Text style={{ fontSize: 12, color: COLORS.primary, marginTop: 2 }}>
                   Suggested {planFor(item.product_id).recommended}
-                  {planFor(item.product_id).standard != null ? ' (standard load)' : ` (avg sold ${planFor(item.product_id).avg_sold}, most ${planFor(item.product_id).max_sold})`}
+                  {planFor(item.product_id).standard != null ? ' (standard load)'
+                    : planFor(item.product_id).per_100_pax != null
+                      ? ` (${planFor(item.product_id).per_100_pax} sold per 100 passengers, most ${planFor(item.product_id).max_sold} on a trip)`
+                      : ` (avg sold ${planFor(item.product_id).avg_sold}, most ${planFor(item.product_id).max_sold})`}
+                </Text>
+              )}
+              {delta > 0 && (item.batches || []).length > 0 && (
+                <Text style={{ fontSize: 12, color: (item.batches[0].status !== 'OK') ? COLORS.danger : COLORS.muted, marginTop: 2 }}>
+                  {item.untracked_qty > 0 ? `Take the ${item.untracked_qty} pcs without a batch first, then ` : 'Take '}
+                  batch {item.batches[0].batch_no || '(no number)'}{item.batches[0].expiry_date ? `, expires ${item.batches[0].expiry_date}` : ''} ({item.batches[0].remaining_qty} pcs)
+                  {item.batches[0].status === 'EXPIRED' ? ' — EXPIRED, do not load' : ''}
                 </Text>
               )}
               {delta !== 0 && (

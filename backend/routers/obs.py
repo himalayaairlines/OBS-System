@@ -969,9 +969,54 @@ def _station(connection, root):
     return station_of(dict(root), hub_of(rows) if rows else "KTM")[0]
 
 
+LOAD_PLAN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS load_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    route TEXT NOT NULL DEFAULT '*',
+    aircraft_type TEXT NOT NULL DEFAULT '*',
+    notes TEXT, updated_by TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS load_plan_lines (
+    plan_id INTEGER NOT NULL REFERENCES load_plans(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    cart INTEGER NOT NULL DEFAULT 1,
+    quantity INTEGER NOT NULL,
+    PRIMARY KEY (plan_id, product_id, cart)
+);
+"""
+
+
+def _load_plans(connection, route=None, aircraft_type=None):
+    """7.24: standard load plans; with a route/aircraft, only those that fit it, best match first."""
+    connection.executescript(LOAD_PLAN_SCHEMA)
+    plans = [dict(r) for r in connection.execute("SELECT * FROM load_plans ORDER BY route, aircraft_type, name")]
+    lines = {}
+    for r in connection.execute(
+            """SELECT l.*, p.product_name FROM load_plan_lines l JOIN products p ON p.id=l.product_id
+               ORDER BY l.cart, p.category, p.product_name"""):
+        lines.setdefault(r["plan_id"], []).append(dict(r))
+    out = []
+    for p in plans:
+        p["lines"] = lines.get(p["id"], [])
+        p["units"] = {str(c): sum(x["quantity"] for x in p["lines"] if x["cart"] == c) for c in (1, 2)}
+        if route is not None:
+            if p["route"] not in ("*", route) or p["aircraft_type"] not in ("*", (aircraft_type or "").upper()):
+                continue
+            p["match"] = (p["route"] != "*") * 2 + (p["aircraft_type"] != "*")
+        out.append(p)
+    if route is not None:
+        out.sort(key=lambda p: -p["match"])
+    return out
+
+
 @router.get("/stock-plan/{flight_id}")
 def stock_plan(flight_id: int, user: dict = Depends(requires("inventory"))):
+    """What to load. 7.24: from the trips on the same route (and time of day, when there
+    are enough), as a rate per passenger scaled to this trip's passengers; plus the
+    standard load plans that fit the route and aircraft."""
     import math
+    import time_bands
     connection = get_connection()
     try:
         connection.executescript(PLAN_SCHEMA)
@@ -980,15 +1025,35 @@ def stock_plan(flight_id: int, user: dict = Depends(requires("inventory"))):
         if not root:
             raise HTTPException(status_code=404, detail="Flight not found.")
         station = _station(connection, root)
-        # Earlier trips (outbound legs) to or from the same station.
-        candidates = connection.execute(
-            """SELECT id, origin, destination, flight_date FROM flights
-               WHERE (direction <> 'RETURN' OR linked_flight_id IS NULL) AND id <> ? AND flight_date <= ?
-                 AND (origin=? OR destination=?)
-                 AND EXISTS (SELECT 1 FROM inventory i WHERE i.flight_id=flights.id AND i.loaded_quantity > 0)
-               ORDER BY flight_date DESC, id DESC LIMIT ?""",
-            (root_id, root["flight_date"], station, station, PLAN_TRIPS)).fetchall()
+        route = f"{root['origin']}-{root['destination']}"
+        bands = time_bands.settings(connection)["bands"]
+        band = time_bands.band_of(root["departure_time"], bands)
+        loaded = "EXISTS (SELECT 1 FROM inventory i WHERE i.flight_id=flights.id AND i.loaded_quantity > 0)"
+        base = f"""SELECT id, origin, destination, flight_date, departure_time FROM flights
+                   WHERE (direction <> 'RETURN' OR linked_flight_id IS NULL) AND id <> ? AND flight_date <= ? AND {loaded}"""
+        same_route = connection.execute(base + " AND origin=? AND destination=? ORDER BY flight_date DESC, id DESC LIMIT 40",
+                                        (root_id, root["flight_date"], root["origin"], root["destination"])).fetchall()
+        same_band = [r for r in same_route if time_bands.band_of(r["departure_time"], bands) == band] if root["departure_time"] else []
+        if len(same_band) >= 3:
+            candidates, basis = same_band[:PLAN_TRIPS], f"the last {min(len(same_band), PLAN_TRIPS)} {route} trip(s) in the {band.title()} band"
+        elif len(same_route) >= 3:
+            candidates, basis = same_route[:PLAN_TRIPS], f"the last {min(len(same_route), PLAN_TRIPS)} {route} trip(s)"
+        else:
+            candidates = connection.execute(
+                base + " AND (origin=? OR destination=?) ORDER BY flight_date DESC, id DESC LIMIT ?",
+                (root_id, root["flight_date"], station, station, PLAN_TRIPS)).fetchall()
+            basis = f"the last {len(candidates)} trip(s) to {station}"
         trip_ids = [r["id"] for r in candidates]
+
+        def trip_pax(tid):
+            legs = trip_legs(connection, tid)
+            marks = ",".join("?" * len(legs))
+            return int(connection.execute(f"SELECT COALESCE(SUM(passengers),0) FROM flights WHERE id IN ({marks})",
+                                          legs).fetchone()[0] or 0)
+        pax_by_trip = {t: trip_pax(t) for t in trip_ids}
+        this_pax = trip_pax(root_id)
+        history_pax = sum(pax_by_trip.values())
+        per_pax = bool(this_pax and history_pax and all(pax_by_trip.values()))
         sold = {}
         if trip_ids:
             marks = ",".join("?" * len(trip_ids))
@@ -1003,20 +1068,105 @@ def stock_plan(flight_id: int, user: dict = Depends(requires("inventory"))):
                    LEFT JOIN main_inventory m ON m.product_id=p.id WHERE p.active=1 ORDER BY p.category, p.product_name"""):
             history = [sold.get(p["id"], {}).get(t, 0) for t in trip_ids]
             avg = sum(history) / len(history) if history else 0.0
-            suggested = int(math.ceil(avg * PLAN_MARGIN - 1e-9)) if avg else 0
+            rate = (sum(history) / history_pax) if per_pax else None
+            expected = rate * this_pax if per_pax else avg
+            suggested = int(math.ceil(expected * PLAN_MARGIN - 1e-9)) if expected else 0
             standard = standards.get(p["id"])
             lines.append({
                 "product_id": p["id"], "product_name": p["product_name"], "unit": p["unit"],
                 "warehouse": int(p["warehouse"] or 0), "avg_sold": round(avg, 1),
                 "max_sold": max(history) if history else 0, "suggested": suggested,
+                "per_100_pax": round(rate * 100, 2) if rate is not None else None,
                 "standard": standard["quantity"] if standard else None,
                 "recommended": standard["quantity"] if standard else suggested,
             })
-        return {"flight_id": root_id, "station": station, "trips_used": len(trip_ids),
+        return {"flight_id": root_id, "station": station, "route": route, "band": band,
+                "aircraft_type": root["aircraft_type"], "passengers": this_pax,
+                "trips_used": len(trip_ids), "basis": basis, "per_passenger": per_pax,
                 "trip_dates": [r["flight_date"] for r in candidates], "margin_pct": round((PLAN_MARGIN - 1) * 100),
-                "lines": lines}
+                "lines": lines, "load_plans": _load_plans(connection, route, root["aircraft_type"])}
     finally:
         connection.close()
+
+
+class LoadPlanLine(BaseModel):
+    product_id: int
+    cart: int = Field(default=1, ge=1, le=2)
+    quantity: int = Field(ge=0, le=100000)
+
+
+class LoadPlanIn(BaseModel):
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=60)
+    route: str = Field(default="*", max_length=7)
+    aircraft_type: str = Field(default="*", max_length=20)
+    notes: str | None = Field(default=None, max_length=300)
+    lines: list[LoadPlanLine] = Field(max_length=2000)
+
+
+@router.get("/load-plans")
+def list_load_plans(user: dict = Depends(requires("inventory"))):
+    connection = get_connection()
+    try:
+        return _load_plans(connection)
+    finally:
+        connection.close()
+
+
+@router.put("/load-plans")
+def save_load_plan(data: LoadPlanIn, user: dict = Depends(requires("inventory"))):
+    import re
+    route = (data.route or "*").strip().upper()
+    if route != "*" and not re.fullmatch(r"[A-Z]{3}-[A-Z]{3}", route):
+        raise HTTPException(status_code=400, detail="Route must look like KTM-DXB, or * for every route.")
+    aircraft = (data.aircraft_type or "*").strip().upper() or "*"
+    lines = [l for l in data.lines if l.quantity > 0]
+    if not lines:
+        raise HTTPException(status_code=400, detail="A load plan needs at least one product with a quantity.")
+    connection = get_connection()
+    try:
+        connection.executescript(LOAD_PLAN_SCHEMA)
+        now = now_iso()
+        if data.id:
+            if not connection.execute("SELECT 1 FROM load_plans WHERE id=?", (data.id,)).fetchone():
+                raise HTTPException(status_code=404, detail="Load plan not found.")
+            connection.execute("UPDATE load_plans SET name=?, route=?, aircraft_type=?, notes=?, updated_by=?, updated_at=? WHERE id=?",
+                               (data.name.strip(), route, aircraft, data.notes, user["employee_id"], now, data.id))
+            plan_id = data.id
+            connection.execute("DELETE FROM load_plan_lines WHERE plan_id=?", (plan_id,))
+        else:
+            plan_id = connection.execute(
+                "INSERT INTO load_plans(name,route,aircraft_type,notes,updated_by,updated_at) VALUES (?,?,?,?,?,?)",
+                (data.name.strip(), route, aircraft, data.notes, user["employee_id"], now)).lastrowid
+        for l in lines:
+            connection.execute(
+                """INSERT INTO load_plan_lines(plan_id,product_id,cart,quantity) VALUES (?,?,?,?)
+                   ON CONFLICT(plan_id,product_id,cart) DO UPDATE SET quantity=excluded.quantity""",
+                (plan_id, l.product_id, l.cart, l.quantity))
+        connection.commit()
+        result = next(p for p in _load_plans(connection) if p["id"] == plan_id)
+    finally:
+        connection.close()
+    log_action(user, "INVENTORY", "LOAD_PLAN", f"Load plan '{data.name}' ({route}, {aircraft}) saved: {len(lines)} line(s).",
+               "load_plan", plan_id)
+    return result
+
+
+@router.delete("/load-plans/{plan_id}")
+def delete_load_plan(plan_id: int, user: dict = Depends(requires("inventory"))):
+    connection = get_connection()
+    try:
+        connection.executescript(LOAD_PLAN_SCHEMA)
+        row = connection.execute("SELECT * FROM load_plans WHERE id=?", (plan_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Load plan not found.")
+        connection.execute("DELETE FROM load_plan_lines WHERE plan_id=?", (plan_id,))
+        connection.execute("DELETE FROM load_plans WHERE id=?", (plan_id,))
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "INVENTORY", "LOAD_PLAN_DELETE", f"Load plan '{row['name']}' removed.", "load_plan", plan_id)
+    return {"deleted": plan_id}
 
 
 class PlanLine(BaseModel):

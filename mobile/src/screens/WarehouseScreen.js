@@ -34,7 +34,9 @@ export default function WarehouseScreen({ user }) {
   const [editBusy, setEditBusy] = useState(false);
   const scrollRef = useRef(null);
   const stockCardY = useRef(0);
-  const [receipt, setReceipt] = useState({ product_id: null, quantity: '', remarks: '' });
+  const [receipt, setReceipt] = useState({ product_id: null, quantity: '', remarks: '', batch_no: '', expiry_date: '' });
+  // 7.24: batch number and expiry date per order line being received.
+  const [receiveBatch, setReceiveBatch] = useState({});
   const [receiptPicker, setReceiptPicker] = useState(false);
   const [orderMode, setOrderMode] = useState('existing');
   const [stockSearch, setStockSearch] = useState('');
@@ -100,10 +102,12 @@ export default function WarehouseScreen({ user }) {
           product_id: receipt.product_id,
           quantity: Number(receipt.quantity),
           remarks: receipt.remarks,
+          batch_no: receipt.batch_no.trim() || null,
+          expiry_date: receipt.expiry_date.trim() || null,
         },
       });
       setMessage({ tone: 'success', text: 'Stock added to main inventory.' });
-      setReceipt({ product_id: null, quantity: '', remarks: '' });
+      setReceipt({ product_id: null, quantity: '', remarks: '', batch_no: '', expiry_date: '' });
       refresh();
     } catch (error) {
       setMessage({ tone: 'danger', text: error.message });
@@ -134,6 +138,8 @@ export default function WarehouseScreen({ user }) {
           items: receiveFor.items.map((item) => ({
             product_id: item.product_id,
             received_quantity: Number(receiveLines[item.product_id] ?? item.received_quantity),
+            batch_no: (receiveBatch[item.product_id]?.batch_no || '').trim() || null,
+            expiry_date: (receiveBatch[item.product_id]?.expiry_date || '').trim() || null,
           })),
           received_date: receiveMeta.received_date,
           received_location: receiveMeta.received_location,
@@ -368,6 +374,22 @@ export default function WarehouseScreen({ user }) {
             </View>
           </Card>
 
+          {!!(dashboard.expiring || []).length && (
+            <Card style={{ borderColor: COLORS.warning, borderWidth: 1 }}>
+              <SectionTitle title={`Expiring within 30 days (${dashboard.expiring.length})`}
+                description="Load these first (first expiry, first out). Expired stock should be taken out of the warehouse." />
+              {dashboard.expiring.map((b) => (
+                <View key={b.id} style={[styles.rowBetween, styles.listRow]}>
+                  <View style={styles.flex1}>
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }}>{b.product_name}</Text>
+                    <Text style={styles.mono}>Batch {b.batch_no || '(no number)'} · {b.remaining_qty} pcs left</Text>
+                  </View>
+                  <Pill label={b.status === 'EXPIRED' ? `EXPIRED ${b.expiry_date}` : `${b.days_left} DAYS · ${b.expiry_date}`}
+                    tone={b.status === 'EXPIRED' ? 'danger' : 'warning'} />
+                </View>
+              ))}
+            </Card>
+          )}
           <View onLayout={(e) => { stockCardY.current = e.nativeEvent.layout.y; }} />
           <Card>
             <SectionTitle title="Stock on hand" description={canApprove ? 'Tap Edit on a product to set the stock to what is actually there; remarks are required.' : undefined} />
@@ -428,6 +450,8 @@ export default function WarehouseScreen({ user }) {
                 { key: 'quantity', label: 'In warehouse', align: 'right', render: (i) => `${i.quantity} ${i.unit}` },
                 { key: 'on_aircraft', label: 'On aircraft', align: 'right', render: (i) => String(i.on_aircraft) },
                 { key: 'reorder_level', label: 'Reorder at', align: 'right', render: (i) => String(i.reorder_level) },
+                { key: 'next_expiry', label: 'Next expiry', align: 'right', render: (i) => (i.next_expiry
+                  ? <Text style={{ fontSize: 13, color: i.expiring_qty ? COLORS.warning : COLORS.text }}>{i.next_expiry}</Text> : '—') },
                 { key: 'status', label: 'Status', flex: 1.2, align: 'right', render: (i) => <StockPill quantity={i.quantity} low={i.low_stock} /> },
                 ...(canApprove ? [{ key: 'edit', label: '', flex: 0.8, align: 'right', render: (i) => <Button title="Edit" small tone="ghost" onPress={() => startEdit(i)} /> }] : []),
               ]}
@@ -440,6 +464,11 @@ export default function WarehouseScreen({ user }) {
                   <Text style={[styles.mono, styles.numeric]}>
                     {item.quantity} {item.unit} in warehouse · {item.on_aircraft} on aircraft · reorder at {item.reorder_level}
                   </Text>
+                  {!!item.next_expiry && (
+                    <Text style={[styles.mono, { color: item.expiring_qty ? COLORS.warning : COLORS.muted }]}>
+                      Next expiry {item.next_expiry}{item.batches?.[0]?.batch_no ? ` (batch ${item.batches[0].batch_no})` : ''}
+                    </Text>
+                  )}
                   {canApprove && <Button title="Edit stock" small tone="ghost" style={{ alignSelf: 'flex-start', marginTop: 4 }} onPress={() => startEdit(item)} />}
                 </>
               )}
@@ -503,6 +532,15 @@ export default function WarehouseScreen({ user }) {
               ? `Currently ${dashboard.items.find((i) => i.product_id === receipt.product_id)?.quantity} in stock`
               : 'Quantities are always in pieces so they post directly to stock.'}
           />
+          <View style={[styles.row, styles.gap8, { flexWrap: 'wrap' }]}>
+            <Field label="Batch / lot number (optional)" value={receipt.batch_no}
+              onChangeText={(v) => setReceipt({ ...receipt, batch_no: v.slice(0, 40) })} placeholder="e.g. L2611-07"
+              style={{ flex: 1, minWidth: 180 }} />
+            <Field label="Expiry date (YYYY-MM-DD, optional)" value={receipt.expiry_date}
+              onChangeText={(v) => setReceipt({ ...receipt, expiry_date: v.replace(/[^0-9-]/g, '').slice(0, 10) })} placeholder="2027-06-30"
+              hint="Stock is loaded first-expiry-first-out; Inventory is alerted 30 days before."
+              style={{ flex: 1, minWidth: 180 }} />
+          </View>
           <Field
             label="Remarks"
             value={receipt.remarks}
@@ -913,19 +951,32 @@ export default function WarehouseScreen({ user }) {
               {receiveFor?.id === order.id && (
                 <View style={{ marginTop: 10, backgroundColor: COLORS.surfaceAlt, padding: 12, borderRadius: 10 }}>
                   {order.items.map((item) => (
-                    <View key={item.id} style={[styles.rowBetween, { paddingVertical: 5 }]}>
-                      <View style={styles.flex1}>
-                        <Text style={{ fontSize: 13, fontWeight: '600' }}>{item.product_name}</Text>
-                        <Text style={styles.mono}>Ordered {item.quantity} pcs</Text>
+                    <View key={item.id} style={{ paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: COLORS.border }}>
+                      <View style={styles.rowBetween}>
+                        <View style={styles.flex1}>
+                          <Text style={{ fontSize: 13, fontWeight: '600' }}>{item.product_name}</Text>
+                          <Text style={styles.mono}>Ordered {item.quantity} pcs</Text>
+                        </View>
+                        <TextInput
+                          value={String(receiveLines[item.product_id] ?? item.received_quantity)}
+                          onChangeText={(text) => setReceiveLines((previous) => ({
+                            ...previous, [item.product_id]: text.replace(/[^0-9]/g, ''),
+                          }))}
+                          keyboardType="number-pad"
+                          accessibilityLabel={`Received ${item.product_name}`}
+                          style={[styles.input, { width: 82, textAlign: 'center', paddingVertical: 7 }]}
+                        />
                       </View>
-                      <TextInput
-                        value={String(receiveLines[item.product_id] ?? item.received_quantity)}
-                        onChangeText={(text) => setReceiveLines((previous) => ({
-                          ...previous, [item.product_id]: text.replace(/[^0-9]/g, ''),
-                        }))}
-                        keyboardType="number-pad"
-                        style={[styles.input, { width: 82, textAlign: 'center', paddingVertical: 7 }]}
-                      />
+                      <View style={[styles.row, styles.gap8]}>
+                        <TextInput value={receiveBatch[item.product_id]?.batch_no || ''} placeholder="Batch no. (optional)"
+                          placeholderTextColor={COLORS.faint} accessibilityLabel={`Batch of ${item.product_name}`}
+                          onChangeText={(v) => setReceiveBatch((b) => ({ ...b, [item.product_id]: { ...(b[item.product_id] || {}), batch_no: v.slice(0, 40) } }))}
+                          style={[styles.input, { flex: 1, paddingVertical: 6 }]} />
+                        <TextInput value={receiveBatch[item.product_id]?.expiry_date || ''} placeholder="Expiry YYYY-MM-DD"
+                          placeholderTextColor={COLORS.faint} accessibilityLabel={`Expiry of ${item.product_name}`}
+                          onChangeText={(v) => setReceiveBatch((b) => ({ ...b, [item.product_id]: { ...(b[item.product_id] || {}), expiry_date: v.replace(/[^0-9-]/g, '').slice(0, 10) } }))}
+                          style={[styles.input, { flex: 1, paddingVertical: 6 }]} />
+                      </View>
                     </View>
                   ))}
                   <Select

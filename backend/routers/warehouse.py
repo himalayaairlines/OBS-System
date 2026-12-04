@@ -52,6 +52,9 @@ class OrderReview(BaseModel):
 class ReceiptItem(BaseModel):
     product_id: int
     received_quantity: int = Field(ge=0)
+    # 7.24: the delivery's batch number and expiry date (optional).
+    batch_no: str | None = Field(default=None, max_length=40)
+    expiry_date: str | None = None
 
 
 class OrderReceipt(BaseModel):
@@ -91,13 +94,24 @@ class StockReceipt(BaseModel):
     product_id: int
     quantity: int = Field(gt=0)
     remarks: str
+    batch_no: str | None = Field(default=None, max_length=40)
+    expiry_date: str | None = None
+
+
+def _batch(batch_no, expiry_date):
+    """7.24: the batch of a delivery, or None. The expiry date must be a real date."""
+    expiry = validate_date(expiry_date, "expiry date") if expiry_date else None
+    if not (batch_no or "").strip() and not expiry:
+        return None
+    return {"batch_no": (batch_no or "").strip() or None, "expiry_date": expiry}
 
 
 # --------------------------------------------------------------------------- #
 # Stock ledger helper
 # --------------------------------------------------------------------------- #
 def move_stock(connection, product_id: int, change: int, reason: str, reference: str,
-               employee_id: str, stock_date: str | None = None, flight_id: int | None = None):
+               employee_id: str, stock_date: str | None = None, flight_id: int | None = None,
+               batch: dict | None = None):
     """Apply a signed change to warehouse stock and record it. Never goes negative.
 
     `stock_date` is the date the movement belongs to in the books; it defaults to
@@ -121,6 +135,10 @@ def move_stock(connection, product_id: int, change: int, reason: str, reference:
             status_code=400,
             detail=f"Main inventory has only {row['quantity']} unit(s) of {name}.",
         )
+    # 7.24: batches and expiry dates follow the movement (first expiry, first out).
+    import batches
+    batches.on_move(connection, product_id, change, reason, int(row["quantity"]), flight_id=flight_id,
+                    batch=batch, who=employee_id, reference=reference)
     connection.execute(
         "UPDATE main_inventory SET quantity=?, updated_at=? WHERE product_id=?",
         (balance, now_iso(), product_id),
@@ -157,11 +175,21 @@ def main_inventory(user: dict = Depends(requires("warehouse"))):
                WHERE p.active=1
                ORDER BY p.category, p.product_name"""
         ).fetchall()
+        import batches as batch_book
+        by_product = batch_book.summary(connection)
         items = []
         for row in rows:
             item = dict(row)
             item["low_stock"] = item["quantity"] <= item["reorder_level"]
             item["stock_value"] = round(item["quantity"] * float(item["cost"] or 0), 2)
+            # 7.24: batches in the order to use them (first expiry, first out).
+            open_batches = by_product.get(item["product_id"], [])
+            item["batches"] = [{k: b[k] for k in ("id", "batch_no", "expiry_date", "remaining_qty", "days_left", "status")}
+                               for b in open_batches]
+            dated = [b for b in open_batches if b["expiry_date"]]
+            item["next_expiry"] = dated[0]["expiry_date"] if dated else None
+            item["expiring_qty"] = sum(b["remaining_qty"] for b in open_batches if b["status"] != "OK")
+            item["untracked_qty"] = max(0, item["quantity"] - sum(b["remaining_qty"] for b in open_batches))
             items.append(item)
         return items
     finally:
@@ -186,6 +214,10 @@ def warehouse_dashboard(user: dict = Depends(requires("warehouse"))):
                FROM main_inventory_txn t JOIN products p ON p.id = t.product_id
                ORDER BY t.id DESC LIMIT 25"""
         ).fetchall()]
+        import batches as batch_book
+        expiring = [{k: b[k] for k in ("id", "product_id", "product_name", "product_code", "batch_no", "expiry_date",
+                                         "remaining_qty", "days_left", "status")}
+                    for b in batch_book.expiring(connection)]
     finally:
         connection.close()
 
@@ -201,6 +233,8 @@ def warehouse_dashboard(user: dict = Depends(requires("warehouse"))):
         "alerts": sorted(low, key=lambda i: i["quantity"]),
         "items": items,
         "recent_movements": movements,
+        # 7.24: batches expired or expiring within 30 days, soonest first.
+        "expiring": expiring,
     }
 
 
@@ -281,7 +315,7 @@ def receive_stock(data: StockReceipt, user: dict = Depends(requires("stock_add")
         if not product:
             raise HTTPException(status_code=404, detail="Product not found or inactive.")
         balance = move_stock(connection, data.product_id, data.quantity, "DIRECT_RECEIPT",
-                             data.remarks.strip(), user["employee_id"])
+                             data.remarks.strip(), user["employee_id"], batch=_batch(data.batch_no, data.expiry_date))
         connection.commit()
     finally:
         connection.close()
@@ -602,7 +636,8 @@ def receive_order(order_id: int, data: OrderReceipt,
                            f"exceeds the ordered {item['quantity']} pcs.",
                 )
             move_stock(connection, entry.product_id, delta, "ORDER_RECEIPT",
-                       f"{order['order_no']} @ {location}", user["employee_id"])
+                       f"{order['order_no']} @ {location}", user["employee_id"],
+                       batch=_batch(entry.batch_no, entry.expiry_date) if delta > 0 else None)
             connection.execute(
                 "UPDATE purchase_order_items SET received_quantity=? WHERE order_id=? AND product_id=?",
                 (entry.received_quantity, order_id, entry.product_id),

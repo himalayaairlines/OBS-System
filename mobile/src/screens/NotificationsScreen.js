@@ -109,7 +109,7 @@ export default function NotificationsScreen({ user, online, openAlert, onChange,
                 {canAck && !!item.incident_id && ['OPEN', 'ESCALATED'].includes(item.incident_status) && (
                   <Button title="Acknowledge" tone="success" small onPress={() => acknowledge(item)} />
                 )}
-                {item.kind === 'ORDER_REQUEST' && !!goTo && (
+                {['ORDER_REQUEST', 'EXPIRY'].includes(item.kind) && !!goTo && (
                   <Button title="Open Main Inventory" tone="ghost" small
                     onPress={() => { markRead(item); goTo('warehouse'); }} />
                 )}

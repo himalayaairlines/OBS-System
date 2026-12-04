@@ -971,6 +971,64 @@ class CrewSystemTests(unittest.TestCase):
             self.assertIn(p["page"], ("cash", "warehouse", "planning", "inventory"))
         self.assertIn("forecast", ceo["year"])
 
+    def test_08o_batches_and_load_plans(self):
+        """7.24: batches with expiry dates, first expiry first out, expiry alerts; load plans; suggestions."""
+        from datetime import date as _d, timedelta as _td
+        (out,), _, _ = self.trip("ONE_WAY", loaded=0, crew=[CREW[0]], days=530)
+        products = call("GET", "/main-inventory", "INV001")[1]
+        pid = min(products, key=lambda p: p["quantity"])["product_id"]
+        self.assertEqual(call("PUT", "/main-inventory/stock", "INV001", {"product_id": pid, "quantity": 3, "remarks": "count"})[0], 200)
+        soon, later = (_d.today() + _td(days=20)).isoformat(), (_d.today() + _td(days=200)).isoformat()
+        rec = lambda q, b, e: call("POST", "/main-inventory/receive", "INV001",  # noqa: E731
+                                   {"product_id": pid, "quantity": q, "remarks": "delivery", "batch_no": b, "expiry_date": e})
+        self.assertEqual(rec(10, "B-LATE", later)[0], 200)
+        self.assertEqual(rec(10, "B-SOON", soon)[0], 200)
+        self.assertEqual(rec(1, "X", "2026-13-40")[0], 400)
+        item = [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == pid][0]
+        self.assertEqual([b["batch_no"] for b in item["batches"]], ["B-SOON", "B-LATE"])     # first expiry first
+        self.assertEqual((item["quantity"], item["untracked_qty"], item["next_expiry"]), (23, 3, soon))
+        # Loading 8: the 3 without a batch go first, then 5 from the batch that expires first.
+        load = lambda q: call("POST", "/inventory/load", "INV001", {"flight_id": out["id"], "cart": 1,  # noqa: E731
+                                                                    "lines": [{"product_id": pid, "loaded_quantity": q}]})
+        self.assertEqual(load(8)[0], 200)
+        item = [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == pid][0]
+        self.assertEqual({b["batch_no"]: b["remaining_qty"] for b in item["batches"]}, {"B-SOON": 5, "B-LATE": 10})
+        self.assertEqual(load(5)[0], 200)                                   # 3 back, into the batch they came from
+        item = [p for p in call("GET", "/main-inventory", "INV001")[1] if p["product_id"] == pid][0]
+        self.assertEqual({b["batch_no"]: b["remaining_qty"] for b in item["batches"]}, {"B-SOON": 8, "B-LATE": 10})
+        dash = call("GET", "/warehouse/dashboard", "INV001")[1]
+        soon_rows = [b for b in dash["expiring"] if b["product_id"] == pid]
+        self.assertEqual([(b["batch_no"], b["status"]) for b in soon_rows], [("B-SOON", "EXPIRING")])
+        import batches
+        connection = get_connection()
+        try:
+            first = batches.notify_expiring(connection)
+            again = batches.notify_expiring(connection)
+            connection.commit()
+        finally:
+            connection.close()
+        self.assertGreaterEqual(first, 1)
+        self.assertEqual(again, 0)                                          # once per batch
+        notes = call("GET", "/notifications", "INV001")[1]["items"]
+        self.assertTrue(any(n["kind"] == "EXPIRY" and "B-SOON" in n["body"] for n in notes))
+        # Load plans by route and aircraft, per cart.
+        self.assertEqual(call("PUT", "/load-plans", "INV001", {"name": "x", "route": "KTMDXB", "lines": [{"product_id": pid, "quantity": 1}]})[0], 400)
+        self.assertEqual(call("PUT", "/load-plans", "INV001", {"name": "x", "lines": []})[0], 400)
+        status, plan = call("PUT", "/load-plans", "INV001", {
+            "name": "KTM-DXB standard", "route": "KTM-DXB", "aircraft_type": "*",
+            "lines": [{"product_id": pid, "cart": 1, "quantity": 6}, {"product_id": pid, "cart": 2, "quantity": 4}]})
+        self.assertEqual(status, 200, plan)
+        self.assertEqual(plan["units"], {"1": 6, "2": 4})
+        call("PUT", "/load-plans", "INV001", {"name": "Any route", "lines": [{"product_id": pid, "cart": 1, "quantity": 2}]})
+        status, sp = call("GET", f"/stock-plan/{out['id']}", "INV001")
+        self.assertEqual(status, 200, sp)
+        self.assertEqual([p["name"] for p in sp["load_plans"]][:1], ["KTM-DXB standard"])   # the route's own plan first
+        self.assertIn("basis", sp)
+        self.assertIn("per_100_pax", sp["lines"][0])
+        self.assertEqual(call("GET", f"/stock-plan/{out['id']}", CREW[0])[0], 403)
+        for p in call("GET", "/load-plans", "INV001")[1]:
+            self.assertEqual(call("DELETE", f"/load-plans/{p['id']}", "INV001")[0], 200)
+
     def test_08l_float_per_cart(self):
         """7.24: each cart has its own float; the return crew's opening of a cart
         starts from the same cart's closing; foreign currency in a float needs
