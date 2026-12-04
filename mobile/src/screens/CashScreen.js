@@ -1370,7 +1370,10 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
           </View>
         ) : null;
       })()}
-      <CountBreakdown counts={counts} />
+      {counts.filter((c) => !(isCrew && c.crew_account === user.employee_id)).map((c) => {
+        const e = expected.find((x) => x.crew_account === c.crew_account);
+        return <PaperCount key={c.crew_account} block={block} count={c} commission={e ? shareOf(e) : 0} />;
+      })}
       <View style={{ marginTop: 8, alignSelf: 'flex-end', minWidth: 260 }}>
         <TotalRow label={`Total Cash Collected (NPR)${block.collection_complete ? '' : ' — from sales until every count is in'}`} value={block.total_collected} strong />
         <TotalRow label="Crew Commission (10%)" value={block.commission} />
@@ -1380,60 +1383,67 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
   );
 }
 
-/** 7.21: the notes and foreign currency each crew member handed in. */
-function CountBreakdown({ counts }) {
-  if (!counts.length) return null;
-  const qty = (c, d) => parseInt(c.npr_collect?.[d] ?? c.npr_collect?.[String(d)] ?? 0, 10) || 0;
-  const denos = DENOMINATIONS.filter((d) => counts.some((c) => qty(c, d) > 0));
-  const fcyKeys = [];
-  counts.forEach((c) => (c.fcy_collect || []).forEach((x) => {
-    if (Number(x.amount) && !fcyKeys.some((k) => k.currency === x.currency && Number(k.rate) === Number(x.rate))) fcyKeys.push({ currency: x.currency, rate: Number(x.rate) });
-  }));
-  const fcyOf = (c, k) => (c.fcy_collect || []).filter((x) => x.currency === k.currency && Number(x.rate) === k.rate)
-    .reduce((t, x) => t + Number(x.amount || 0), 0);
-  const name = (c) => c.crew_name || c.crew_account;
-  const w = 0.9;
+/**
+ * 7.25: each crew member's saved cash count in the paper form's layout:
+ * NPR notes (Deno, Qty, Amount) on the left, foreign currency on the right,
+ * then Total Cash Collected, Crew Commission (10%), Net Cash and Name/Staff No.
+ */
+function PaperCount({ block, count, commission }) {
+  const lines = (count.fcy_collect || []).filter((x) => Number(x.amount));
+  const nprTotal = denoTotal(count.npr_collect || {});
+  const fcyNpr = lines.reduce((t, x) => t + fcyNprOf(x), 0);
+  const total = nprTotal + fcyNpr;
+  const name = count.crew_name || count.crew_account;
   return (
-    <View style={{ marginTop: 10 }}>
-      <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Notes and currency counted, by crew member</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={[paper.table, { flexGrow: 1, minWidth: 260 + counts.length * 90 }]}>
-          <View style={[paper.tr, paper.head]}>
-            <Cell flex={1.2}><Text style={paper.th}>Currency / Deno</Text></Cell>
-            {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={paper.th} numberOfLines={2}>{name(c)}</Text></Cell>)}
-            <Cell flex={w} align="right"><Text style={paper.th}>Total</Text></Cell>
-            <Cell flex={1.2} last align="right"><Text style={paper.th}>NPR value</Text></Cell>
-          </View>
-          {denos.map((d) => {
-            const t = counts.reduce((a, c) => a + qty(c, d), 0);
-            return (
-              <View key={`n${d}`} style={paper.tr}>
-                <Cell flex={1.2}><Text style={paper.td}>NPR {d} × qty</Text></Cell>
-                {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={paper.td}>{qty(c, d) || ''}</Text></Cell>)}
-                <Cell flex={w} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{t}</Text></Cell>
-                <Cell flex={1.2} last align="right"><Text style={paper.td}>{money(t * d)}</Text></Cell>
+    <View style={[paper.crewCollect, { marginTop: 12, padding: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8 }]}>
+      <Text style={paper.crewTitle}>Crew {(block.legIndex ?? 0) + 1}{block.sector ? ` \u2014 ${block.sector.origin}\u2192${block.sector.destination}` : ''} · {name}</Text>
+      {!!count.pending_upload && <Pill label="Saved on this device · waiting to upload" tone="warning" />}
+      <View style={paper.wrapRow}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220, minWidth: 180, maxWidth: 360 }}>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Currency: NPR</Text>
+          <DenoGrid values={count.npr_collect || {}} onChange={() => {}} editable={false} />
+        </View>
+        <View style={{ flexGrow: 2, flexShrink: 1, flexBasis: 420, minWidth: 0 }}>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.text, marginBottom: 2 }}>Currency (FCY)</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexGrow: 1 }}>
+            <View style={[paper.table, { flexGrow: 1, minWidth: 460 }]}>
+              <View style={[paper.tr, paper.head]}>
+                <Cell><Text style={paper.th}>Currency</Text></Cell>
+                <Cell><Text style={paper.th}>Deno</Text></Cell>
+                <Cell flex={0.8}><Text style={paper.th}>Qty</Text></Cell>
+                <Cell flex={1.1} align="right"><Text style={paper.th}>Amount</Text></Cell>
+                <Cell flex={1.1} align="right"><Text style={paper.th}>Exchange Rate</Text></Cell>
+                <Cell flex={1.3} last align="right"><Text style={paper.th}>NPR Currency</Text></Cell>
               </View>
-            );
-          })}
-          {fcyKeys.map((k) => {
-            const t = counts.reduce((a, c) => a + fcyOf(c, k), 0);
-            return (
-              <View key={`f${k.currency}${k.rate}`} style={paper.tr}>
-                <Cell flex={1.2}><Text style={paper.td}>{k.currency} @ {k.rate}</Text></Cell>
-                {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={paper.td}>{fcyOf(c, k) ? money(fcyOf(c, k)) : ''}</Text></Cell>)}
-                <Cell flex={w} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(t)}</Text></Cell>
-                <Cell flex={1.2} last align="right"><Text style={paper.td}>{money(t * k.rate)}</Text></Cell>
+              {lines.map((x, i) => (
+                <View key={i} style={paper.tr}>
+                  <Cell><Text style={paper.td}>{x.currency}</Text></Cell>
+                  <Cell><Text style={paper.td}>{x.deno || ''}</Text></Cell>
+                  <Cell flex={0.8}><Text style={paper.td}>{x.qty || ''}</Text></Cell>
+                  <Cell flex={1.1} align="right"><Text style={paper.td}>{money(x.amount)}</Text></Cell>
+                  <Cell flex={1.1} align="right"><Text style={paper.td}>{x.rate}</Text></Cell>
+                  <Cell flex={1.3} last align="right"><Text style={paper.td}>{money(fcyNprOf(x))}</Text></Cell>
+                </View>
+              ))}
+              {!lines.length && (
+                <View style={paper.tr}><Cell last><Text style={[paper.td, { color: COLORS.muted }]}>No foreign currency</Text></Cell></View>
+              )}
+              <View style={[paper.tr, { borderBottomWidth: 0 }]}>
+                <Cell flex={5}><Text style={[paper.td, { fontWeight: '700', alignSelf: 'flex-end' }]}>Total</Text></Cell>
+                <Cell flex={1.3} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(fcyNpr)}</Text></Cell>
               </View>
-            );
-          })}
-          <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: COLORS.surfaceAlt }]}>
-            <Cell flex={1.2}><Text style={[paper.td, { fontWeight: '700' }]}>Total in NPR</Text></Cell>
-            {counts.map((c) => <Cell key={c.crew_account} flex={w} align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(c.total)}</Text></Cell>)}
-            <Cell flex={w} align="right"><Text style={paper.td}> </Text></Cell>
-            <Cell flex={1.2} last align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(counts.reduce((a, c) => a + Number(c.total || 0), 0))}</Text></Cell>
+            </View>
+          </ScrollView>
+          <View style={{ marginTop: 8, alignSelf: 'flex-end', minWidth: 260 }}>
+            <TotalRow label="Total Cash Collected (NPR)" value={total} strong />
+            <TotalRow label="Crew Commission (10%)" value={commission} />
+            <TotalRow label="Net Cash" value={total - commission} strong />
           </View>
         </View>
-      </ScrollView>
+      </View>
+      <Text style={paper.name}>Name/Staff No. {name}{count.crew_account && count.crew_account !== name ? ` (${count.crew_account})` : ''}</Text>
+      <SavedLine by={count.saved_by} at={count.saved_at} />
+      {!!count.remarks && <RemarkLine label="Remarks" text={count.remarks} style={{ marginTop: 4 }} />}
     </View>
   );
 }
