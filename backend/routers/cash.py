@@ -1377,8 +1377,7 @@ tr.t td{{font-weight:bold}}.tot{{margin:4px 0}}.diff{{color:#b00}}.sig{{color:#5
 {f"<section><h2>FLOATING CASH BALANCE (NPR)</h2><div class=row>{floats or '<p>No crew entered yet.</p>'}</div></section>" if data['sees_float'] else ''}
 <section><h2>CASH SALES COLLECTION</h2>{''.join(blocks) or '<p>No crew entered yet.</p>'}</section>
 <section><h2>CASH RECONCILE</h2>{reconcile_html}</section>
-<section><h2>Grand Total ({' + '.join(f'Crew {i}' for i in range(1, len(data['blocks']) + 1)) or 'all crew'})</h2><p class=tot>Total cash collected (NPR): <b>{money(t['collected'])}</b> &nbsp;
-Crew commission: <b>{money(t['commission'])}</b> &nbsp; Net cash: <b>{money(t['net_cash'])}</b> &nbsp;
+<section><h2>Grand Total ({' + '.join(f'Crew {i}' for i in range(1, len(data['blocks']) + 1)) or 'all crew'})</h2><p class=tot>Total cash collected (net cash, NPR): <b>{money(t['collected'])}</b> &nbsp;
 Sales recorded on the phones (NPR value): <b>{money(t['system_npr_value'])}</b></p>
 <p>Finance staff: ______________________ &nbsp; Signature: ______________________</p></section>
 <script>window.onload=function(){{window.print()}}</script></body></html>"""

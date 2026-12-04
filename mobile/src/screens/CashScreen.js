@@ -553,9 +553,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
 
       <Card>
         <Text style={paper.heading}>Grand Total ({blocks.map((b) => `Crew ${b.legIndex + 1}`).join(' + ') || 'all crew'})</Text>
-        <TotalRow label="Total Cash Collected (NPR)" value={data.totals.collected} strong />
-        <TotalRow label={`Crew Commission (${(data.commission_rate * 100).toFixed(0)}%)`} value={data.totals.commission} />
-        <TotalRow label="Net Cash" value={data.totals.net_cash} strong />
+        {/* 7.25: the cash handed in is the net cash; commission is not taken off here. */}
+        <TotalRow label="Total Cash Collected (Net Cash, NPR)" value={data.totals.collected} strong />
         {(() => {
           // 7.25: the same split by cart, both sectors together.
           const byCart = {};
@@ -566,7 +565,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             byCart[r.cart] = c;
           }));
           const rows = Object.values(byCart).sort((a, b) => a.cart - b.cart);
-          return rows.length ? <CartSales rows={rows} title="By cart (every sector)" /> : null;
+          return rows.length ? <CartSales rows={rows} title="By cart (every sector)" cashOnly /> : null;
         })()}
         <Text style={[styles.mono, { marginTop: 6 }]}>
           {data.sees_float ? `Floating cash: opening ${money(data.totals.float_open)} · closing ${money(data.totals.float_close)} · ` : ''}Sales recorded by the phones {money(data.totals.system_npr_value)}
@@ -885,7 +884,7 @@ function CartFloat({ block, cart, busy, isAdmin, onSave, onRemarks }) {
 }
 
 /** 7.24: sales, crew commission and net cash of each cart on a sector. */
-function CartSales({ rows, title }) {
+function CartSales({ rows, title, cashOnly = false }) {
   if (!rows?.length) return null;
   const sum = (k) => rows.reduce((t, r) => t + Number(r[k] || 0), 0);
   return (
@@ -894,23 +893,23 @@ function CartSales({ rows, title }) {
     <View style={paper.table}>
       <View style={[paper.tr, paper.head]}>
         <Cell><Text style={paper.th}>Cart</Text></Cell>
-        <Cell align="right"><Text style={paper.th}>Sales (NPR)</Text></Cell>
-        <Cell align="right"><Text style={paper.th}>Crew commission</Text></Cell>
-        <Cell align="right" last><Text style={paper.th}>Net sales</Text></Cell>
+        <Cell align="right" last={cashOnly}><Text style={paper.th}>Sales (NPR)</Text></Cell>
+        {!cashOnly && <Cell align="right"><Text style={paper.th}>Crew commission</Text></Cell>}
+        {!cashOnly && <Cell align="right" last><Text style={paper.th}>Net sales</Text></Cell>}
       </View>
       {rows.map((r) => (
         <View key={r.cart} style={paper.tr}>
           <Cell><Text style={paper.td}>Cart {r.cart}{r.transactions ? ` · ${r.transactions} sale(s)` : ''}</Text></Cell>
-          <Cell align="right"><Text style={paper.td}>{money(r.sales_npr)}</Text></Cell>
-          <Cell align="right"><Text style={paper.td}>{money(r.commission)}</Text></Cell>
-          <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(r.net)}</Text></Cell>
+          <Cell align="right" last={cashOnly}><Text style={[paper.td, cashOnly && { fontWeight: '700' }]}>{money(r.sales_npr)}</Text></Cell>
+          {!cashOnly && <Cell align="right"><Text style={paper.td}>{money(r.commission)}</Text></Cell>}
+          {!cashOnly && <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(r.net)}</Text></Cell>}
         </View>
       ))}
       <View style={[paper.tr, { borderBottomWidth: 0, backgroundColor: COLORS.surfaceAlt }]}>
         <Cell><Text style={[paper.td, { fontWeight: '700' }]}>Both carts</Text></Cell>
-        <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('sales_npr'))}</Text></Cell>
-        <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('commission'))}</Text></Cell>
-        <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('net'))}</Text></Cell>
+        <Cell align="right" last={cashOnly}><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('sales_npr'))}</Text></Cell>
+        {!cashOnly && <Cell align="right"><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('commission'))}</Text></Cell>}
+        {!cashOnly && <Cell align="right" last><Text style={[paper.td, { fontWeight: '700' }]}>{money(sum('net'))}</Text></Cell>}
       </View>
     </View>
     </View>
