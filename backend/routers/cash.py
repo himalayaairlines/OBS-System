@@ -111,7 +111,8 @@ def initialize_cash(connection):
     if "float_close_used" not in cols:
         connection.execute("ALTER TABLE cash_sheet_crew ADD COLUMN float_close_used TEXT")
     # 7.24: foreign currency kept in the float bag, and a float per cart.
-    for col in ("float_open_fcy", "float_close_fcy"):
+    # 7.25: a remark under each opening and closing balance.
+    for col in ("float_open_fcy", "float_close_fcy", "float_open_remarks", "float_close_remarks"):
         if col not in cols:
             connection.execute(f"ALTER TABLE cash_sheet_crew ADD COLUMN {col} TEXT")
     connection.execute(
@@ -434,7 +435,11 @@ def _block(row, system, commission, flight_status, sheet_status, user, flight=No
     # Opening balance: Inventory; closing balance: the crew (7.19).
     for s in FLOAT_SECTIONS:
         editable[s] = editable[s] and _may_section(user, s, flight)
+    # 7.25: who may write the remark under a balance (also once it is saved).
+    remarks_editable = {s: bool((admin or not approved) and _may_fill(user) and _may_section(user, s, flight))
+                        for s in FLOAT_SECTIONS}
     return {
+        "remarks_editable": remarks_editable,
         "id": row["id"], "crew_account": row["crew_account"], "crew_name": row["crew_name"],
         "staff_no": row["staff_no"], "remarks": row["remarks"],
         "float_open": float_open, "float_open_total": _float_total(row, "float_open"),
@@ -444,6 +449,8 @@ def _block(row, system, commission, flight_status, sheet_status, user, flight=No
         "float_close": float_close, "float_close_total": _float_total(row, "float_close"),
         "float_close_used": _loads(row["float_close_used"] if "float_close_used" in row.keys() else None, {}),
         "float_close_by": row["float_close_by"], "float_close_at": row["float_close_at"],
+        "float_open_remarks": row["float_open_remarks"] if "float_open_remarks" in row.keys() else None,
+        "float_close_remarks": row["float_close_remarks"] if "float_close_remarks" in row.keys() else None,
         "npr_collect": npr, "npr_total": _deno_total(npr), "fcy_collect": fcy, "fcy_npr_total": fcy_npr,
         "collection_by": row["collection_by"], "collection_at": row["collection_at"],
         "total_collected": collected, "commission": comm, "net_cash": round(collected - comm, 2),
@@ -679,6 +686,7 @@ def _render(connection, flight, user):
                 cell = dict(cell)
                 cell["editable"] = bool((admin or (not cell["saved"] and status != "APPROVED"))
                                         and _may_fill(user) and _may_section(user, sec, flight))
+                cell["remarks_editable"] = bool((admin or status != "APPROVED") and _may_fill(user) and _may_section(user, sec, flight))
                 per[sec] = cell
             prev = (prev_cart_floats.get(str(c)) or {})
             per["previous_opening_total"] = (prev.get("float_open") or {}).get("total") if (prev.get("float_open") or {}).get("saved") else None
@@ -1081,6 +1089,8 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
             connection.execute(
                 f"UPDATE cash_sheet_crew SET {section}=?, {section}_fcy=?, {section}_by=?, {section}_at=? WHERE id=?",
                 (json.dumps(values), json.dumps(fcy), user["employee_id"], now, row["id"]))
+            if remarks:
+                connection.execute(f"UPDATE cash_sheet_crew SET {section}_remarks=? WHERE id=?", (remarks, row["id"]))
             detail = {"values": values, "fcy": fcy, "total": round(_deno_total(values) + _fcy_npr(fcy), 2)}
             if section == "float_close":
                 used = {k: int(v) for k, v in _clean_denominations(data.used or {}).items()}
@@ -1125,6 +1135,58 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
                f"{'Corrected' if correcting else 'Saved'} the {SECTION_LABELS[section]}{f' of Cart {data.cart}' if data.cart else ''} of "
                f"{flight['flight_number']} {flight['flight_date']}" + (f". Remarks: {remarks}" if remarks else "."),
                "flight", flight_id, metadata={"section": section, "crew_account": account})
+    return result
+
+
+class SectionRemarksIn(BaseModel):
+    section: str
+    cart: int | None = Field(default=None, ge=1, le=2)
+    remarks: str | None = Field(default=None, max_length=500)
+
+
+@router.put("/cash/flights/{flight_id}/remarks")
+def save_section_remarks(flight_id: int, data: SectionRemarksIn, user: dict = Depends(current_user)):
+    """7.25: a remark under an opening or closing balance (optional), saved on its own,
+    also after the balance itself is saved. The figures are not touched."""
+    section = data.section.strip().lower()
+    if section not in FLOAT_SECTIONS:
+        raise HTTPException(status_code=400, detail="Remarks here are for the opening or closing balance.")
+    remarks = (data.remarks or "").strip() or None
+    connection = get_connection()
+    try:
+        flight = _flight(connection, flight_id)
+        if not _may_fill(user) or not _may_section(user, section, flight):
+            raise HTTPException(status_code=403, detail="You cannot write remarks on this balance.")
+        _assert_access(connection, flight, user, write=True)
+        sheet = _sheet(connection, flight_id, create_by=user["employee_id"])
+        if sheet["status"] == "APPROVED" and not _is_admin(user):
+            raise HTTPException(status_code=400, detail="This cash sheet is approved. Only the administrator can change it.")
+        row = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
+                                 (sheet["id"], SECTOR)).fetchone()
+        if not row:
+            connection.execute("INSERT INTO cash_sheet_crew(sheet_id,crew_account,crew_name,staff_no) VALUES (?,?,?,?)",
+                               (sheet["id"], SECTOR, _sector_label(flight)[:80], SECTOR))
+            row = connection.execute("SELECT * FROM cash_sheet_crew WHERE sheet_id=? AND crew_account=?",
+                                     (sheet["id"], SECTOR)).fetchone()
+        if data.cart is not None:
+            if data.cart not in (_trip_carts(connection, flight) or [1, 2]):
+                raise HTTPException(status_code=400, detail=f"Cart {data.cart} was not loaded on this trip.")
+            # A cart float not saved yet keeps its remark until it is.
+            connection.execute(
+                """INSERT INTO cash_cart_floats(sheet_id,cart,section,remarks) VALUES (?,?,?,?)
+                   ON CONFLICT(sheet_id,cart,section) DO UPDATE SET remarks=excluded.remarks""",
+                (sheet["id"], data.cart, section, remarks))
+        else:
+            connection.execute(f"UPDATE cash_sheet_crew SET {section}_remarks=? WHERE id=?", (remarks, row["id"]))
+        _event(connection, sheet["id"], user["employee_id"], "REMARKS", SECTOR,
+               {"section": section, **({"cart": data.cart} if data.cart else {})}, remarks)
+        connection.commit()
+        result = _render(connection, flight, user)
+    finally:
+        connection.close()
+    log_action(user, "CASH", "REMARKS",
+               f"Remarks on the {SECTION_LABELS[section]}{f' of Cart {data.cart}' if data.cart else ''} of "
+               f"{flight['flight_number']} {flight['flight_date']}: {remarks or '(cleared)'}", "flight", flight_id)
     return result
 
 

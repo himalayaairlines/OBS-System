@@ -1209,6 +1209,33 @@ class CrewSystemTests(unittest.TestCase):
         status, info = call("GET", "/executive/monthly-report", "MGT001")
         self.assertEqual((status, info["sent"][0]["month"]), (200, monthly_report.previous_month()))
 
+    def test_08r_balance_remarks(self):
+        """7.25: optional remarks under each opening and closing balance, saved on their own too."""
+        A = CREW[0]
+        (out, back), product, price = self.trip(crew=[A], days=550)
+        self.open_leg(out)
+        uo, ro = f"/cash/flights/{out['id']}/blocks", f"/cash/flights/{out['id']}/remarks"
+        # With the balance (no carts on this trip): the remark is kept under that balance.
+        self.assertEqual(call("PUT", uo, "INV001", {"section": "float_open", "denominations": {"100": 10},
+                                                    "remarks": "Counted with Ram"})[0], 200)
+        blk = call("GET", f"/cash/flights/{out['id']}", "MGT001")[1]["blocks"][0]
+        self.assertEqual((blk["float_open_remarks"], blk["float_close_remarks"]), ("Counted with Ram", None))
+        # On its own, after saving: the crew add a remark to the closing; the figures stay.
+        self.assertEqual(call("PUT", uo, A, {"section": "float_close", "denominations": {"100": 9}})[0], 200)
+        status, view = call("PUT", ro, A, {"section": "float_close", "remarks": "One 100 note torn"})
+        self.assertEqual(status, 200, view)
+        blk = view["blocks"][0]
+        self.assertEqual((blk["float_close_remarks"], blk["float_close_total"]), ("One 100 note torn", 900))
+        self.assertEqual(call("PUT", ro, A, {"section": "float_open", "remarks": "x"})[0], 403)   # Crew 1 opening is Inventory's
+        self.assertEqual(call("PUT", ro, A, {"section": "collection", "remarks": "x"})[0], 400)
+        self.assertEqual(call("PUT", ro, "FIN001", {"section": "float_close", "remarks": "x"})[0], 403)
+        self.assertEqual(call("PUT", ro, A, {"section": "float_close", "remarks": ""})[1]["blocks"][0]["float_close_remarks"], None)
+        # The return sector, per cart when the trip has carts: a remark before the cart float is saved.
+        self.assertEqual(call("PUT", f"/cash/flights/{back['id']}/remarks", A, {"section": "float_open", "remarks": "Made up from sales cash"})[0], 200)
+        blk = call("GET", f"/cash/flights/{back['id']}", A)[1]
+        rows = blk["blocks"] + blk["pending_crew"]
+        self.assertEqual(rows[0]["float_open_remarks"], "Made up from sales cash")
+
     def test_08l_float_per_cart(self):
         """7.24: each cart has its own float; the return crew's opening of a cart
         starts from the same cart's closing; foreign currency in a float needs

@@ -225,6 +225,10 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
           auto: p.auto || { lines: [], total_npr: 0, transactions: 0 },
           total_collected: p.total_collected || 0, commission: p.commission || 0, net_cash: p.net_cash || 0,
           saved: { float_open: false, float_close: false, collection: false },
+          remarks_editable: p.remarks_editable || {
+            float_open: can && !!(sheet.may_section ? sheet.may_section.float_open : sheet.may_float),
+            float_close: can && !!(sheet.may_section ? sheet.may_section.float_close : sheet.may_float),
+          },
           editable: {
             float_open: can && !!(sheet.may_section ? sheet.may_section.float_open : sheet.may_float),
             float_close: can && !!(sheet.may_section ? sheet.may_section.float_close : sheet.may_float),
@@ -298,6 +302,40 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
       setBusy(false);
       return false;
     }
+  }
+
+  // 7.25: a remark on its own under an opening or closing balance (kept on the phone when offline).
+  async function saveRemarks(block, section, remarks) {
+    setBusy(true);
+    const legId = block.flightId;
+    const leg = sheets.find((x) => x.flight.id === legId);
+    try {
+      const { result, queued } = await tripAction({
+        method: 'PUT', endpoint: `/cash/flights/${legId}/remarks`,
+        body: { section, remarks: remarks || null, ...(block.cart ? { cart: block.cart } : {}) },
+        label: `Cash sheet ${leg.flight.flight_number}: remarks on the ${SECTION_TITLES[section].toLowerCase()}`, flightId: legId,
+      });
+      let nextLeg = result;
+      if (queued) {
+        // Show it here until it uploads.
+        nextLeg = { ...leg, blocks: leg.blocks.map((b) => {
+          if (b.crew_account !== 'SECTOR') return b;
+          if (!block.cart) return { ...b, [`${section}_remarks`]: remarks || null };
+          const cf = { ...(b.cart_floats || {}) };
+          const per = { ...(cf[String(block.cart)] || {}) };
+          per[section] = { ...(per[section] || {}), remarks: remarks || null };
+          cf[String(block.cart)] = per;
+          return { ...b, cart_floats: cf };
+        }) };
+      }
+      const next = sheets.map((x) => (x.flight.id === legId ? nextLeg : x));
+      setSheets(next);
+      writeCache(cacheKey, next).catch(() => {});
+      setMessage({ tone: queued ? 'warning' : 'success', text: queued ? 'Remarks saved on this device; they upload when the connection is back.' : 'Remarks saved.' });
+    } catch (e) {
+      setMessage({ tone: 'danger', text: e.message });
+    }
+    setBusy(false);
   }
 
   async function approve() {
@@ -453,7 +491,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             <View key={block.id} style={[paper.crewFloat, { flexBasis: '100%' }]}>
               <Text style={paper.crewTitle}>{block.legTitle}</Text>
               <View style={paper.wrapRow}>
-                {block.carts.map((c) => <CartFloat key={c} block={block} cart={c} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />)}
+                {block.carts.map((c) => <CartFloat key={c} block={block} cart={c} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} onRemarks={saveRemarks} />)}
               </View>
               <Text style={[styles.mono, { marginTop: 4 }]}>
                 Sector float (carts together): opening {block.saved?.float_open ? npr(block.float_open_total) : 'not complete'} · closing {block.saved?.float_close ? npr(block.float_close_total) : 'not complete'}
@@ -469,8 +507,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
                   hint={!block.saved?.float_open && block.legSheet?.flight?.direction === 'RETURN'
                     ? (block.suggestOpen ? 'Started from Crew 1\'s closing notes: add the notes taken from the sales cash, then save.' : 'Entered by the crew: Crew 1\'s remaining float plus sales cash.')
                     : null}
-                  busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
-                <DenoSection block={block} section="float_close" values={block.float_close} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} />
+                  busy={busy} isAdmin={data.is_admin} onSave={saveBlock} onRemarks={saveRemarks} />
+                <DenoSection block={block} section="float_close" values={block.float_close} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} onRemarks={saveRemarks} />
               </View>
               <Text style={paper.name}>Name/Staff No. {block.crew_text || 'crew not entered yet'}</Text>
             </View>
@@ -795,7 +833,7 @@ function FloatFcy({ lines, editable, rateFor, onChange, total }) {
  * block.cart_floats[cart]; saving sends the cart, and the server adds the
  * carts up into the sector float.
  */
-function CartFloat({ block, cart, busy, isAdmin, onSave }) {
+function CartFloat({ block, cart, busy, isAdmin, onSave, onRemarks }) {
   const f = block.cart_floats?.[String(cart)] || {};
   const o = f.float_open || {};
   const cl = f.float_close || {};
@@ -813,6 +851,7 @@ function CartFloat({ block, cart, busy, isAdmin, onSave }) {
     float_open_remarks: o.remarks, float_close_remarks: cl.remarks,
     saved: { ...(block.saved || {}), float_open: !!o.saved, float_close: !!cl.saved },
     editable: { ...(block.editable || {}), float_open: !!o.editable, float_close: !!cl.editable },
+    remarks_editable: { float_open: !!o.remarks_editable, float_close: !!cl.remarks_editable },
     previous_opening_total: f.previous_opening_total ?? (prevOpen?.saved ? prevOpen.total : null),
     previous_closing_total: f.previous_closing_total ?? (prevClose?.saved ? prevClose.total : null),
   };
@@ -826,8 +865,8 @@ function CartFloat({ block, cart, busy, isAdmin, onSave }) {
           hint={!o.saved && isReturn
             ? (suggest ? `Started from Cart ${cart}'s closing notes: add the notes taken from the sales cash, then save.` : `Entered by the crew: Cart ${cart}'s remaining float plus sales cash.`)
             : (!o.saved && !o.editable && !isReturn ? 'Entered by Inventory before departure.' : null)}
-          busy={busy} isAdmin={isAdmin} onSave={onSave} />
-        <DenoSection block={view} section="float_close" values={view.float_close} busy={busy} isAdmin={isAdmin} onSave={onSave} />
+          busy={busy} isAdmin={isAdmin} onSave={onSave} onRemarks={onRemarks} />
+        <DenoSection block={view} section="float_close" values={view.float_close} busy={busy} isAdmin={isAdmin} onSave={onSave} onRemarks={onRemarks} />
       </View>
     </View>
   );
@@ -863,8 +902,14 @@ function CartSales({ rows }) {
   );
 }
 
-function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
+function DenoSection({ block, section, values, busy, isAdmin, onSave, onRemarks, hint }) {
   const edit = useSectionEdit(block, section, isAdmin);
+  // 7.25: an optional remark under every balance; it can also be added once the balance is saved.
+  const savedRemark = block[`${section}_remarks`] || '';
+  const [note, setNote] = useState(savedRemark);
+  useEffect(() => { setNote(savedRemark); }, [savedRemark]);
+  useEffect(() => { if (edit.editing && !edit.correcting && savedRemark) edit.setRemarks(savedRemark); }, [edit.editing, savedRemark]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mayRemark = !!block.remarks_editable?.[section] && !!onRemarks;
   const closing = section === 'float_close';
   const opening = closing && block.saved?.float_open ? (block.float_open || {}) : null;
   // A new closing starts from the opening notes, so Used Qty only has to be typed (7.21).
@@ -937,11 +982,22 @@ function DenoSection({ block, section, values, busy, isAdmin, onSave, hint }) {
         </View>
       )}
       {!!hint && <Text style={[styles.mono, { marginTop: 4 }]}>{hint}</Text>}
-      {!edit.editing && !!block[`${section}_remarks`] && <RemarkLine label="Remarks" text={block[`${section}_remarks`]} style={{ marginTop: 4 }} />}
+      {!edit.editing && !mayRemark && !!savedRemark && <RemarkLine label="Remarks" text={savedRemark} style={{ marginTop: 4 }} />}
       <SavedLine by={block[`${section}_by`]} at={block[`${section}_at`]} />
-      {edit.editing && !edit.correcting && fcyLines.length > 0 && (
-        <Field label="Remarks (mandatory: foreign currency in the float)" value={edit.remarks} onChangeText={edit.setRemarks} multiline
-          placeholder="e.g. USD 2 given back as change" />
+      {edit.editing && !edit.correcting && (
+        <Field label={fcyLines.length > 0 ? 'Remarks (mandatory: foreign currency in the float)' : 'Remarks (optional)'}
+          value={edit.remarks} onChangeText={edit.setRemarks} multiline
+          placeholder={fcyLines.length > 0 ? 'e.g. USD 2 given back as change' : 'Anything to note about this balance'} style={{ marginTop: 6 }} />
+      )}
+      {!edit.editing && mayRemark && (
+        <View style={{ marginTop: 6 }}>
+          <Field label="Remarks (optional)" value={note} onChangeText={(v) => setNote(v.slice(0, 500))} multiline
+            placeholder="Anything to note about this balance" style={{ marginBottom: 4 }} />
+          {note.trim() !== savedRemark.trim() && (
+            <Button title={busy ? 'Saving…' : 'Save remarks'} small tone="secondary" style={{ alignSelf: 'flex-start' }} disabled={busy}
+              onPress={() => onRemarks(block, section, note.trim())} />
+          )}
+        </View>
       )}
       <SectionFooter edit={edit} busy={busy} onSave={save} saveTitle={`Save ${title.toLowerCase()}`}
         onCancel={() => { setDraft(values || {}); setFcy(startFcy()); edit.setEditing(false); }} />
