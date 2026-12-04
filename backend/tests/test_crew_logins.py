@@ -1236,6 +1236,34 @@ class CrewSystemTests(unittest.TestCase):
         rows = blk["blocks"] + blk["pending_crew"]
         self.assertEqual(rows[0]["float_open_remarks"], "Made up from sales cash")
 
+    def test_08s_late_uploads_are_kept(self):
+        """7.25: a phone with no signal uploads after the PAX load is missing on the
+        server, after the trip was closed, or sends positions before the names."""
+        A, B = CREW[0], CREW[1]
+        (leg,), product, price = self.trip("ONE_WAY", loaded=10, crew=[A, B], days=560)
+        # Positions before any duty group: the group is started from the roster.
+        status, group = call("PUT", f"/flights/{leg['id']}/duty-group/stations", B, {"stations": {}, "sections": {}})
+        self.assertEqual(status, 200, group)
+        # A queued sale before the PAX load reached the server is kept.
+        self.assertEqual(call("PUT", f"/flights/{leg['id']}/start", A)[0] in (200, 400, 404), True)
+        out = self.offline_sale(A, leg, product, qty=1)
+        self.assertEqual(out["status"], "success", out)
+        self.open_leg(leg)
+        for who in (A, B):
+            call("PUT", f"/flights/{leg['id']}/finish", who)
+        call("POST", "/reconciliations", A, {"flight_id": leg["id"], "lines": [{"product_id": product, "declared_remaining": 8}]})
+        rec = [x for x in call("GET", "/reconciliations", "INV001")[1] if x["flight_id"] == leg["id"]][0]
+        call("POST", "/stock-return-by-other", B, {})
+        status, done = call("PUT", f"/reconciliations/{rec['id']}/review", "INV001", {"approve": True, "review_remarks": "ok"})
+        self.assertEqual(status, 200, done)
+        # B's sale reaches the server only now: kept, flagged, Inventory told.
+        out = self.offline_sale(B, leg, product, qty=1, seat="14C")
+        self.assertEqual(out["status"], "success", out)
+        notes = call("GET", "/notifications", "INV001")[1]["items"]
+        self.assertTrue(any(n["kind"] == "LATE_SALE" and leg["flight_number"] in n["title"] for n in notes))
+        # Someone not on the trip still cannot add to a closed flight.
+        self.assertEqual(self.offline_sale(CREW[3], leg, product)["status"], "rejected")
+
     def test_08l_float_per_cart(self):
         """7.24: each cart has its own float; the return crew's opening of a cart
         starts from the same cart's closing; foreign currency in a float needs

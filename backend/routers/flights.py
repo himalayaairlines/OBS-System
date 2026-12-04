@@ -1192,6 +1192,12 @@ def set_duty_stations(flight_id: int, data: DutyStations, user: dict = Depends(c
             _assert_device_assigned(connection, flight, user)
         group = _duty_group_row(connection, flight_id)
         if not group:
+            # 7.25: the positions can reach the server before the crew names
+            # (two phones, no signal): start the group from the roster, as a sale does.
+            from routers.sales import _group_from_roster
+            if _group_from_roster(connection, flight, user):
+                group = _duty_group_row(connection, flight_id)
+        if not group:
             raise HTTPException(status_code=404, detail="No duty group has been formed for this sector.")
         ids = {m["id"] for m in group["members"]}
         changes = []

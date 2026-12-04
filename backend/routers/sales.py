@@ -156,6 +156,25 @@ def _group_from_roster(connection, flight, user):
     return connection.execute("SELECT * FROM duty_groups WHERE id=?", (group_id,)).fetchone()
 
 
+def _flag_late_sale(connection, flight, transaction, user, npr_total):
+    """7.25: tell Inventory (and the cash sheet) about a sale uploaded after the trip was closed."""
+    from comms_core import iso, utc_now
+    text = f"{transaction.order_ref}: seat {transaction.seat_number.strip().upper()}, NPR {npr_total:,.2f}, by {user['employee_id']}"
+    connection.execute(
+        "INSERT INTO flight_conflicts(flight_id,device,field,kept_value,kept_by,device_value,created_at) VALUES (?,?,?,?,?,?,?)",
+        (flight["id"], user["employee_id"], "late_sale", "Trip already closed and its stock return approved", None, text, now_iso()))
+    title = f"Sale uploaded after {flight['flight_number']} {flight['flight_date']} was closed"
+    body = (f"{text}. The phone had no signal until now. The sale is recorded; the stock return was already "
+            "approved, so check its count and the cash sheet for this sector.")
+    for u in connection.execute(
+            "SELECT id FROM users WHERE active=1 AND role IN ('inventory','inventory_supervisor')").fetchall():
+        connection.execute(
+            """INSERT OR IGNORE INTO user_notifications
+               (user_id,idempotency_key,incident_id,product_id,kind,severity,title,body,created_at)
+               VALUES (?,?,NULL,NULL,'LATE_SALE',NULL,?,?,?)""",
+            (u["id"], f"LATE_SALE:{transaction.order_ref}:{u['id']}", title, body[:1000], iso(utc_now())))
+
+
 class PermanentError(Exception):
     """A failure that will never succeed on retry, so the client must stop queueing it."""
 
@@ -260,10 +279,16 @@ def _record(connection, transaction: SaleTransaction, user: dict, replay: bool =
         raise PermanentError(
             "Selling has been finished on this leg. Switch to the return flight."
         )
-    if flight["status"] not in ("OPEN", "FLOWN"):
-        raise PermanentError("This flight has been closed and reconciled.")
     accounts = [r["crew_account"] for r in connection.execute(
         "SELECT crew_account FROM flight_assignments WHERE flight_id=?", (transaction.flight_id,))]
+    # 7.25: a sale made on board but uploaded only after Inventory closed the trip
+    # (the phone had no signal) is real money: keep it, and flag it for Inventory
+    # and the cash sheet instead of refusing it.
+    late = False
+    if flight["status"] not in ("OPEN", "FLOWN"):
+        if not (replay and (user["employee_id"] in accounts or "sell_any_flight" in permissions_for(user["role"]))):
+            raise PermanentError("This flight has been closed and reconciled.")
+        late = True
     if replay:
         pass  # taken on board before this iPad finished; accepted as recorded
     elif user["employee_id"] in accounts and "sell_any_flight" not in permissions_for(user["role"]):
@@ -275,7 +300,9 @@ def _record(connection, transaction: SaleTransaction, user: dict, replay: bool =
             raise PermanentError(exc.detail)
     elif not trip_flow.leg_started(flight):
         raise PermanentError("Start the second flight on the Sales page before selling on it.")
-    if not flight["passengers"]:
+    # 7.25: an upload is not refused for a PAX load that is still on its way
+    # (the phone sends it with the trip steps); a sale typed in online still needs it.
+    if not flight["passengers"] and not replay:
         raise PermanentError("The PAX load has not been entered for this flight.")
     if not valid_seat(seat, flight["aircraft_type"]):
         raise PermanentError(
@@ -381,22 +408,23 @@ def _record(connection, transaction: SaleTransaction, user: dict, replay: bool =
                 connection.execute(
                     "UPDATE inventory SET sold_quantity = sold_quantity + ? WHERE flight_id=? AND product_id=?",
                     (line["quantity"], stock_flight_id, line["product_id"]))
-                stock = connection.execute(
-                    "SELECT loaded_quantity, sold_quantity, returned_quantity, wasted_quantity FROM inventory "
-                    "WHERE flight_id=? AND product_id=?", (stock_flight_id, line["product_id"])).fetchone()
-                kept = f"{name}: {stock['loaded_quantity'] if stock else '?'} loaded"
-                sold_text = f"{name}: {stock['sold_quantity'] if stock else '?'} sold in total"
-                open_row = connection.execute(
-                    "SELECT id FROM flight_conflicts WHERE flight_id=? AND field='oversell' AND kept_value=? "
-                    "AND resolved_at IS NULL", (transaction.flight_id, kept)).fetchone()
-                if open_row:
-                    connection.execute("UPDATE flight_conflicts SET device_value=?, device=? WHERE id=?",
-                                       (sold_text, user["employee_id"], open_row["id"]))
-                else:
-                    connection.execute(
-                        "INSERT INTO flight_conflicts(flight_id,device,field,kept_value,kept_by,device_value,created_at) "
-                        "VALUES (?,?,?,?,?,?,?)",
-                        (transaction.flight_id, user["employee_id"], "oversell", kept, None, sold_text, now_iso()))
+                if not late:   # a late sale is flagged on its own (_flag_late_sale)
+                    stock = connection.execute(
+                        "SELECT loaded_quantity, sold_quantity, returned_quantity, wasted_quantity FROM inventory "
+                        "WHERE flight_id=? AND product_id=?", (stock_flight_id, line["product_id"])).fetchone()
+                    kept = f"{name}: {stock['loaded_quantity'] if stock else '?'} loaded"
+                    sold_text = f"{name}: {stock['sold_quantity'] if stock else '?'} sold in total"
+                    open_row = connection.execute(
+                        "SELECT id FROM flight_conflicts WHERE flight_id=? AND field='oversell' AND kept_value=? "
+                        "AND resolved_at IS NULL", (transaction.flight_id, kept)).fetchone()
+                    if open_row:
+                        connection.execute("UPDATE flight_conflicts SET device_value=?, device=? WHERE id=?",
+                                           (sold_text, user["employee_id"], open_row["id"]))
+                    else:
+                        connection.execute(
+                            "INSERT INTO flight_conflicts(flight_id,device,field,kept_value,kept_by,device_value,created_at) "
+                            "VALUES (?,?,?,?,?,?,?)",
+                            (transaction.flight_id, user["employee_id"], "oversell", kept, None, sold_text, now_iso()))
 
         npr_amount = line["npr_amount"] if records_revenue else 0.0
         total_npr += npr_amount
@@ -416,6 +444,10 @@ def _record(connection, transaction: SaleTransaction, user: dict, replay: bool =
                 currency, rate, line_amounts[index], npr_amount, sale_type, remarks, transaction.cart,
             ),
         ).lastrowid)
+
+    if late:
+        _flag_late_sale(connection, flight, transaction, user, round(sum(
+            line["npr_amount"] for line in expanded) if records_revenue else 0.0, 2))
 
     # 7.14: corrections the crew made on the iPad while the sale was still in
     # the upload queue. Each is kept against every line of the sale, with its

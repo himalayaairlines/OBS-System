@@ -9,7 +9,7 @@ import {
   writeQueue, writeRejected,
 } from '../api';
 import {
-  applyJournalToFlights, clearFailed, journalLeg, journalTrip, legFinished, legSellable, legStarted, readFailed, readJournal, readOutbox, rootOf, tripAction,
+  applyJournalToFlights, clearFailed, flushTripActions, retryFailed, journalLeg, journalTrip, legFinished, legSellable, legStarted, readFailed, readJournal, readOutbox, rootOf, tripAction,
 } from '../tripLocal';
 import { CommissionCard, SectorStockCard } from './StockCards';
 import { confirm, notify } from '../dialog';
@@ -679,7 +679,7 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
         <Card style={{ borderColor: COLORS.danger }}>
           <SectionTitle
             title="Trip steps the server refused"
-            description="These were taken on the iPad but the server would not accept them on upload. Tell Management; the trip itself carries on."
+            description="These were taken on the iPad but the server would not accept them on upload. Send them again (most go through once the rest of the trip has uploaded); if one is still refused, tell Management. The trip itself carries on."
           />
           {failedSteps.map((item) => (
             <View key={item.ref} style={styles.listRow}>
@@ -687,7 +687,17 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
               <Text style={{ fontSize: 12, color: COLORS.danger, marginTop: 2 }}>{item.reason}</Text>
             </View>
           ))}
-          <Button title="Clear this list" tone="ghost" small style={{ marginTop: 8 }} onPress={async () => { await clearFailed(); refreshLocal(); }} />
+          <View style={[styles.row, styles.gap8, { marginTop: 8 }]}>
+            <Button title="Send them again" tone="secondary" small style={styles.flex1} onPress={async () => {
+              const n = await retryFailed();
+              const out = online ? await flushTripActions().catch(() => null) : null;
+              refreshLocal(); onQueueChange?.();
+              setMessage({ tone: out && !out.failed ? 'success' : 'info',
+                text: !online ? `${n} step(s) will be sent again on Wi-Fi.`
+                  : out && !out.failed ? `${n} step(s) sent again and accepted.` : 'Sent again; any still refused are listed here.' });
+            }} />
+            <Button title="Clear this list" tone="ghost" small style={styles.flex1} onPress={async () => { await clearFailed(); refreshLocal(); }} />
+          </View>
         </Card>
       )}
 

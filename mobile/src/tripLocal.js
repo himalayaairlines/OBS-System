@@ -485,3 +485,17 @@ export async function amendQueuedReport(flightId, reportType, payload) {
     return found;
   });
 }
+
+/** 7.25: put the steps the server refused back in the outbox, to be sent again in order. */
+export async function retryFailed(refs = null) {
+  return withQueueLock(async () => {
+    const failed = await readFailed();
+    const again = failed.filter((f) => !refs || refs.includes(f.ref));
+    if (!again.length) return 0;
+    const outbox = await readOutbox();
+    outbox.push(...again.map(({ reason, failedAt, ...entry }) => ({ ...entry, attempts: 0 })));   // eslint-disable-line no-unused-vars
+    await writeOutbox(outbox);
+    await AsyncStorage.setItem(TRIP_KEYS.failed, JSON.stringify(failed.filter((f) => !again.includes(f))));
+    return again.length;
+  });
+}
