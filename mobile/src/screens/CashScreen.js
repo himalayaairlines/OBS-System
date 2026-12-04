@@ -429,6 +429,21 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
   }
 
   const f = data.flight;
+  // 7.25: each cart's sales, commission and net over the whole trip.
+  const tripByCart = (() => {
+    const byCart = {};
+    (sheets || []).forEach((sh) => (sh.by_cart || []).forEach((r) => {
+      const c = byCart[r.cart] || { cart: r.cart, sales_npr: 0, commission: 0, net: 0, transactions: 0 };
+      c.sales_npr += Number(r.sales_npr || 0); c.commission += Number(r.commission || 0);
+      c.net += Number(r.net || 0); c.transactions += Number(r.transactions || 0);
+      byCart[r.cart] = c;
+    }));
+    return Object.values(byCart).sort((a, b) => a.cart - b.cart);
+  })();
+  const tripRoute = (sheets || []).length
+    ? [sheets[0].flight.origin, ...sheets.map((x) => x.flight.destination)].join('-')
+    : `${f.origin}-${f.destination}`;
+  const tripCounted = blocks.length > 0 && blocks.every((b) => !!b.saved?.collection);
   const approved = data.status === 'APPROVED';
   const openAlerts = (data.alerts || []).filter((a) => !a.closed_at);
 
@@ -560,6 +575,16 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             {!!block.remarks && <RemarkLine label="Remarks" text={block.remarks} style={{ marginTop: 6 }} />}
           </View>
         ))}
+        {/* 7.25: the whole trip (e.g. KTM-DOH-KTM), net sales of each cart, both sectors together. */}
+        {tripByCart.length > 0 && (
+          <View style={[paper.crewCollect, paper.divider]}>
+            <Text style={paper.crewTitle}>NET SALES AMOUNT · {tripRoute}{tripCounted ? ' (trip complete)' : ''}</Text>
+            {!tripCounted && (
+              <Text style={styles.mono}>So far: not every sector's cash collection is saved yet. The figures are final once they are.</Text>
+            )}
+            <CartSales rows={tripByCart} title={`${tripRoute}: net sales of Cart 1 and Cart 2, every sector together`} />
+          </View>
+        )}
       </Card>
 
       <CashReconcile blocks={blocks} totals={data.totals?.reconcile} seesFloat={data.sees_float} />
@@ -568,18 +593,7 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
         <Text style={paper.heading}>Grand Total ({blocks.map((b) => `Crew ${b.legIndex + 1}`).join(' + ') || 'all crew'})</Text>
         {/* 7.25: the cash handed in is the net cash; commission is not taken off here. */}
         <TotalRow label="Total Cash Collected (Net Cash, NPR)" value={data.totals.collected} strong />
-        {(() => {
-          // 7.25: the same split by cart, both sectors together.
-          const byCart = {};
-          (sheets || []).forEach((sh) => (sh.by_cart || []).forEach((r) => {
-            const c = byCart[r.cart] || { cart: r.cart, sales_npr: 0, commission: 0, net: 0, transactions: 0 };
-            c.sales_npr += Number(r.sales_npr || 0); c.commission += Number(r.commission || 0);
-            c.net += Number(r.net || 0); c.transactions += Number(r.transactions || 0);
-            byCart[r.cart] = c;
-          }));
-          const rows = Object.values(byCart).sort((a, b) => a.cart - b.cart);
-          return rows.length ? <CartSales rows={rows} title="By cart (every sector)" cashOnly /> : null;
-        })()}
+        {tripByCart.length ? <CartSales rows={tripByCart} title="By cart (every sector)" cashOnly /> : null}
         <Text style={[styles.mono, { marginTop: 6 }]}>
           {data.sees_float ? `Floating cash: opening ${money(data.totals.float_open)} · closing ${money(data.totals.float_close)} · ` : ''}Sales recorded by the phones {money(data.totals.system_npr_value)}
         </Text>

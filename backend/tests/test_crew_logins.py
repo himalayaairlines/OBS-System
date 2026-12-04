@@ -1351,6 +1351,10 @@ class CrewSystemTests(unittest.TestCase):
         self.assertTrue(rb["cart_floats"]["2"]["float_open"]["editable"])
         self.assertEqual(call("PUT", ub, B, {"section": "float_open", "cart": 1, "denominations": {"100": 1}})[0], 403)
         self.assertEqual(call("PUT", ub, B, {"section": "float_open", "cart": 2, "denominations": {"100": 3}})[0], 200)
+        # Inventory sees each cart's sales, commission and net on the cash sheet.
+        inv = call("GET", f"/cash/flights/{out['id']}", "INV001")[1]
+        self.assertEqual([(c["cart"], c["sales_npr"]) for c in inv["by_cart"]], [(1, price), (2, price)])
+        self.assertAlmostEqual(inv["by_cart"][0]["net"], price - inv["by_cart"][0]["commission"], places=2)
         # Inventory and the administrator are not limited.
         self.assertEqual(call("PUT", ub, "ADMIN001", {"section": "float_open", "cart": 1, "denominations": {"100": 2}})[0], 200)
 
