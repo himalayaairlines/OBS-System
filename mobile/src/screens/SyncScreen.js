@@ -5,7 +5,7 @@ import SealFields from './SealFields';
 import CartReturns from './CartReturns';
 
 import {
-  api, editQueuedSale, readCache, readQueue, readReconQueue, readRejected, withQueueLock, writeCache,
+  api, editQueuedSale, exportTable, readCache, readQueue, readReconQueue, readRejected, withQueueLock, writeCache,
   writeQueue, writeRejected,
 } from '../api';
 import {
@@ -18,8 +18,78 @@ import { COLORS, npr, styles, todayString } from '../theme';
 import {
   Banner, Button, CalendarModal, Card, Field, KeyValue, Metric, Notice, PageHeader, Pagination,
   Pill, SectionTitle, Select,
-  RemarkLine,
+  RemarkLine, TableExport,
 } from '../ui';
+
+/* ------------------------------------------------------------------ */
+/* 7.24: stock returns to Excel or PDF, one return or all of them.      */
+/* ------------------------------------------------------------------ */
+const routeOf = (e) => ((e.legs || []).length
+  ? e.legs.map((l) => `${l.origin}-${l.destination}`).join(' / ')
+  : `${e.origin || ''}-${e.destination || ''}`);
+
+/** Who counted: per cart on a two-cart trip (Cart 1: 10046), else the devices. */
+const declaredBy = (e) => ((e.carts || []).length
+  ? e.carts.map((c) => `Cart ${c}: ${e.cart_status?.[String(c)]?.by || '—'}`).join(', ')
+  : (e.submitted_devices || []).join(' + ') || e.submitted_by || '—');
+
+function returnSubtitle(e) {
+  return [
+    `${e.flight_date} · ${routeOf(e)} · ${e.status}`,
+    `declared by ${declaredBy(e)}`,
+    e.has_variance ? `${e.total_variance} unit difference` : 'matches the system',
+  ].join(' · ').slice(0, 200);
+}
+
+/** Columns of one return; Cart 1 / Cart 2 counts when the trip used carts. */
+function returnColumns(e) {
+  const carts = e.carts || [];
+  const cartCols = carts.map((c) => ({
+    label: `Cart ${c} counted`, value: (i) => i.by_device?.[`CART${c}`] ?? '',
+  }));
+  return [
+    { label: 'Product', value: (i) => i.product_name },
+    { label: 'Loaded', value: (i) => Number(i.loaded_quantity || 0) },
+    { label: 'Sold', value: (i) => Number(i.sold_quantity || 0) },
+    { label: 'System', value: (i) => Number(i.expected_remaining || 0) },
+    ...cartCols,
+    { label: 'Recorded', value: (i) => Number(i.declared_remaining || 0) },
+    { label: 'Difference', value: (i) => Number(i.declared_remaining || 0) - Number(i.expected_remaining || 0) },
+    { label: 'Corrected', value: (i) => (i.overridden ? `${i.override_by}: ${i.override_remarks || ''}` : '') },
+  ];
+}
+
+/** Every return (the latest 200) in one sheet, one line per product. */
+function ReturnsExport({ online }) {
+  const [busy, setBusy] = useState(null);
+  async function run(format) {
+    setBusy(format);
+    try {
+      const list = await api('/reconciliations');
+      const head = ['Flight', 'Date', 'Route', 'Status', 'Declared by', 'Product', 'Loaded', 'Sold', 'System', 'Cart 1 counted', 'Cart 2 counted', 'Recorded', 'Difference', 'Corrected', 'Review'];
+      const rows = [];
+      (list || []).forEach((e) => (e.items || []).forEach((i) => rows.push([
+        e.flight_number, e.flight_date, routeOf(e), e.status,
+        declaredBy(e),
+        i.product_name, Number(i.loaded_quantity || 0), Number(i.sold_quantity || 0), Number(i.expected_remaining || 0),
+        i.by_device?.CART1 ?? '', i.by_device?.CART2 ?? '',
+        Number(i.declared_remaining || 0), Number(i.declared_remaining || 0) - Number(i.expected_remaining || 0),
+        i.overridden ? `${i.override_by}: ${i.override_remarks || ''}` : '', e.review_remarks || '',
+      ])));
+      if (!rows.length) throw new Error('No stock returns to download yet.');
+      await exportTable({ title: 'Crew stock returns', subtitle: `Latest ${list.length} return(s), newest first`, format, columns: head, rows });
+    } catch (e) {
+      notify({ title: 'Download failed', message: e.message });
+    }
+    setBusy(null);
+  }
+  return (
+    <View style={[styles.row, styles.gap8]}>
+      <Button title={busy === 'xlsx' ? 'Preparing…' : 'Excel (all)'} small tone="ghost" onPress={() => run('xlsx')} disabled={!online || !!busy} />
+      <Button title={busy === 'pdf' ? 'Preparing…' : 'PDF (all)'} small tone="ghost" onPress={() => run('pdf')} disabled={!online || !!busy} />
+    </View>
+  );
+}
 
 export default function SyncScreen({ user, online, onQueueChange, goToReports, goTo, openCash }) {
   const isCrew = user.role === 'crew' || user.role === 'crew_supervisor';
@@ -718,6 +788,7 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
           <SectionTitle
             title="Crew stock returns"
             description="What each crew declared as remaining at the end of the flight, newest first."
+            right={<ReturnsExport online={online} />}
           />
           {!!returns.error && <Banner tone="warning" message={`Stock returns unavailable: ${returns.error}`} />}
           {returns.items.map((entry) => (
@@ -733,10 +804,17 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 />
               </View>
               <Text style={styles.mono}>
-                {entry.flight_date} · declared by {(entry.submitted_devices || []).join(' + ') || entry.submitted_by || '—'}
+                {entry.flight_date} · declared by {declaredBy(entry)}
                 {entry.has_variance ? ` · ${entry.total_variance} unit difference` : ' · matches the system'}
                 {(entry.waiting_for || []).length ? ` · waiting for ${entry.waiting_for.join(', ')}` : ''}
               </Text>
+              <TableExport
+                title={`Stock return ${entry.flight_number} ${entry.flight_date}`}
+                subtitle={returnSubtitle(entry)}
+                columns={returnColumns(entry)}
+                rows={entry.items}
+                cell={(c, item) => c.value(item)}
+              />
               {(entry.submitted_devices || []).length > 1 && (
                 <Text style={styles.mono}>The Recorded column is the two iPads added together; each iPad's part is shown under the product.</Text>
               )}
