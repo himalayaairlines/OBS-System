@@ -128,6 +128,12 @@ def run_cycle(connect=get_connection, owner: str = "local") -> dict:
         connection = connect()
         try:
             result["expiry"] = batches.notify_expiring(connection)
+            # 7.24: stock returns waiting more than 48 hours.
+            import return_extras
+            result["overdue_returns"] = return_extras.notify_overdue(connection)
+            # 7.24: the monthly management report, once a month.
+            import monthly_report
+            result["monthly_report"] = monthly_report.send_due(connection)
             connection.commit()
         finally:
             connection.close()

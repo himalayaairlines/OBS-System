@@ -7,7 +7,7 @@ supervisor approves, that quantity returns to main inventory.
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 import carts as cart_book
@@ -360,6 +360,14 @@ def _recon(connection, recon_id=None, flight_id=None):
     recon["total_declared"] = sum(i["declared_remaining"] for i in items)
     recon["total_variance"] = sum(i["variance"] for i in items)
     recon["has_variance"] = any(i["variance"] != 0 for i in items)
+    # 7.24: seals checked against the crew's closing seals, photos, and how long it has waited.
+    recon["seals"] = seal_book.seals_for(connection, root_id)
+    recon["seal_issues"] = seal_book.issues(recon["seals"])
+    recon["seal_checked"] = any(r.get("check_seal") for r in recon["seals"])
+    import return_extras
+    recon["photos"] = return_extras.photos(connection, root_id)
+    recon["age_hours"] = return_extras.age_hours(recon.get("submitted_at")) if recon.get("status") == "PENDING" else None
+    recon["overdue"] = bool(recon["age_hours"] and recon["age_hours"] > return_extras.OVERDUE_HOURS)
     return recon
 
 
@@ -863,6 +871,9 @@ def review_reconciliation(recon_id: int, data: ReconReview,
             raise HTTPException(status_code=400, detail=f"Already {recon['status'].lower()}.")
         if not data.approve and not (data.review_remarks or "").strip():
             raise HTTPException(status_code=400, detail="Remarks are required when rejecting.")
+        if data.approve and recon.get("seal_issues") and not (data.review_remarks or "").strip():
+            raise HTTPException(status_code=400, detail="A seal does not match: " + "; ".join(
+                i["message"] for i in recon["seal_issues"]) + ". Explain it in the remarks before approving.")
         if data.approve and recon["total_variance"] > 0 and not (data.review_remarks or "").strip():
             raise HTTPException(
                 status_code=400,
@@ -1319,3 +1330,94 @@ def save_warehouse_seals(flight_id: int, data: WarehouseSealsIn, user: dict = De
                    + (", ".join(f"{x['place']} {x['warehouse_seal']}" for x in result["seals"] if x["warehouse_seal"]) or "cleared") + ".",
                    "flight", root_id)
     return result
+
+
+# --------------------------------------------------------------------------- #
+# 7.24: seals checked on return, and photos on a stock return
+# --------------------------------------------------------------------------- #
+@router.put("/seals/{flight_id}/check")
+def check_seals(flight_id: int, data: CrewSealsIn, user: dict = Depends(requires("inventory"))):
+    """Inventory types the seal numbers found on the trolley; they are compared with the crew's closing seals."""
+    connection = get_connection()
+    try:
+        root_id = trip_root(connection, flight_id)
+        row = connection.execute("SELECT * FROM flights WHERE id=?", (root_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        saved = seal_book.save_check(connection, root_id, data.seals, user["employee_id"])
+        connection.commit()
+        result = _seal_trip(connection, row)
+        result["issues"] = seal_book.issues(result["seals"])
+    finally:
+        connection.close()
+    if saved:
+        log_action(user, "OBS INVENTORY", "SEAL_CHECK",
+                   f"Seals checked on return for {row['flight_number']} ({row['flight_date']}): "
+                   + ("; ".join(i["message"] for i in result["issues"]) or "all match") + ".", "flight", root_id,
+                   status="FAILED" if result["issues"] else "SUCCESS")
+    return result
+
+
+def _may_see_trip(connection, user, root_id):
+    perms = permissions_for(user["role"])
+    if "inventory" in perms or "reconcile_approve" in perms or "logs" in perms:
+        return True
+    return user["employee_id"] in _trip_devices(connection, root_id)
+
+
+@router.post("/returns/{flight_id}/photos")
+async def add_return_photo(flight_id: int, file: UploadFile = File(...), caption: str = Form(default=""),
+                           user: dict = Depends(current_user)):
+    import return_extras
+    content = await file.read(return_extras.MAX_BYTES + 1)
+    mime = return_extras.sniff(content)
+    if not mime:
+        raise HTTPException(status_code=400, detail="Only photos (JPEG, PNG, WebP or HEIC) can be attached.")
+    connection = get_connection()
+    try:
+        root_id = trip_root(connection, flight_id)
+        if not connection.execute("SELECT 1 FROM flights WHERE id=?", (root_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Flight not found.")
+        if not _may_see_trip(connection, user, root_id):
+            raise HTTPException(status_code=403, detail="You do not have permission to perform this action.")
+        try:
+            photo_id = return_extras.add_photo(connection, root_id, content, mime, caption, user["employee_id"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        connection.commit()
+        result = return_extras.photos(connection, root_id)
+    finally:
+        connection.close()
+    log_action(user, "RECONCILIATION", "RETURN_PHOTO", f"Photo added to the stock return of trip {root_id}"
+               + (f": {caption.strip()[:80]}" if caption.strip() else "."), "flight", root_id, metadata={"photo_id": photo_id})
+    return result
+
+
+@router.get("/returns/{flight_id}/photos")
+def list_return_photos(flight_id: int, user: dict = Depends(current_user)):
+    import return_extras
+    connection = get_connection()
+    try:
+        root_id = trip_root(connection, flight_id)
+        if not _may_see_trip(connection, user, root_id):
+            raise HTTPException(status_code=403, detail="You do not have permission to perform this action.")
+        return return_extras.photos(connection, root_id)
+    finally:
+        connection.close()
+
+
+@router.get("/return-photos/{photo_id}")
+def get_return_photo(photo_id: int, user: dict = Depends(current_user)):
+    from fastapi.responses import Response
+    import return_extras
+    connection = get_connection()
+    try:
+        return_extras.initialize(connection)
+        row = connection.execute("SELECT * FROM return_photos WHERE id=?", (photo_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Photo not found.")
+        if not _may_see_trip(connection, user, row["flight_id"]):
+            raise HTTPException(status_code=403, detail="You do not have permission to perform this action.")
+        return Response(bytes(row["content"]), media_type=row["mime"], headers={"Cache-Control": "private, max-age=3600"})
+    finally:
+        connection.close()

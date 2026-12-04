@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
 
-import { api } from '../api';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+
+import { api, downloadReport } from '../api';
 import { BarChart, ProgressBar, Reveal } from '../charts';
 import { COLORS, compact, npr, styles } from '../theme';
-import { Banner, Button, Card, Metric, PageHeader, SectionTitle } from '../ui';
+import { Banner, Button, Card, Field, Metric, Notice, PageHeader, SectionTitle } from '../ui';
 
 /*
  * 7.24: the CEO view — one page, read in a minute. Today, the month and the
@@ -140,9 +143,50 @@ export default function CeoScreen({ online, goTo, openCash }) {
               )}
             </Card>
           </Reveal>
+          <MonthlyReport />
           <Text style={[styles.mono, { textAlign: 'center' }]}>As of {String(data.as_of).replace('T', ' ')} · refreshes every 5 minutes</Text>
         </>
       )}
     </ScrollView>
+  );
+}
+
+
+/** 7.24: the monthly management report (PDF), e-mailed to Management and the administrators on the 1st. */
+function MonthlyReport() {
+  const [info, setInfo] = useState(null);
+  const [month, setMonth] = useState('');
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api('/executive/monthly-report').then((d) => { setInfo(d); setMonth((m) => m || d.previous_month); }).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+  if (!info) return null;
+  const valid = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+  async function send() {
+    setBusy(true);
+    try {
+      const out = await api(`/executive/monthly-report/send?month=${month}`, { method: 'POST' });
+      setMessage({ tone: 'success', text: `Report ${out.month} queued to ${out.to.join(', ')}.` });
+      load();
+    } catch (e) { setMessage({ tone: 'danger', text: e.message }); }
+    setBusy(false);
+  }
+  const last = info.sent[0];
+  return (
+    <Card>
+      <SectionTitle title="Monthly management report"
+        description="A PDF of the month: revenue against budget, routes, products, cash, stock, returns and suppliers. Sent by e-mail on the 1st of each month to Management and the administrators." />
+      {message && <Notice message={message} />}
+      <Text style={[styles.mono, { marginBottom: 6 }]}>
+        {info.recipients.length ? `Goes to: ${info.recipients.map((r) => `${r.name} (${r.email})`).join(', ')}` : 'No Management or administrator account has an e-mail address yet (My Account).'}
+        {last ? ` · Last sent: ${last.month} on ${String(last.sent_at).slice(0, 10)}` : ''}
+      </Text>
+      <View style={[styles.row, { gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }]}>
+        <Field label="Month (YYYY-MM)" value={month} onChangeText={(v) => setMonth(v.replace(/[^0-9-]/g, '').slice(0, 7))} style={{ width: 160, marginBottom: 0 }} />
+        <Button title="Download PDF" tone="secondary" small disabled={!valid}
+          onPress={() => downloadReport(`month=${month}`, FileSystem, Sharing, '/executive/monthly-report.pdf').catch((e) => setMessage({ tone: 'danger', text: e.message }))} />
+        <Button title={busy ? 'Sending…' : 'E-mail it now'} tone="ghost" small disabled={!valid || busy || !info.recipients.length} onPress={send} />
+      </View>
+    </Card>
   );
 }

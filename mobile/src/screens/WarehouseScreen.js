@@ -10,6 +10,7 @@ import { confirm } from '../dialog';
 import { usePaged } from '../paging';
 import { BarChart } from '../charts';
 import SuppliersTab, { ReorderSuggestions } from './SuppliersTab';
+import ListExport from './ListExport';
 import { COLORS, compact, npr, styles, todayString } from '../theme';
 import {
   Banner, Button, CalendarModal, Card, Chip, DataTable, Field, FrozenTable, Metric, Notice,
@@ -405,6 +406,11 @@ export default function WarehouseScreen({ user }) {
             <Card style={{ borderColor: COLORS.warning, borderWidth: 1 }}>
               <SectionTitle title={`Expiring within 30 days (${dashboard.expiring.length})`}
                 description="Load these first (first expiry, first out). Expired stock should be taken out of the warehouse." />
+              <ListExport title="Expiring stock" rows={dashboard.expiring} columns={[
+                { label: 'Product', value: (b) => b.product_name }, { label: 'Batch', value: (b) => b.batch_no },
+                { label: 'Expiry', value: (b) => b.expiry_date }, { label: 'Days left', value: (b) => b.days_left },
+                { label: 'Pieces', value: (b) => b.remaining_qty }, { label: 'Status', value: (b) => b.status },
+              ]} />
               {dashboard.expiring.map((b) => (
                 <View key={b.id} style={[styles.rowBetween, styles.listRow]}>
                   <View style={styles.flex1}>
@@ -1080,6 +1086,11 @@ export default function WarehouseScreen({ user }) {
         <>
           <Card>
             <SectionTitle title="Order requests" />
+            <ListExport title="Pending order requests" rows={orders.filter((o) => o.status === 'PENDING')} columns={[
+              { label: 'Order', value: (o) => o.order_no }, { label: 'Raised by', value: (o) => o.requested_by },
+              { label: 'Supplier', value: (o) => o.supplier_name }, { label: 'Items', value: (o) => o.items.map((i) => `${i.quantity}x ${i.product_name}`).join('; ') },
+              { label: 'Units', value: (o) => o.total_units }, { label: 'Cost (NPR)', value: (o) => o.total_cost },
+            ]} />
             {orders.filter((o) => o.status === 'PENDING').map((order) => (
               <View key={order.id} style={styles.listRow}>
                 <View style={styles.rowBetween}>
@@ -1143,6 +1154,15 @@ export default function WarehouseScreen({ user }) {
       {tab === 'ledger' && (
         <Card>
           <SectionTitle title="Stock movements" description="Every automatic and manual change to main inventory, newest first." />
+          <ListExport title="Stock movements" endpoint="/main-inventory/movements" columns={[
+            { label: 'Date', value: (m) => m.stock_date || String(m.created_at || '').slice(0, 10) },
+            { label: 'Product', value: (m) => m.product_name },
+            { label: 'Change', value: (m) => m.change_qty },
+            { label: 'Balance', value: (m) => m.balance_after },
+            { label: 'Reason', value: (m) => m.reason },
+            { label: 'Reference', value: (m) => m.reference },
+            { label: 'By', value: (m) => m.created_by },
+          ]} />
           {!!moves.error && <Banner tone="danger" message={moves.error} />}
           {moves.items.map((move) => (
             <View key={move.id} style={[styles.listRow, move.line_variance ? { backgroundColor: COLORS.warningSoft, borderRadius: 8, paddingHorizontal: 8 } : null]}>

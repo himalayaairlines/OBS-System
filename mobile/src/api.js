@@ -610,3 +610,18 @@ export async function exportTable({ title, subtitle, columns, rows, format }) {
   if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri);
   return { platform: 'native', uri };
 }
+
+/** 7.24: an authorised image (or other file) as a local URL the page can show. */
+export async function fetchBlobUrl(path) {
+  const response = await fetch(`${API_BASE}${path}`, { headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {} });
+  if (!response.ok) throw new ApiError(`Could not load (${response.status})`, response.status);
+  const blob = await response.blob();
+  if (Platform.OS === 'web') return URL.createObjectURL(blob);
+  const base64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+  return base64;
+}

@@ -5,6 +5,7 @@ import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { COLORS, npr, styles } from '../theme';
 import { Banner, Button, Card, Chip, Field, Notice, OptionModal, Pill, SectionTitle, Select } from '../ui';
+import ListExport from './ListExport';
 
 /*
  * 7.24: suppliers — contact details, the products each supplies with price and
@@ -66,6 +67,17 @@ export default function SuppliersTab({ products, canEdit }) {
         <SectionTitle title="Suppliers" description="Who supplies what, at what price, and how reliably (from their orders)."
           right={canEdit && !form ? <Button title="+ Supplier" small onPress={() => setForm({ ...EMPTY })} /> : null} />
         {!list.length && <Text style={styles.empty}>No suppliers yet.</Text>}
+        {!!list.length && (
+          <ListExport title="Suppliers" rows={list} columns={[
+            { label: 'Supplier', value: (s) => s.name }, { label: 'Contact', value: (s) => s.contact_person },
+            { label: 'Phone', value: (s) => s.phone }, { label: 'E-mail', value: (s) => s.email },
+            { label: 'Orders', value: (s) => s.performance.orders }, { label: 'On time %', value: (s) => s.performance.on_time_pct },
+            { label: 'Delivered %', value: (s) => s.performance.fill_rate_pct }, { label: 'Short pcs', value: (s) => s.performance.short_units },
+            { label: 'Damaged pcs', value: (s) => s.performance.damaged_units },
+            { label: 'Products', value: (s) => s.products.map((p) => `${p.product_name}${p.price != null ? ` ${p.price}` : ''}`).join('; ') },
+            { label: 'Active', value: (s) => (s.active ? 'Yes' : 'No') },
+          ]} />
+        )}
         {list.map((s) => (
           <View key={s.id} style={[styles.listRow, { paddingVertical: 12 }]}>
             <View style={styles.rowBetween}>

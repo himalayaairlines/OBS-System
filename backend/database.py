@@ -1086,6 +1086,10 @@ def initialize_database():
         batches.initialize(connection)
         import route_targets
         route_targets.initialize(connection)
+        import return_extras
+        return_extras.initialize(connection)
+        import monthly_report
+        monthly_report.initialize(connection)
         # 7.21: where each crew member works the cabin (FWD or AFT galley).
         dgm_cols = {r[1] for r in connection.execute("PRAGMA table_info(duty_group_members)")}
         if "station" not in dgm_cols:

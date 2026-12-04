@@ -38,6 +38,11 @@ def initialize_seals(connection):
                crew_seal TEXT, crew_by TEXT, crew_at TEXT,
                UNIQUE(flight_id, case_no))"""
     )
+    # 7.24: what Inventory finds on the trolley when it comes back.
+    cols = {r[1] for r in connection.execute("PRAGMA table_info(trip_seals)")}
+    for col in ("check_seal", "check_by", "check_at"):
+        if col not in cols:
+            connection.execute(f"ALTER TABLE trip_seals ADD COLUMN {col} TEXT")
 
 
 def numbers(value):
@@ -59,12 +64,14 @@ def seals_for(connection, root_id):
     initialize_seals(connection)
     rows = []
     for r in connection.execute(
-            "SELECT case_no, warehouse_seal, warehouse_by, warehouse_at, crew_seal, crew_by, crew_at "
-            "FROM trip_seals WHERE flight_id=? ORDER BY case_no", (root_id,)):
+            "SELECT case_no, warehouse_seal, warehouse_by, warehouse_at, crew_seal, crew_by, crew_at, "
+            "check_seal, check_by, check_at FROM trip_seals WHERE flight_id=? ORDER BY case_no", (root_id,)):
         row = dict(r)
         row["place"] = place(row["case_no"])
         row["warehouse_numbers"] = numbers(row["warehouse_seal"])
         row["crew_numbers"] = numbers(row["crew_seal"])
+        row["check_numbers"] = numbers(row["check_seal"])
+        row["check"] = compare(row)
         rows.append(row)
     return rows
 
@@ -135,6 +142,62 @@ def save_crew(connection, root_id, seals, who):
             """INSERT INTO trip_seals(flight_id, case_no, crew_seal, crew_by, crew_at) VALUES (?,?,?,?,?)
                ON CONFLICT(flight_id, case_no) DO UPDATE SET crew_seal=excluded.crew_seal,
                crew_by=excluded.crew_by, crew_at=excluded.crew_at""",
+            (root_id, case_no, seal, who, now))
+        changed.append(case_no)
+    return changed
+
+
+# --------------------------------------------------------------------------- #
+# 7.24: the seals checked when the trolley comes back
+# --------------------------------------------------------------------------- #
+def compare(row):
+    """One place: OK, CHANGED (found numbers differ from the crew's closing seal),
+    NOT_RESEALED (sealed by the warehouse, no closing seal from the crew),
+    NOT_CHECKED, or None when the place was never sealed."""
+    w, c, k = set(numbers(row.get("warehouse_seal"))), set(numbers(row.get("crew_seal"))), set(numbers(row.get("check_seal")))
+    if not (w or c or k):
+        return None
+    if k:
+        expected = c or w
+        if k == expected:
+            return "OK"
+        return "CHANGED"
+    if w and not c:
+        return "NOT_RESEALED"
+    return "NOT_CHECKED"
+
+
+def issues(rows):
+    """The places with a problem, worded for people."""
+    words = {"CHANGED": "the seal found does not match the crew's closing seal",
+             "NOT_RESEALED": "no closing seal recorded by the crew"}
+    out = []
+    for r in rows:
+        if r.get("check") in words:
+            out.append({"case_no": r["case_no"], "place": r["place"], "status": r["check"],
+                        "message": f"{r['place']}: {words[r['check']]}"
+                                   + (f" (crew {', '.join(r['crew_numbers']) or '-'}, found {', '.join(r['check_numbers'])})"
+                                      if r["check"] == "CHANGED" else "")})
+    return out
+
+
+def save_check(connection, root_id, seals, who):
+    """Store the seal numbers Inventory found, {case_no: numbers}; an empty box leaves the place as it is."""
+    initialize_seals(connection)
+    now = _now()
+    changed = []
+    for key, value in (seals or {}).items():
+        try:
+            case_no = int(key)
+        except (TypeError, ValueError):
+            continue
+        seal = clean(value)
+        if not seal or case_no < 1 or case_no > MAX_CASES:
+            continue
+        connection.execute(
+            """INSERT INTO trip_seals(flight_id, case_no, check_seal, check_by, check_at) VALUES (?,?,?,?,?)
+               ON CONFLICT(flight_id, case_no) DO UPDATE SET check_seal=excluded.check_seal,
+               check_by=excluded.check_by, check_at=excluded.check_at""",
             (root_id, case_no, seal, who, now))
         changed.append(case_no)
     return changed

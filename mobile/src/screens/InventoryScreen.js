@@ -10,6 +10,7 @@ import { usePaged } from '../paging';
 import { confirm } from '../dialog';
 import { COLORS, MONTHS, npr, styles, todayString } from '../theme';
 import SealFields, { placeLabel } from './SealFields';
+import ListExport from './ListExport';
 import { AdminDelete, AdminEditFlight } from './AdminActions';
 import {
   Banner, Button, CalendarModal, Card, Chip, Field, FrozenTable, KeyValue, Notice, OptionModal,
@@ -253,6 +254,11 @@ function FlightsTab({ notify, user }) {
           ))}
         </View>
         {!!trips.error && <Banner tone="danger" message={trips.error} />}
+        <ListExport title="Scheduled trips" endpoint={`/trips${tripQuery ? `?${tripQuery}` : ''}`} columns={[
+          { label: 'Date', value: (t) => t.flight_date }, { label: 'Route', value: (t) => t.route },
+          { label: 'Flights', value: (t) => t.flight_numbers }, { label: 'Round trip', value: (t) => (t.round_trip ? 'Yes' : 'No') },
+          { label: 'Status', value: (t) => t.status },
+        ]} />
         {trips.items.map((trip) => (
           <View key={trip.root_id} style={styles.listRow}>
             <View style={styles.rowBetween}>
@@ -1622,6 +1628,16 @@ function SealTab() {
       <SectionTitle title="Seal detail" description="Every flight, newest first. Tap a flight to see its seal numbers, or to enter the FWD and AFT warehouse seals." />
       {sealMsg && <Notice message={sealMsg} />}
       <SearchBar value={q} onChangeText={setQ} placeholder="Search flight number, station, date or seal number…" />
+      <ListExport title="Seal detail" endpoint={`/seals${query ? `?q=${encodeURIComponent(query)}` : ''}`}
+        flatten={(t) => ((t.seals || []).length ? t.seals.map((s) => ({ ...s, trip: t })) : [{ trip: t, place: '' }])}
+        columns={[
+          { label: 'Date', value: (r) => r.trip.flight_date }, { label: 'Flight', value: (r) => r.trip.flight_number },
+          { label: 'Route', value: (r) => r.trip.route }, { label: 'Place', value: (r) => r.place },
+          { label: 'Warehouse seal', value: (r) => (r.warehouse_numbers || []).join(', ') },
+          { label: 'Crew closing seal', value: (r) => (r.crew_numbers || []).join(', ') },
+          { label: 'Found on return', value: (r) => (r.check_numbers || []).join(', ') },
+          { label: 'Check', value: (r) => r.check || '' },
+        ]} />
       {trips.items.map((t) => {
         const expanded = open === t.flight_id;
         return (

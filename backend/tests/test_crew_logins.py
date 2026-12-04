@@ -12,7 +12,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -1111,6 +1111,103 @@ class CrewSystemTests(unittest.TestCase):
         hist = call("GET", f"/products/{pid}/cost-history", "INV001")[1]
         self.assertEqual([h["price"] for h in hist["history"]], [50, 52, 55])
         self.assertEqual(hist["change_pct"], 10.0)
+
+    def test_08q_seal_check_photos_overdue_monthly_report(self):
+        """7.24: seals checked on return, photos, overdue returns, the monthly management report."""
+        import os
+        import uuid as _uuid
+        import mailer
+        import monthly_report
+        import return_extras
+        A = CREW[0]
+        (leg,), product, price = self.trip("ONE_WAY", loaded=10, crew=[A], days=540)
+        self.assertEqual(call("PUT", f"/seals/{leg['id']}/warehouse", "INV001", {"seals": ["5001", None, "6001"]})[0], 200)
+        self.assertEqual(call("PUT", f"/seals/{leg['id']}/crew", A, {"seals": {"3": "777"}})[0], 200)
+        self.open_leg(leg)
+        self.assertEqual(call("PUT", f"/flights/{leg['id']}/finish", A)[0], 200)
+        status, r = call("POST", "/reconciliations", A, {"flight_id": leg["id"], "lines": [{"product_id": product, "declared_remaining": 10}]})
+        self.assertEqual(status, 200, r)
+        rec = [x for x in call("GET", "/reconciliations", "INV001")[1] if x["flight_id"] == leg["id"]][0]
+        self.assertEqual([(i["place"], i["status"]) for i in rec["seal_issues"]], [("FWD", "NOT_RESEALED")])
+        # Inventory finds a different pouch seal: flagged, and approval needs remarks.
+        status, chk = call("PUT", f"/seals/{leg['id']}/check", "INV001", {"seals": {"3": "778"}})
+        self.assertEqual(status, 200, chk)
+        self.assertIn("CHANGED", [i["status"] for i in chk["issues"]])
+        self.assertEqual(call("PUT", f"/seals/{leg['id']}/check", A, {"seals": {"3": "777"}})[0], 403)
+        status, out = call("PUT", f"/reconciliations/{rec['id']}/review", "INV001", {"approve": True})
+        self.assertEqual(status, 400, out)
+        self.assertIn("seal", out["detail"])
+        # Photos: the crew of the trip adds one; text is refused; someone not on the trip cannot see it.
+        def upload(who, data, name="p.png"):
+            boundary = _uuid.uuid4().hex
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\nBroken pouch seal\r\n"
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+                    f"Content-Type: image/png\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+            req = urllib.request.Request(f"{BASE}/returns/{leg['id']}/photos", data=body, method="POST", headers={
+                "Authorization": f"Bearer {login(who)}", "Content-Type": f"multipart/form-data; boundary={boundary}"})
+            try:
+                with urllib.request.urlopen(req) as resp:
+                    return resp.status, json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        self.assertEqual(upload(A, b"not an image")[0], 400)
+        status, photos = upload(A, png)
+        self.assertEqual((status, photos[0]["caption"]), (200, "Broken pouch seal"), photos)
+        self.assertEqual(upload("FIN001", png)[0], 403)
+        status, raw_png = call("GET", f"/return-photos/{photos[0]['id']}", "INV001")
+        self.assertEqual(status, 200)
+        self.assertEqual(call("GET", f"/return-photos/{photos[0]['id']}", "FIN001")[0], 403)
+        rec = [x for x in call("GET", "/reconciliations", "INV001")[1] if x["flight_id"] == leg["id"]][0]
+        self.assertEqual(len(rec["photos"]), 1)
+        # Waiting more than 48 hours: flagged, one notice per inventory user.
+        connection = get_connection()
+        try:
+            connection.execute("UPDATE reconciliations SET submitted_at=? WHERE id=?",
+                               ((datetime.now(timezone.utc) - timedelta(hours=60)).isoformat(), rec["id"]))
+            connection.commit()
+            first = return_extras.notify_overdue(connection)
+            again = return_extras.notify_overdue(connection)
+            connection.commit()
+        finally:
+            connection.close()
+        self.assertGreaterEqual(first, 1)
+        self.assertEqual(again, 0)
+        rec = [x for x in call("GET", "/reconciliations", "INV001")[1] if x["flight_id"] == leg["id"]][0]
+        self.assertTrue(rec["overdue"])
+        self.assertEqual(call("PUT", f"/reconciliations/{rec['id']}/review", "INV001",
+                              {"approve": True, "review_remarks": "Pouch reseal by OBS team, checked"})[0], 200)
+        # Monthly management report.
+        month = date.today().isoformat()[:7]
+        status, pdf = call("GET", f"/executive/monthly-report.pdf?month={month}", "MGT001")
+        self.assertEqual(status, 200)
+        self.assertTrue(pdf.startswith("%PDF"))
+        self.assertEqual(call("GET", "/executive/monthly-report.pdf?month=2026-13", "MGT001")[0], 400)
+        self.assertEqual(call("GET", "/executive/monthly-report.pdf", "INV001")[0], 403)
+        saved, env = mailer.load_smtp, os.environ.get("OBS_MONTHLY_REPORT")
+        mailer.load_smtp = lambda c: {"enabled": True, "host": "smtp.example.com", "sender_email": "obs@example.com"}
+        connection = get_connection()
+        try:
+            connection.execute("UPDATE users SET email='ceo@example.com' WHERE employee_id='MGT001'")
+            connection.execute("DELETE FROM monthly_reports")
+            connection.commit()
+            self.assertIsNone(monthly_report.send_due(connection))              # off in the tests
+            os.environ["OBS_MONTHLY_REPORT"] = "1"
+            sent = monthly_report.send_due(connection)
+            self.assertIn("ceo@example.com", sent["to"])
+            self.assertIsNone(monthly_report.send_due(connection))              # once a month
+            jobs = connection.execute(
+                """SELECT j.id FROM notification_jobs j JOIN notification_attachments a ON a.job_id=j.id
+                   WHERE j.idempotency_key LIKE 'MONTHLY:%' AND j.recipient_email='ceo@example.com'""").fetchall()
+            self.assertTrue(jobs)
+            connection.execute("UPDATE notification_jobs SET status='CANCELLED' WHERE idempotency_key LIKE 'MONTHLY:%'")
+            connection.commit()
+        finally:
+            mailer.load_smtp = saved
+            os.environ["OBS_MONTHLY_REPORT"] = env or "0"
+            connection.close()
+        status, info = call("GET", "/executive/monthly-report", "MGT001")
+        self.assertEqual((status, info["sent"][0]["month"]), (200, monthly_report.previous_month()))
 
     def test_08l_float_per_cart(self):
         """7.24: each cart has its own float; the return crew's opening of a cart

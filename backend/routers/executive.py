@@ -146,3 +146,60 @@ def summary(user: dict = Depends(requires("planning"))):
         "top_products": last14["products"][:5],
         "problems": found[:3], "problem_count": len(found),
     }
+
+
+# ------------------------------------------------------- monthly report --
+def _month_param(month):
+    import re
+    from fastapi import HTTPException
+    import monthly_report
+    month = month or monthly_report.previous_month()
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise HTTPException(status_code=400, detail="Month must look like 2026-11.")
+    return month
+
+
+@router.get("/executive/monthly-report")
+def monthly_report_status(user: dict = Depends(requires("planning"))):
+    import monthly_report
+    connection = get_connection()
+    try:
+        monthly_report.initialize(connection)
+        return {"previous_month": monthly_report.previous_month(),
+                "recipients": [{"name": r["name"], "email": r["email"]} for r in monthly_report.recipients(connection)],
+                "sent": [dict(r) for r in connection.execute("SELECT * FROM monthly_reports ORDER BY month DESC LIMIT 12")]}
+    finally:
+        connection.close()
+
+
+@router.get("/executive/monthly-report.pdf")
+def monthly_report_pdf(month: str | None = None, user: dict = Depends(requires("planning"))):
+    from fastapi.responses import Response
+    import monthly_report
+    month = _month_param(month)
+    connection = get_connection()
+    try:
+        content = monthly_report.pdf(connection, month)
+    finally:
+        connection.close()
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="OBS-management-report-{month}.pdf"'})
+
+
+@router.post("/executive/monthly-report/send")
+def monthly_report_send(month: str | None = None, user: dict = Depends(requires("planning"))):
+    from fastapi import HTTPException
+    import monthly_report
+    from security import log_action
+    month = _month_param(month)
+    connection = get_connection()
+    try:
+        try:
+            sent = monthly_report.send(connection, month, user["employee_id"])
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        connection.commit()
+    finally:
+        connection.close()
+    log_action(user, "PLANNING", "MONTHLY_REPORT", f"Management report {month} sent to {', '.join(sent)}.", "monthly_report", None)
+    return {"month": month, "to": sent}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import CartReturns from './CartReturns';
+import { ReturnPhotos, SealCheck } from './ReturnExtras';
 
 import {
   api, editQueuedSale, exportTable, readCache, readQueue, readReconQueue, readRejected, withQueueLock, writeCache,
@@ -30,7 +31,7 @@ const routeOf = (e) => ((e.legs || []).length
 /** Who counted: per cart on a two-cart trip (Cart 1: 10046), else the devices. */
 const declaredBy = (e) => ((e.carts || []).length
   ? e.carts.map((c) => `Cart ${c}: ${e.cart_status?.[String(c)]?.by || '—'}`).join(', ')
-  : (e.submitted_devices || []).join(' + ') || e.submitted_by || '—');
+  : (e.submitted_devices || []).filter((d) => d && d !== '*').join(' + ') || e.submitted_by || '—');
 
 function returnSubtitle(e) {
   return [
@@ -779,11 +780,15 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 <Text style={{ fontSize: 14, fontWeight: '600', flex: 1 }}>
                   {entry.flight_number} · {entry.origin}→{entry.destination}
                 </Text>
-                <Pill
-                  label={entry.status}
-                  tone={entry.status === 'APPROVED' ? 'success'
-                    : entry.status === 'REJECTED' ? 'danger' : 'warning'}
-                />
+                <View style={[styles.row, { gap: 6 }]}>
+                  {entry.overdue && <Pill label={`WAITING ${Math.floor(entry.age_hours)} H`} tone="danger" />}
+                  {!!(entry.seal_issues || []).length && <Pill label="SEAL" tone="danger" />}
+                  <Pill
+                    label={entry.status}
+                    tone={entry.status === 'APPROVED' ? 'success'
+                      : entry.status === 'REJECTED' ? 'danger' : 'warning'}
+                  />
+                </View>
               </View>
               <Text style={styles.mono}>
                 {entry.flight_date} · declared by {declaredBy(entry)}
@@ -870,6 +875,11 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
                 </View>
               ))}
 
+              {canApproveReturns && entry.status === 'PENDING' ? (
+                <SealCheck flightId={entry.flight_id} seals={entry.seals || []} issues={entry.seal_issues || []}
+                  onDone={reloadReturns} onMessage={setMessage} />
+              ) : (entry.seal_issues || []).map((i) => <Banner key={i.case_no} tone="danger" message={i.message} />)}
+              <ReturnPhotos flightId={entry.flight_id} photos={entry.photos || []} online={online} canAdd={entry.status === 'PENDING'} />
               {!!entry.review_remarks && <RemarkLine label="Review" text={entry.review_remarks} />}
               {entry.has_variance && entry.status === 'PENDING' && (
                 <Banner
@@ -1084,6 +1094,10 @@ export default function SyncScreen({ user, online, onQueueChange, goToReports, g
             </>)}
             <View style={styles.divider} />
 
+            {online !== false && (
+              <ReturnPhotos flightId={trip.flight_id} online={online} />
+            )}
+            <View style={styles.divider} />
             {(trip.carts || []).length ? (
               <CartReturns
                 trip={trip}

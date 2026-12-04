@@ -6,3 +6,5 @@ import os
 os.environ.setdefault("OBS_RATE_LIMIT_SIGNIN_PER_MINUTE", "0")
 os.environ.setdefault("OBS_RATE_LIMIT_PER_MINUTE", "0")
 os.environ.setdefault("OBS_RATE_LIMIT_ANON_PER_MINUTE", "0")
+# 7.24: the monthly management report is sent by the worker; tested on its own.
+os.environ.setdefault("OBS_MONTHLY_REPORT", "0")
