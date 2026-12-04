@@ -6,7 +6,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import { api, apiText, readCacheEntry, writeCache } from '../api';
-import { readOutbox, tripAction } from '../tripLocal';
+import { readOutbox, rootOf, tripAction } from '../tripLocal';
 import { fetchCashTrip } from '../crewPrefetch';
 import { usePaged } from '../paging';
 import { confirm, notify } from '../dialog';
@@ -209,6 +209,18 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
 
   // One view of the whole trip, for the parts of the page shown together.
   const data = useMemo(() => (sheets?.length ? combineSheets(sheets) : null), [sheets]);
+  // 7.24: the cart this phone sells from (chosen on the Crew page), so a crew
+  // member enters only their own cart's float even before their first sale.
+  const [phoneCart, setPhoneCart] = useState(null);
+  const tripRoot = data?.flight ? rootOf(data.flight) : null;
+  useEffect(() => {
+    let live = true;
+    setPhoneCart(null);
+    if (tripRoot && ['crew', 'crew_supervisor'].includes(user?.role)) {
+      readCacheEntry(`trolley.${tripRoot}`).then((e) => { if (live && e?.data) setPhoneCart(Number(e.data)); }).catch(() => {});
+    }
+    return () => { live = false; };
+  }, [tripRoot, user?.role]);
 
   // One block per leg; a leg with nothing saved yet gets an empty block to
   // start from. Built once per load so the editors keep what is typed.
@@ -491,7 +503,8 @@ function CashSheet({ flightId, user, online, onBack, onAlertsChanged }) {
             <View key={block.id} style={[paper.crewFloat, { flexBasis: '100%' }]}>
               <Text style={paper.crewTitle}>{block.legTitle}</Text>
               <View style={paper.wrapRow}>
-                {block.carts.map((c) => <CartFloat key={c} block={block} cart={c} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} onRemarks={saveRemarks} />)}
+                {block.carts.map((c) => <CartFloat key={c} block={block} cart={c} busy={busy} isAdmin={data.is_admin} onSave={saveBlock} onRemarks={saveRemarks}
+                  myCarts={['crew', 'crew_supervisor'].includes(user.role) ? (block.my_carts?.length ? block.my_carts : (phoneCart ? [phoneCart] : [])) : []} />)}
               </View>
               <Text style={[styles.mono, { marginTop: 4 }]}>
                 Sector float (carts together): opening {block.saved?.float_open ? npr(block.float_open_total) : 'not complete'} · closing {block.saved?.float_close ? npr(block.float_close_total) : 'not complete'}
@@ -844,10 +857,13 @@ function FloatFcy({ lines, editable, rateFor, onChange, total }) {
  * block.cart_floats[cart]; saving sends the cart, and the server adds the
  * carts up into the sector float.
  */
-function CartFloat({ block, cart, busy, isAdmin, onSave, onRemarks }) {
+function CartFloat({ block, cart, busy, isAdmin, onSave, onRemarks, myCarts = [] }) {
   const f = block.cart_floats?.[String(cart)] || {};
-  const o = f.float_open || {};
-  const cl = f.float_close || {};
+  // A crew member enters only the cart they sell from; the other cart is the other crew member's.
+  const otherCrew = !!(myCarts.length && !myCarts.includes(cart)) || !!f.float_open?.other_crew || !!f.float_close?.other_crew;
+  const lock = (x) => (otherCrew ? { ...x, editable: false, remarks_editable: false } : x);
+  const o = lock(f.float_open || {});
+  const cl = lock(f.float_close || {});
   // The return opening starts from this cart's own closing on the way out
   // (the server's copy, or this phone's while offline).
   const prevClose = block.prevSector?.cart_floats?.[String(cart)]?.float_close;
@@ -870,12 +886,17 @@ function CartFloat({ block, cart, busy, isAdmin, onSave, onRemarks }) {
   return (
     <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 420, minWidth: 260, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: COLORS.border }}>
       <Text style={{ fontSize: 14, fontWeight: '800', color: COLORS.primary, marginBottom: 4 }}>Cart {cart}</Text>
+      {otherCrew && (
+        <Text style={[styles.mono, { marginBottom: 4 }]}>
+          View only: Cart {cart} is entered by the crew member using it{myCarts.length ? ` (you sell from Cart ${myCarts.join(' and ')})` : ''}.
+        </Text>
+      )}
       <View style={paper.wrapRow}>
         <DenoSection block={view} section="float_open"
           values={!o.saved && suggest ? suggest : view.float_open}
           hint={!o.saved && isReturn
             ? (suggest ? `Started from Cart ${cart}'s closing notes: add the notes taken from the sales cash, then save.` : `Entered by the crew: Cart ${cart}'s remaining float plus sales cash.`)
-            : (!o.saved && !o.editable && !isReturn ? 'Entered by Inventory before departure.' : null)}
+            : (!o.saved && !o.editable && !isReturn && !otherCrew ? 'Entered by Inventory before departure.' : null)}
           busy={busy} isAdmin={isAdmin} onSave={onSave} onRemarks={onRemarks} />
         <DenoSection block={view} section="float_close" values={view.float_close} busy={busy} isAdmin={isAdmin} onSave={onSave} onRemarks={onRemarks} />
       </View>

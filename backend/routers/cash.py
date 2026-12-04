@@ -252,6 +252,31 @@ def _trip_carts(connection, flight):
     return cart_book.loaded_carts(connection, root)
 
 
+def _my_carts(connection, flight, user):
+    """The carts this crew member sold from on the trip (7.24). Empty = not known yet (no sales).
+
+    A crew member enters only the float of the cart they sell from; the other
+    cart's opening and closing are the other crew member's. Inventory and the
+    administrators are not limited.
+    """
+    if user["role"] not in CREW_ROLES or _is_admin(user):
+        return set()
+    root = flight["linked_flight_id"] if flight["direction"] == "RETURN" and flight["linked_flight_id"] else flight["id"]
+    legs = [root] + [r[0] for r in connection.execute("SELECT id FROM flights WHERE linked_flight_id=?", (root,))]
+    marks = ",".join("?" * len(legs))
+    return {int(r[0]) for r in connection.execute(
+        f"SELECT DISTINCT COALESCE(cart,1) FROM sales WHERE crew_id=? AND flight_id IN ({marks})",
+        (user["employee_id"], *legs))}
+
+
+def _check_my_cart(connection, flight, user, cart):
+    mine = _my_carts(connection, flight, user)
+    if mine and cart not in mine:
+        own = " and ".join(f"Cart {c}" for c in sorted(mine))
+        raise HTTPException(status_code=403,
+                            detail=f"You sell from {own}. Cart {cart} is entered by the crew member using it.")
+
+
 def _cart_floats(connection, sheet_id):
     out = {}
     if not sheet_id:
@@ -674,8 +699,10 @@ def _render(connection, flight, user):
         prev_sheet = connection.execute("SELECT id FROM cash_sheets WHERE flight_id=?", (flight["linked_flight_id"],)).fetchone()
         prev_cart_floats = _cart_floats(connection, prev_sheet["id"] if prev_sheet else None)
     admin = _is_admin(user)
+    mine = _my_carts(connection, flight, user)
     for b in blocks + pending:
         b["carts"] = carts
+        b["my_carts"] = sorted(mine)
         b["cart_floats"] = {}
         for c in carts:
             per = {}
@@ -687,6 +714,9 @@ def _render(connection, flight, user):
                 cell["editable"] = bool((admin or (not cell["saved"] and status != "APPROVED"))
                                         and _may_fill(user) and _may_section(user, sec, flight))
                 cell["remarks_editable"] = bool((admin or status != "APPROVED") and _may_fill(user) and _may_section(user, sec, flight))
+                if mine and c not in mine:
+                    cell["editable"] = cell["remarks_editable"] = False
+                    cell["other_crew"] = True
                 per[sec] = cell
             prev = (prev_cart_floats.get(str(c)) or {})
             per["previous_opening_total"] = (prev.get("float_open") or {}).get("total") if (prev.get("float_open") or {}).get("saved") else None
@@ -1023,6 +1053,7 @@ def save_block(flight_id: int, data: BlockIn, user: dict = Depends(current_user)
         if data.cart is not None and section in FLOAT_SECTIONS:
             if data.cart not in (_trip_carts(connection, flight) or [1, 2]):
                 raise HTTPException(status_code=400, detail=f"Cart {data.cart} was not loaded on this trip.")
+            _check_my_cart(connection, flight, user, data.cart)
             cart_row = connection.execute("SELECT * FROM cash_cart_floats WHERE sheet_id=? AND cart=? AND section=?",
                                           (sheet["id"], data.cart, section)).fetchone()
         saved_at = {"float_open": row["float_open_at"], "float_close": row["float_close_at"],
@@ -1174,6 +1205,7 @@ def save_section_remarks(flight_id: int, data: SectionRemarksIn, user: dict = De
         if data.cart is not None:
             if data.cart not in (_trip_carts(connection, flight) or [1, 2]):
                 raise HTTPException(status_code=400, detail=f"Cart {data.cart} was not loaded on this trip.")
+            _check_my_cart(connection, flight, user, data.cart)
             # A cart float not saved yet keeps its remark until it is.
             connection.execute(
                 """INSERT INTO cash_cart_floats(sheet_id,cart,section,remarks) VALUES (?,?,?,?)

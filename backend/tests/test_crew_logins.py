@@ -1318,6 +1318,42 @@ class CrewSystemTests(unittest.TestCase):
         self.assertTrue(rb["cart_floats"]["1"]["float_open"]["editable"])     # the return crew enter it
         self.assertEqual(call("PUT", ub, A, {"section": "float_open", "cart": 2, "denominations": {"50": 10}})[0], 200)
 
+    def test_08u_cart_float_only_own_cart(self):
+        """7.24: a crew member enters only the float of the cart they sell from."""
+        A, B = CREW[0], CREW[1]
+        (out, back), product, price = self.trip(loaded=0, crew=[A, B], days=474)
+        for cart, q in ((1, 10), (2, 10)):
+            self.assertEqual(call("POST", "/inventory/load", "INV001", {"flight_id": out["id"], "cart": cart,
+                                  "lines": [{"product_id": product, "loaded_quantity": q}]})[0], 200)
+        self.open_leg(out)
+        self.offline_sale(A, out, product, qty=1, cart=1)
+        self.offline_sale(B, out, product, qty=1, cart=2)
+        uo, ub = f"/cash/flights/{out['id']}/blocks", f"/cash/flights/{back['id']}/blocks"
+        # Closing: each only their own cart.
+        status, r = call("PUT", uo, A, {"section": "float_close", "cart": 2, "denominations": {"100": 1}})
+        self.assertEqual(status, 403, r)
+        self.assertIn("Cart 1", r["detail"])
+        self.assertEqual(call("PUT", uo, B, {"section": "float_close", "cart": 1, "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", uo, A, {"section": "float_close", "cart": 1, "denominations": {"100": 2}})[0], 200)
+        self.assertEqual(call("PUT", uo, B, {"section": "float_close", "cart": 2, "denominations": {"100": 3}})[0], 200)
+        # Remarks on the other cart are refused too.
+        self.assertEqual(call("PUT", f"/cash/flights/{out['id']}/remarks", A,
+                              {"section": "float_close", "cart": 2, "remarks": "x"})[0], 403)
+        # The view marks the other cart read-only.
+        blk = call("GET", f"/cash/flights/{out['id']}", A)[1]["blocks"][0]
+        self.assertEqual(blk["my_carts"], [1])
+        self.assertTrue(blk["cart_floats"]["2"]["float_close"]["other_crew"])
+        self.assertFalse(blk["cart_floats"]["2"]["float_close"]["remarks_editable"])
+        # Return sector opening: same rule (the carts sold from on the way out count).
+        rv = call("GET", f"/cash/flights/{back['id']}", B)[1]
+        rb = (rv["blocks"] + rv["pending_crew"])[0]
+        self.assertFalse(rb["cart_floats"]["1"]["float_open"]["editable"])
+        self.assertTrue(rb["cart_floats"]["2"]["float_open"]["editable"])
+        self.assertEqual(call("PUT", ub, B, {"section": "float_open", "cart": 1, "denominations": {"100": 1}})[0], 403)
+        self.assertEqual(call("PUT", ub, B, {"section": "float_open", "cart": 2, "denominations": {"100": 3}})[0], 200)
+        # Inventory and the administrator are not limited.
+        self.assertEqual(call("PUT", ub, "ADMIN001", {"section": "float_open", "cart": 1, "denominations": {"100": 2}})[0], 200)
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)
