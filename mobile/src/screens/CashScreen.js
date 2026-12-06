@@ -1352,11 +1352,22 @@ function CrewCounts({ block, user, busy, isAdmin, allUploaded, onSave }) {
           <CollectionSection block={pseudo(me.crew_account, me.crew_name || user.name, me.auto)} busy={busy} isAdmin={isAdmin} allUploaded={allUploaded} onSave={onSave} />
         </View>
       )}
-      {!isCrew && block.may_count && (
+      {/* 7.25: the office sees the paper form of every crew member not counted yet,
+          ready to fill in (foreign currency started from the sales); no button to press first. */}
+      {!isCrew && block.may_count && expected.filter((e) => !countOf(e.crew_account)).map((e) => (
+        <View key={e.crew_account} style={[paper.crewCollect, { marginTop: 12, padding: 10, borderWidth: 1, borderColor: COLORS.warning, borderRadius: 8 }]}>
+          <Text style={paper.crewTitle}>
+            Crew {(block.legIndex ?? 0) + 1}{block.sector ? ` \u2014 ${block.sector.origin}\u2192${block.sector.destination}` : ''} · {e.crew_name} · not counted yet
+          </Text>
+          <CollectionSection block={pseudo(e.crew_account, e.crew_name, e.auto)} busy={busy} isAdmin={isAdmin} allUploaded={allUploaded} onSave={onSave} />
+          <Text style={paper.name}>Name/Staff No. {e.crew_name}{e.crew_name !== e.crew_account ? ` (${e.crew_account})` : ''}</Text>
+        </View>
+      ))}
+      {!isCrew && block.may_count && isAdmin && !!counts.length && (
         <View style={[styles.wrap, { marginTop: 8 }]}>
-          {expected.filter((e) => !countOf(e.crew_account) || isAdmin).map((e) => (
+          {expected.filter((e) => countOf(e.crew_account)).map((e) => (
             <Button key={e.crew_account} small tone={open === e.crew_account ? 'secondary' : 'ghost'}
-              title={`${countOf(e.crew_account) ? 'Correct' : 'Enter'} the count of ${e.crew_name}`}
+              title={`Correct the count of ${e.crew_name}`}
               onPress={() => setOpen((o) => (o === e.crew_account ? null : e.crew_account))} />
           ))}
         </View>
