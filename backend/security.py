@@ -248,7 +248,19 @@ def destroy_session(token: str | None, reason: str = "SIGNED_OUT"):
 
 
 def revoke_user_sessions(connection, user_id: int, reason: str, keep_session_id: int | None = None) -> int:
-    """End every live session of a user (optionally except one). Caller commits."""
+    """End every live session of a user (optionally except one). Caller commits.
+
+    7.26: when the account itself is no longer trusted (password reset or set by
+    the administrator, locked, disabled, signed out by the administrator) its
+    biometric keys stop working too.
+    """
+    if reason not in ("SIGNED_OUT_BY_USER",):
+        try:
+            connection.execute(
+                "UPDATE biometric_keys SET revoked_at=?, revoked_reason=? WHERE user_id=? AND revoked_at IS NULL",
+                (_iso(_utc()), reason, user_id))
+        except Exception:  # noqa: BLE001 - the table comes with the 7.26 schema
+            pass
     return connection.execute(
         "UPDATE user_sessions SET revoked_at=?, revoked_reason=? "
         "WHERE user_id=? AND revoked_at IS NULL AND (? IS NULL OR id<>?)",

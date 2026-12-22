@@ -1,12 +1,110 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
-export const API_BASE =
-  process.env.EXPO_PUBLIC_API_BASE || 'http://43.245.85.147:8005';
+/*
+ * 7.26: the server address.
+ *
+ * On the phone and tablet apps it is NOT built in: the app does not talk to any
+ * server until the Network setup (IP address and port) has been entered and
+ * tested, so a correct user name and password alone are not enough to use it.
+ * The browser version keeps the address it was built with (it is served by the
+ * OBS server itself).
+ */
+export const SERVER_SETUP_REQUIRED = Platform.OS !== 'web' || process.env.EXPO_PUBLIC_FORCE_NETWORK_SETUP === '1';
+const SERVER_KEY = 'obs.server';
+const BUILD_BASE = process.env.EXPO_PUBLIC_API_BASE || 'http://43.245.85.147:8005';
+export let API_BASE = SERVER_SETUP_REQUIRED ? '' : BUILD_BASE;
+let serverConfig = null;
+
+export const NETWORK_SETUP_MESSAGE = 'Network setup is not done. Tap the pencil on the sign-in page and enter the server IP address and port.';
+
+/** host "43.245.85.147" or "https://obs.example.com", port "8005" -> "http://43.245.85.147:8005". */
+export function serverBase(host, port) {
+  let h = String(host || '').trim().replace(/\/+$/, '');
+  let scheme = 'http';
+  const m = h.match(/^(https?):\/\//i);
+  if (m) { scheme = m[1].toLowerCase(); h = h.slice(m[0].length); }
+  h = h.replace(/\/.*$/, '');
+  const p = String(port || '').trim();
+  return `${scheme}://${h}${p ? `:${p}` : ''}`;
+}
+
+/** Problems with what was typed, or null. */
+export function serverProblem(host, port) {
+  const h = String(host || '').trim().replace(/^(https?):\/\//i, '').replace(/\/.*$/, '');
+  if (!h) return 'Enter the server IP address.';
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (ip && ip.slice(1).some((x) => Number(x) > 255)) return 'The IP address is not valid (each part is 0 to 255).';
+  if (!ip && !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i.test(h)) return 'The IP address is not valid.';
+  const p = String(port || '').trim();
+  if (!/^\d{1,5}$/.test(p) || Number(p) < 1 || Number(p) > 65535) return 'Enter the port (1 to 65535).';
+  return null;
+}
+
+export function serverSettings() {
+  return serverConfig;
+}
+
+/** Read the saved server at start-up. Returns it, or null when Network setup is still needed. */
+export async function loadServer() {
+  if (!SERVER_SETUP_REQUIRED) return { base: API_BASE };
+  try {
+    const saved = JSON.parse((await AsyncStorage.getItem(SERVER_KEY)) || 'null');
+    if (saved?.host && saved?.port && !serverProblem(saved.host, saved.port)) {
+      serverConfig = saved;
+      API_BASE = serverBase(saved.host, saved.port);
+      return saved;
+    }
+  } catch { /* fall through: not set up */ }
+  serverConfig = null;
+  API_BASE = '';
+  return null;
+}
+
+/** Check that an OBS server answers at host:port (its /health). Throws ApiError with a plain message. */
+export async function testServer(host, port) {
+  const problem = serverProblem(host, port);
+  if (problem) throw new ApiError(problem, 400);
+  const base = serverBase(host, port);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${base}/health`, { signal: controller.signal });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || payload?.status !== 'online') {
+      throw new ApiError(`${base} answered, but it is not the OBS server. Check the IP address and port.`, 0);
+    }
+    return { base, version: payload.version };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(`No OBS server answered at ${base}. Check the IP address, the port and the Wi-Fi or mobile data.`, 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Test, then keep the server for this device. */
+export async function saveServer(host, port) {
+  const tested = await testServer(host, port);
+  const saved = { host: String(host).trim().replace(/\/+$/, ''), port: String(port).trim(), saved_at: new Date().toISOString() };
+  await AsyncStorage.setItem(SERVER_KEY, JSON.stringify(saved));
+  serverConfig = saved;
+  API_BASE = tested.base;
+  return { ...saved, version: tested.version };
+}
+
+function needServer() {
+  if (!API_BASE) throw new ApiError(NETWORK_SETUP_MESSAGE, 0);
+}
+
+function base() {
+  needServer();
+  return API_BASE;
+}
 
 // The oldest backend this app can talk to. Bump both this and API_VERSION in
 // backend/main.py whenever endpoints are added.
-export const REQUIRED_API_VERSION = '7.18';
+export const REQUIRED_API_VERSION = '7.26';
 
 export const KEYS = {
   session: 'obs.session',
@@ -73,6 +171,7 @@ export async function api(endpoint, { method = 'GET', body, auth = true, timeout
   if (verb === 'GET' && inFlight.has(key)) return inFlight.get(key);
 
   const run = (async () => {
+    needServer();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
@@ -81,7 +180,7 @@ export async function api(endpoint, { method = 'GET', body, auth = true, timeout
       if (auth && sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
       if (CLIENT_NAME) headers['X-OBS-Client'] = CLIENT_NAME;
 
-      const response = await fetch(`${API_BASE}${endpoint}`, {
+      const response = await fetch(`${base()}${endpoint}`, {
         method: verb,
         headers,
         body: body ? JSON.stringify(body) : undefined,
@@ -126,7 +225,7 @@ export async function apiText(endpoint, { timeout = 30000 } = {}) {
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const headers = sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {};
-    const response = await fetch(`${API_BASE}${endpoint}`, { headers, signal: controller.signal });
+    const response = await fetch(`${base()}${endpoint}`, { headers, signal: controller.signal });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
       throw new ApiError(payload.detail || `Request failed (${response.status})`, response.status);
@@ -438,7 +537,7 @@ export async function flushAll() {
 /* Excel download — works on web and on native                         */
 /* ------------------------------------------------------------------ */
 export async function downloadReport(query, FileSystem, Sharing, path = '/reports/sales.xlsx') {
-  const url = `${API_BASE}${path}?${query}`;
+  const url = `${base()}${path}?${query}`;
 
   if (Platform.OS === 'web') {
     // A plain <a href> cannot carry the Authorization header, and a
@@ -485,7 +584,7 @@ function filenameFrom(response) {
 export async function openDocument(path, FileSystem, Sharing) {
   if (Platform.OS === 'web') {
     const win = window.open('', '_blank');
-    const response = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${sessionToken}` } });
+    const response = await fetch(`${base()}${path}`, { headers: { Authorization: `Bearer ${sessionToken}` } });
     if (!response.ok) {
       if (win) win.close();
       const detail = await response.json().catch(() => ({}));
@@ -497,7 +596,7 @@ export async function openDocument(path, FileSystem, Sharing) {
     return;
   }
   const target = `${FileSystem.cacheDirectory}form-${Date.now()}.pdf`;
-  const result = await FileSystem.downloadAsync(`${API_BASE}${path}`, target, { headers: { Authorization: `Bearer ${sessionToken}` } });
+  const result = await FileSystem.downloadAsync(`${base()}${path}`, target, { headers: { Authorization: `Bearer ${sessionToken}` } });
   if (result.status !== 200) throw new ApiError(`Could not open the document (${result.status})`, result.status);
   if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri, { mimeType: 'application/pdf' });
 }
@@ -519,7 +618,7 @@ export async function uploadFile(endpoint, file, fields = {}) {
     if (value !== null && value !== undefined) form.append(key, String(value));
   });
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
+  const response = await fetch(`${base()}${endpoint}`, {
     method: 'POST',
     headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
     body: form,
@@ -577,7 +676,7 @@ export async function checkBackendVersion() {
  * PDF, then save or share it (any table in the app).
  */
 export async function exportTable({ title, subtitle, columns, rows, format }) {
-  const response = await fetch(`${API_BASE}/export/table`, {
+  const response = await fetch(`${base()}/export/table`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}) },
     body: JSON.stringify({ title, subtitle: subtitle || null, format, columns, rows }),
@@ -615,7 +714,7 @@ export async function exportTable({ title, subtitle, columns, rows, format }) {
 
 /** 7.24: an authorised image (or other file) as a local URL the page can show. */
 export async function fetchBlobUrl(path) {
-  const response = await fetch(`${API_BASE}${path}`, { headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {} });
+  const response = await fetch(`${base()}${path}`, { headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {} });
   if (!response.ok) throw new ApiError(`Could not load (${response.status})`, response.status);
   const blob = await response.blob();
   if (Platform.OS === 'web') return URL.createObjectURL(blob);

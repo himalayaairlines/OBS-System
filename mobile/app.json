@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Himalaya OBS",
+    "name": "Himalaya Airlines:Onboard Sales",
     "slug": "himalaya-obs",
     "owner": "lokey6475",
-    "version": "5.0.0",
+    "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
@@ -12,17 +12,29 @@
     "ios": {
       "bundleIdentifier": "com.himalaya.obs",
       "supportsTablet": true,
-      "buildNumber": "5",
+      "buildNumber": "11",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSFaceIDUsageDescription": "Allow Himalaya OBS to use Face ID so crew can sign in without typing the password."
       }
     },
     "android": {
       "package": "com.himalaya.obs",
+      "versionCode": 10,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#D7EAFF"
-      }
+      },
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -45,7 +57,14 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Himalaya OBS to use Face ID so crew can sign in without typing the password."
+        }
+      ],
+      "expo-secure-store"
     ],
     "icon": "./assets/icon.png",
     "backgroundColor": "#0A2454"

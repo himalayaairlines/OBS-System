@@ -7,7 +7,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
-import { API_BASE, KEYS, api } from '../api';
+import { API_BASE, KEYS, SERVER_SETUP_REQUIRED, api, serverSettings, setToken } from '../api';
+import {
+  BIOMETRIC_PLATFORM, biometricAccount, biometricLogin, biometricRole, biometricSupport, enableBiometric,
+} from '../biometric';
+import { confirm } from '../dialog';
 import { ws } from '../fonts';
 import { LANGUAGES, LOGIN_TEXT } from '../i18n/login';
 import { Banner } from '../ui';
@@ -175,8 +179,30 @@ function LinkButton({ title, onPress, align = 'flex-end' }) {
   );
 }
 
+function PencilIcon({ color = '#FFFFFF' }) {
+  return (
+    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+      <Path d="M4 20h4L19 9l-4-4L4 16v4Z" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
+      <Path d="M13.5 6.5l4 4" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function FingerprintIcon({ color = C.button, size = 46 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M6.5 5.8A8 8 0 0 1 20 11.5v1" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+      <Path d="M4 9.5a8 8 0 0 1 1-2.2M4 13v-1.5" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+      <Path d="M7.5 18.5A11 11 0 0 0 9 12a3 3 0 0 1 6 0c0 1.3-.1 2.6-.4 3.8" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+      <Path d="M6 14.5c.3-.8.5-1.6.5-2.5a5.5 5.5 0 0 1 11 0c0 2.6-.4 5-1.2 7.3" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+      <Path d="M12 12c0 3.4-.9 6.5-2.5 9M13.3 21c.6-1.2 1-2.5 1.3-3.8" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+      <Path d="M19.7 16.2c-.2 1.3-.6 2.6-1.1 3.8" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
 /* ------------------------------ screen ------------------------------ */
-export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }) {
+export default function LoginScreen({ onLogin, notify, resetToken, onResetDone, onNetworkSetup }) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const wide = width >= 900;
@@ -212,6 +238,15 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
   const [recoveryMessage, setRecoveryMessage] = useState(null);
   const setRecoveryField = (key, value) => setRecovery((r) => ({ ...r, [key]: value }));
 
+  // 7.26: fingerprint / Face ID sign-in for crew on this phone.
+  const [bio, setBio] = useState(null);          // { employee_id, name } set up on this device
+  const [bioSupport, setBioSupport] = useState(null);
+  useEffect(() => {
+    if (!BIOMETRIC_PLATFORM) return;
+    biometricSupport().then(setBioSupport);
+    biometricAccount().then(setBio);
+  }, []);
+
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_KEY).then((saved) => { if (LOGIN_TEXT[saved]) setLang(saved); }).catch(() => {});
     api('/admin-recovery', { auth: false }).then((r) => setRecoveryAvailable(!!r.available)).catch(() => {});
@@ -242,9 +277,42 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
     setMode(next);
   }
 
-  async function finish(session) {
+  async function finish(session, typedPassword) {
     await AsyncStorage.setItem(KEYS.session, JSON.stringify(session));
+    // 7.26: offer fingerprint / Face ID sign-in to crew, once, on the phone app.
+    if (typedPassword && BIOMETRIC_PLATFORM && biometricRole(session.role) && !session.must_change_password
+        && bio?.employee_id !== session.employee_id) {
+      const support = bioSupport || await biometricSupport();
+      if (support.available && support.enrolled) {
+        const yes = await confirm({
+          title: `Use ${support.label} to sign in?`,
+          message: `Next time you can sign in to OBS with your ${support.label} instead of typing the password. `
+            + 'You can turn it off any time in My Account.',
+          confirmText: 'Turn on', cancelText: 'Not now',
+        });
+        if (yes) {
+          setToken(session.token);
+          try {
+            await enableBiometric(session, typedPassword);
+          } catch (e) {
+            if (e.message) await notify?.({ title: 'Biometric sign-in', message: e.message });
+          }
+        }
+      }
+    }
     onLogin(session);
+  }
+
+  async function bioSignIn() {
+    setError('');
+    setBusy(true);
+    try {
+      await finish(await biometricLogin());
+    } catch (err) {
+      if (err.message) setError(err.message);
+      biometricAccount().then(setBio);
+    }
+    setBusy(false);
   }
 
   async function submit() {
@@ -261,7 +329,7 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
         setPassword('');
         go('otp');
       } else {
-        await finish(result);
+        await finish(result, password);
       }
     } catch (err) {
       setError(err.message);
@@ -351,6 +419,14 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
     setBusy(false);
   }
 
+  // 7.26: the pencil opens Network setup (server IP address and port), phone and tablet apps only.
+  const networkButton = (color) => (SERVER_SETUP_REQUIRED && onNetworkSetup ? (
+    <Pressable onPress={onNetworkSetup} accessibilityRole="button" accessibilityLabel="Network setup" hitSlop={10}
+      style={({ pressed }) => ({ padding: 8, borderRadius: 10, opacity: pressed ? 0.6 : 1 })}>
+      <PencilIcon color={color} />
+    </Pressable>
+  ) : null);
+
   /* ------------------------------ hero ------------------------------ */
   const hero = (
     <View style={{
@@ -377,7 +453,12 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
             </Text>
           </View>
         </View>
-        {!wide && <LanguageSwitch value={lang} onChange={changeLanguage} dark label={t.language} />}
+        {!wide && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: phone ? 'stretch' : 'auto', justifyContent: 'space-between' }}>
+            <LanguageSwitch value={lang} onChange={changeLanguage} dark label={t.language} />
+            {networkButton('#FFFFFF')}
+          </View>
+        )}
       </View>
 
       {wide && (
@@ -564,6 +645,17 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
         />
         <LinkButton title={t.forgot} onPress={() => go('forgot')} />
         <PrimaryButton title={busy ? t.signingIn : t.continue} onPress={submit} disabled={busy} />
+        {!!bio && bioSupport?.available && (
+          <Pressable onPress={bioSignIn} disabled={busy} accessibilityRole="button"
+            accessibilityLabel={`Sign in with ${bioSupport.label}`}
+            style={({ pressed }) => ({ alignItems: 'center', marginTop: 22, paddingVertical: 6, opacity: busy ? 0.5 : pressed ? 0.7 : 1 })}>
+            <FingerprintIcon />
+            <Text style={[ws(700), { color: C.button, fontSize: 16, marginTop: 8 }]}>Biometric login</Text>
+            <Text style={[ws(400), { color: C.muted, fontSize: 13, marginTop: 2 }]}>
+              {bio.name ? `${bio.name} · ` : ''}{bio.employee_id}
+            </Text>
+          </Pressable>
+        )}
         <Text style={[ws(400), { fontSize: 12.5, color: C.faint, lineHeight: 19, marginTop: 14 }]}>{t.lockHint}</Text>
       </>
     );
@@ -601,6 +693,11 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
       {!wide && (
         <Text style={[ws(400), { color: C.faint, fontSize: 12.5, textAlign: 'center', marginTop: 14 }]}>{t.footer}</Text>
       )}
+      {SERVER_SETUP_REQUIRED && !!serverSettings() && (
+        <Text style={[ws(400), { color: C.faint, fontSize: 12, textAlign: 'center', marginTop: 8 }]}>
+          Server {serverSettings().host}:{serverSettings().port}
+        </Text>
+      )}
       {__DEV__ && (
         <Text style={[ws(400), { color: C.faint, fontSize: 12, textAlign: 'center', marginTop: 18, lineHeight: 18 }]}>
           Demo: CREW001 · CSUP001 · INV001 · ISUP001 · MGT001 · FIN001 · ADMIN001 (password 1234){'\n'}API: {API_BASE}
@@ -619,7 +716,10 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone }
             {formSide}
           </ScrollView>
           <View style={{ position: 'absolute', top: 40 + insets.top, right: 44 }}>
-            <LanguageSwitch value={lang} onChange={changeLanguage} label={t.language} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <LanguageSwitch value={lang} onChange={changeLanguage} label={t.language} />
+              {networkButton(C.text)}
+            </View>
           </View>
         </View>
       </View>

@@ -657,3 +657,133 @@ def end_other_sessions(user: dict = Depends(current_user)):
         connection.close()
     _audit("SESSIONS_REVOKED", "SUCCESS", user["employee_id"], "Signed out all other devices.", {"ended": ended})
     return {"status": "success", "ended": ended}
+
+
+# --------------------------------------------------------------------------- #
+# 7.26: biometric sign-in (cabin crew, OBS phone / tablet app only)
+# --------------------------------------------------------------------------- #
+BIOMETRIC_FAILURE = "Biometric sign-in is not available on this device any more. Sign in with your password."
+MOBILE_CLIENTS = ("ios-app", "android-app")
+
+
+class BiometricEnable(BaseModel):
+    password: str = Field(max_length=256)
+    device_id: str = Field(min_length=16, max_length=80)
+    device_name: str | None = Field(default=None, max_length=80)
+
+
+class BiometricLogin(BaseModel):
+    employee_id: str = Field(max_length=80)
+    device_id: str = Field(min_length=16, max_length=80)
+    key: str = Field(min_length=32, max_length=200)
+
+
+class BiometricDevice(BaseModel):
+    device_id: str = Field(min_length=16, max_length=80)
+
+
+def _crew_app_only(user):
+    from database import CREW_ROLES
+    if user["role"] not in CREW_ROLES:
+        raise HTTPException(status_code=403, detail="Biometric sign-in is for cabin crew only.")
+    if client_info().get("client") not in MOBILE_CLIENTS:
+        raise HTTPException(status_code=400, detail="Biometric sign-in can only be set up in the OBS mobile app.")
+
+
+@router.post("/login/biometric/enable")
+def biometric_enable(data: BiometricEnable, user: dict = Depends(current_user)):
+    """Turn on biometric sign-in for this phone. The password is asked again."""
+    _crew_app_only(user)
+    connection = get_connection()
+    try:
+        row = connection.execute("SELECT password FROM users WHERE id=?", (user["id"],)).fetchone()
+        if not row or not verify_password(data.password, row["password"]):
+            _audit("BIOMETRIC_ENABLE_FAILED", "FAILED", user["employee_id"], "Biometric sign-in: wrong password.")
+            raise HTTPException(status_code=400, detail="The password is not correct.")
+        now = iso(utc_now())
+        connection.execute(
+            "UPDATE biometric_keys SET revoked_at=?, revoked_reason='REPLACED' WHERE user_id=? AND device_id=? AND revoked_at IS NULL",
+            (now, user["id"], data.device_id))
+        key = secrets.token_urlsafe(32)
+        connection.execute(
+            "INSERT INTO biometric_keys(user_id,device_id,device_name,key_hash,created_at) VALUES (?,?,?,?,?)",
+            (user["id"], data.device_id, (data.device_name or "").strip()[:80] or None, token_hash(key), now))
+        connection.commit()
+    finally:
+        connection.close()
+    _audit("BIOMETRIC_ENABLED", "SUCCESS", user["employee_id"], "Biometric sign-in turned on for a device.",
+           {"device": (data.device_name or "")[:80]})
+    return {"enabled": True, "employee_id": user["employee_id"], "device_id": data.device_id, "key": key}
+
+
+@router.post("/login/biometric")
+def biometric_login(data: BiometricLogin):
+    """Sign in with the key the phone released after the fingerprint / Face ID check."""
+    ip = client_info().get("ip")
+    if _ip_blocked(ip):
+        raise HTTPException(status_code=429, detail="Too many attempts. Wait a few minutes and try again.")
+    from database import CREW_ROLES
+    connection = get_connection()
+    try:
+        user = _find_user(connection, data.employee_id)
+        key_row = None
+        if user:
+            key_row = connection.execute(
+                """SELECT * FROM biometric_keys WHERE user_id=? AND device_id=? AND revoked_at IS NULL
+                   ORDER BY id DESC LIMIT 1""", (user["id"], data.device_id)).fetchone()
+        reason = None
+        if not user or not key_row or not secrets.compare_digest(key_row["key_hash"], token_hash(data.key)):
+            reason = "no_key"
+        elif not user["active"] or user["password"] == UNUSABLE_PASSWORD:
+            reason = "disabled"
+        elif user["role"] not in CREW_ROLES:
+            reason = "not_crew"
+        elif _lock_state(connection, user):
+            reason = "locked"
+        elif user.get("must_change_password"):
+            reason = "must_change_password"
+        elif user.get("password_changed_at") and parse(str(user["password_changed_at"]).replace(" ", "T")) \
+                > parse(key_row["created_at"]):
+            reason = "password_changed"
+        if reason:
+            _ip_failed(ip)
+            if key_row is not None and reason != "no_key":
+                connection.execute("UPDATE biometric_keys SET revoked_at=?, revoked_reason=? WHERE id=?",
+                                   (iso(utc_now()), reason.upper(), key_row["id"]))
+                connection.commit()
+            _audit("BIOMETRIC_LOGIN_FAILED", "FAILED", user["employee_id"] if user else data.employee_id,
+                   "Biometric sign-in refused.", {"reason": reason})
+            raise HTTPException(status_code=401, detail=BIOMETRIC_FAILURE)
+        connection.execute("UPDATE biometric_keys SET last_used_at=? WHERE id=?", (iso(utc_now()), key_row["id"]))
+        payload = _finish_login(connection, user, two_factor=False)
+    finally:
+        connection.close()
+    _audit("BIOMETRIC_LOGIN", "SUCCESS", user["employee_id"], "Signed in with fingerprint / Face ID.")
+    return payload
+
+
+@router.post("/login/biometric/status")
+def biometric_status(data: BiometricDevice, user: dict = Depends(current_user)):
+    connection = get_connection()
+    try:
+        row = connection.execute(
+            "SELECT created_at, last_used_at FROM biometric_keys WHERE user_id=? AND device_id=? AND revoked_at IS NULL",
+            (user["id"], data.device_id)).fetchone()
+    finally:
+        connection.close()
+    return {"enabled": bool(row), "since": row["created_at"] if row else None}
+
+
+@router.post("/login/biometric/disable")
+def biometric_disable(data: BiometricDevice, user: dict = Depends(current_user)):
+    connection = get_connection()
+    try:
+        ended = connection.execute(
+            "UPDATE biometric_keys SET revoked_at=?, revoked_reason='TURNED_OFF' WHERE user_id=? AND device_id=? AND revoked_at IS NULL",
+            (iso(utc_now()), user["id"], data.device_id)).rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if ended:
+        _audit("BIOMETRIC_DISABLED", "SUCCESS", user["employee_id"], "Biometric sign-in turned off for a device.")
+    return {"enabled": False}

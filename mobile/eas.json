@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 24.10.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -28,6 +28,10 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6847963152"
+      }
+    }
   }
 }

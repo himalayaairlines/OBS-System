@@ -25,7 +25,7 @@ import comms_worker
 
 # Bumped whenever endpoints are added. The app compares it on login and warns
 # if it is talking to an older server, which otherwise shows up as bare 404s.
-API_VERSION = "7.18"
+API_VERSION = "7.26"
 
 # The interactive API documentation describes every route to whoever asks, so
 # it is off unless OBS_ENABLE_DOCS=1 (development).

@@ -49,6 +49,24 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_hash ON auth_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(timestamp);
+
+-- 7.26: biometric sign-in on a crew member's phone. The phone keeps a random
+-- key in its secure storage and sends it only after the fingerprint / Face ID
+-- check; only the key's SHA-256 is stored here. A key stops working when the
+-- password changes, the account is locked or disabled, or it is turned off.
+CREATE TABLE IF NOT EXISTS biometric_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    device_name TEXT,
+    key_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT,
+    revoked_reason TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_biometric_user ON biometric_keys(user_id, device_id, revoked_at);
 """
 
 USER_COLUMNS = (

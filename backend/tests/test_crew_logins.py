@@ -1358,6 +1358,48 @@ class CrewSystemTests(unittest.TestCase):
         # Inventory and the administrator are not limited.
         self.assertEqual(call("PUT", ub, "ADMIN001", {"section": "float_open", "cart": 1, "denominations": {"100": 2}})[0], 200)
 
+    def test_08w_biometric_sign_in(self):
+        """7.26: fingerprint / Face ID sign-in for crew, in the mobile app only."""
+        from routers import auth as _auth
+        who = CREW[3]
+        token = login(who)
+        app = {"X-OBS-Client": "android-app"}
+        device = "dev-" + "a" * 28
+        password = NEW_PASSWORD if raw("POST", "/login", body={"employee_id": who, "password": NEW_PASSWORD})[0] == 200 \
+            else DEFAULT_CREW_PASSWORD
+        body = {"password": password, "device_id": device, "device_name": "Test phone"}
+        self.assertEqual(raw("POST", "/login/biometric/enable", token, body)[0], 400)            # not the app
+        self.assertEqual(raw("POST", "/login/biometric/enable", login("INV001"), body, app)[0], 403)  # not crew
+        self.assertEqual(raw("POST", "/login/biometric/enable", token, {**body, "password": "wrong"}, app)[0], 400)
+        status, out = raw("POST", "/login/biometric/enable", token, body, app)
+        self.assertEqual(status, 200, out)
+        key = out["key"]
+        _auth._ip_failures.clear()
+        status, session = raw("POST", "/login/biometric", body={"employee_id": who, "device_id": device, "key": key})
+        self.assertEqual(status, 200, session)
+        self.assertEqual(raw("GET", "/me", session["token"])[1]["employee_id"], who)
+        self.assertEqual(raw("POST", "/login/biometric", body={"employee_id": who, "device_id": device, "key": "x" * 43})[0], 401)
+        self.assertEqual(raw("POST", "/login/biometric", body={"employee_id": who, "device_id": "dev-" + "b" * 28, "key": key})[0], 401)
+        self.assertTrue(raw("POST", "/login/biometric/status", token, {"device_id": device})[1]["enabled"])
+        # Turned off: the key no longer works.
+        self.assertEqual(raw("POST", "/login/biometric/disable", token, {"device_id": device})[0], 200)
+        self.assertEqual(raw("POST", "/login/biometric", body={"employee_id": who, "device_id": device, "key": key})[0], 401)
+        # A password change after the key was made ends it.
+        key = raw("POST", "/login/biometric/enable", token, body, app)[1]["key"]
+        connection = get_connection()
+        connection.execute("UPDATE users SET password_changed_at='2999-01-01T00:00:00Z' WHERE employee_id=?", (who,))
+        connection.commit()
+        connection.close()
+        status, out = raw("POST", "/login/biometric", body={"employee_id": who, "device_id": device, "key": key})
+        self.assertEqual(status, 401, out)
+        self.assertIn("Sign in with your password", out["detail"])
+        self.assertFalse(raw("POST", "/login/biometric/status", token, {"device_id": device})[1]["enabled"])
+        connection = get_connection()
+        connection.execute("UPDATE users SET password_changed_at='2000-01-01T00:00:00Z' WHERE employee_id=?", (who,))
+        connection.commit()
+        connection.close()
+        _auth._ip_failures.clear()
+
     def test_09_finance_sees_the_sales_report_only(self):
         year = date.today().year
         self.assertEqual(call("GET", f"/reports/sales-report?year={year}", "FIN001")[0], 200)

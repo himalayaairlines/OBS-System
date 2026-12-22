@@ -10,6 +10,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
 import { api } from '../api';
+import {
+  BIOMETRIC_PLATFORM, biometricEnabledFor, biometricRole, biometricSupport, disableBiometric, enableBiometric,
+} from '../biometric';
 import { confirm } from '../dialog';
 import { Columns, ago } from '../layout';
 import { PasswordRules, passwordOk } from '../password';
@@ -144,6 +147,8 @@ export default function AccountScreen({ user, online, forced, onPasswordChanged,
         />
       </Columns>
 
+      {!forced && BIOMETRIC_PLATFORM && biometricRole(person.role) && <BiometricCard user={person} online={online} />}
+
       {!forced && (
         <Card>
           <SectionTitle
@@ -249,6 +254,77 @@ function ChangePassword({ person, onDone }) {
       <Text style={[styles.mono, { marginTop: 10 }]}>
         Changing your password signs out every other device.
       </Text>
+    </Card>
+  );
+}
+
+
+/** 7.26: fingerprint / Face ID sign-in on this phone (cabin crew, mobile app only). */
+function BiometricCard({ user, online }) {
+  const [support, setSupport] = useState(null);
+  const [enabled, setEnabled] = useState(null);
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    biometricSupport().then(setSupport);
+    biometricEnabledFor(user).then(setEnabled);
+  }, [user]);
+
+  if (!support) return null;
+  const label = support.label;
+
+  async function turnOn() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await enableBiometric(user, password);
+      setPassword('');
+      setEnabled(true);
+      setMessage({ tone: 'success', text: `${label} sign-in is on for this device.` });
+    } catch (e) {
+      if (e.message) setMessage({ tone: 'danger', text: e.message });
+    }
+    setBusy(false);
+  }
+
+  async function turnOff() {
+    const sure = await confirm({
+      title: `Turn off ${label} sign-in`,
+      message: 'You will sign in with your password on this device.',
+      confirmText: 'Turn off', tone: 'danger',
+    });
+    if (!sure) return;
+    await disableBiometric();
+    setEnabled(false);
+    setMessage({ tone: 'success', text: `${label} sign-in is off for this device.` });
+  }
+
+  return (
+    <Card>
+      <SectionTitle
+        title="Biometric sign-in"
+        description={`Sign in on this ${label === 'Face ID' ? 'iPhone' : 'phone'} with your ${label} instead of the password. `
+          + 'It stops working by itself when your password changes or your account is locked.'}
+        right={enabled ? <Pill label="ON" tone="success" /> : <Pill label="OFF" tone="default" />}
+      />
+      {message && <Notice message={message} />}
+      {!support.available && <Banner tone="warning" message="This device has no fingerprint or face sensor." />}
+      {support.available && !support.enrolled && (
+        <Banner tone="warning" message={`Add a ${label === 'biometric' ? 'fingerprint or face' : label} in the phone's settings first.`} />
+      )}
+      {enabled ? (
+        <Button title={`Turn off ${label} sign-in`} tone="ghost" small onPress={turnOff} />
+      ) : support.available && support.enrolled && (
+        <View style={{ maxWidth: 420 }}>
+          <Field label="Your password (to confirm)" value={password} onChangeText={setPassword} secureTextEntry
+            autoCapitalize="none" autoComplete="current-password" />
+          <Button title={busy ? 'Turning on…' : `Turn on ${label} sign-in`} onPress={turnOn}
+            disabled={busy || !password || !online} small />
+          {!online && <Text style={[styles.mono, { marginTop: 6 }]}>Needs a connection to the server.</Text>}
+        </View>
+      )}
     </Card>
   );
 }

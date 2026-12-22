@@ -6,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-
 import NetInfo from '@react-native-community/netinfo';
 
 import {
-  API_BASE, KEYS, api, autoRetryRejected, cached, checkBackendVersion, demoVideoUrl, flushAll, readQueue,
+  API_BASE, KEYS, SERVER_SETUP_REQUIRED, api, loadServer, autoRetryRejected, cached, checkBackendVersion, demoVideoUrl, flushAll, readQueue,
   readReconQueue, setSessionEndedHandler, setToken,
 } from './src/api';
 import { autoRetryFailed, flushTripActions, outboxCount } from './src/tripLocal';
@@ -25,6 +25,7 @@ import OverviewScreen from './src/screens/OverviewScreen';
 import SmtpScreen from './src/screens/SmtpScreen';
 import QrMenuScreen from './src/screens/QrMenuScreen';
 import LoginScreen from './src/screens/LoginScreen';
+import NetworkSetupScreen from './src/screens/NetworkSetupScreen';
 import { loadFonts } from './src/fonts';
 import SplashScreen from './src/SplashScreen';
 import CommsScreen from './src/screens/comms/CommsScreen';
@@ -173,6 +174,8 @@ function AppContent() {
     return next;
   });
   const [booting, setBooting] = useState(true);
+  // 7.26: 'needed' (no server set on this phone yet) or 'editing' (the pencil on the sign-in page).
+  const [serverSetup, setServerSetup] = useState(null);
   // Keep the splash up briefly so it doesn't just flash on fast starts.
   const [splashShown, setSplashShown] = useState(false);
   useEffect(() => {
@@ -244,24 +247,32 @@ function AppContent() {
         // Work Sans. Never blocks for long: offline devices fall back to the system font.
         await loadFonts();
         await loadPrefs();
-        const raw = await AsyncStorage.getItem(KEYS.session);
-        if (raw) {
-          const session = JSON.parse(raw);
-          setToken(session.token);
-          // Confirm the token is still valid; fall back to it offline.
-          try {
-            const me = await api('/me');
-            applyUser({ ...session, ...me });
-          } catch (error) {
-            if (error.permanent) await AsyncStorage.removeItem(KEYS.session);
-            else applyUser(session);
-          }
+        // 7.26: the phone app talks to no server until Network setup is done.
+        if (SERVER_SETUP_REQUIRED && !(await loadServer())) {
+          setServerSetup('needed');
+          return;
         }
+        await restoreSession();
       } finally {
         setBooting(false);
       }
     })();
   }, []);
+
+  async function restoreSession() {
+    const raw = await AsyncStorage.getItem(KEYS.session);
+    if (!raw) return;
+    const session = JSON.parse(raw);
+    setToken(session.token);
+    // Confirm the token is still valid; fall back to it offline.
+    try {
+      const me = await api('/me');
+      applyUser({ ...session, ...me });
+    } catch (error) {
+      if (error.permanent) await AsyncStorage.removeItem(KEYS.session);
+      else applyUser(session);
+    }
+  }
 
   function applyUser(session) {
     setUser(session);
@@ -440,6 +451,24 @@ function AppContent() {
     return <SplashScreen />;
   }
 
+  // 7.26: Network setup (first start, or the pencil on the sign-in page).
+  if (serverSetup) {
+    return (
+      <>
+        <DialogHost />
+        <NetworkSetupScreen
+          onCancel={serverSetup === 'editing' ? () => setServerSetup(null) : undefined}
+          onSaved={async () => {
+            const first = serverSetup === 'needed';
+            setServerSetup(null);
+            if (first) await restoreSession();
+            notify({ title: 'Network setup', message: 'The server answered. You can sign in now.' });
+          }}
+        />
+      </>
+    );
+  }
+
   // A reset or invitation link opened in the browser.
   if (resetToken) {
     return (
@@ -464,7 +493,7 @@ function AppContent() {
     return (
       <>
         <DialogHost />
-        <LoginScreen onLogin={applyUser} notify={notify} />
+        <LoginScreen onLogin={applyUser} notify={notify} onNetworkSetup={() => setServerSetup('editing')} />
       </>
     );
   }
