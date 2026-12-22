@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
-import { API_BASE, KEYS, SERVER_SETUP_REQUIRED, api, serverSettings, setToken } from '../api';
+import { API_BASE, KEYS, SERVER_SETUP_REQUIRED, api, setToken } from '../api';
 import {
   BIOMETRIC_PLATFORM, biometricAccount, biometricLogin, biometricRole, biometricSupport, enableBiometric,
 } from '../biometric';
@@ -692,11 +692,6 @@ export default function LoginScreen({ onLogin, notify, resetToken, onResetDone, 
       </Text>
       {!wide && (
         <Text style={[ws(400), { color: C.faint, fontSize: 12.5, textAlign: 'center', marginTop: 14 }]}>{t.footer}</Text>
-      )}
-      {SERVER_SETUP_REQUIRED && !!serverSettings() && (
-        <Text style={[ws(400), { color: C.faint, fontSize: 12, textAlign: 'center', marginTop: 8 }]}>
-          Server {serverSettings().host}:{serverSettings().port}
-        </Text>
       )}
       {__DEV__ && (
         <Text style={[ws(400), { color: C.faint, fontSize: 12, textAlign: 'center', marginTop: 18, lineHeight: 18 }]}>

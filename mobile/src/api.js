@@ -72,12 +72,12 @@ export async function testServer(host, port) {
     const response = await fetch(`${base}/health`, { signal: controller.signal });
     const payload = await response.json().catch(() => null);
     if (!response.ok || payload?.status !== 'online') {
-      throw new ApiError(`${base} answered, but it is not the OBS server. Check the IP address and port.`, 0);
+      throw new ApiError('Something answered at that address, but it is not the OBS server. Check the IP address and port.', 0);
     }
     return { base, version: payload.version };
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError(`No OBS server answered at ${base}. Check the IP address, the port and the Wi-Fi or mobile data.`, 0);
+    throw new ApiError('No OBS server answered at that address. Check the IP address, the port and the Wi-Fi or mobile data.', 0);
   } finally {
     clearTimeout(timer);
   }
@@ -91,6 +91,11 @@ export async function saveServer(host, port) {
   serverConfig = saved;
   API_BASE = tested.base;
   return { ...saved, version: tested.version };
+}
+
+// The phone apps never show the server's address to users (7.26).
+function serverName() {
+  return SERVER_SETUP_REQUIRED ? 'The OBS server' : `The API at ${API_BASE}`;
 }
 
 function needServer() {
@@ -206,7 +211,9 @@ export async function api(endpoint, { method = 'GET', body, auth = true, timeout
       // that could not be reached.
       // 7.19: in plain words for the crew; the address is kept for IT.
       throw new ApiError(
-        `No connection to the OBS server. Check the Wi-Fi or mobile data and try again (server: ${API_BASE}).`,
+        SERVER_SETUP_REQUIRED
+          ? 'No connection to the OBS server. Check the Wi-Fi or mobile data and try again, or check the Network setup.'
+          : `No connection to the OBS server. Check the Wi-Fi or mobile data and try again (server: ${API_BASE}).`,
         0,
       );
     } finally {
@@ -233,7 +240,7 @@ export async function apiText(endpoint, { timeout = 30000 } = {}) {
     return await response.text();
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError(`Could not reach the API at ${API_BASE}.`, 0);
+    throw new ApiError(SERVER_SETUP_REQUIRED ? 'Could not reach the OBS server.' : `Could not reach the API at ${API_BASE}.`, 0);
   } finally {
     clearTimeout(timer);
   }
@@ -654,7 +661,7 @@ export async function checkBackendVersion() {
 
     // No version field at all means a build from before the handshake existed.
     if (!running) {
-      return `The API at ${API_BASE} is an older build — it does not report a version. `
+      return `${serverName()} is an older build — it does not report a version. `
         + `This app needs ${REQUIRED_API_VERSION}. Stop uvicorn (Ctrl-C) and start it again `
         + 'from the backend folder you just extracted, then reload this page.';
     }
@@ -663,7 +670,7 @@ export async function checkBackendVersion() {
     const [runMajor, runMinor = 0] = running.split('.').map(Number);
     const [needMajor, needMinor = 0] = REQUIRED_API_VERSION.split('.').map(Number);
     if (runMajor > needMajor || (runMajor === needMajor && runMinor >= needMinor)) return null;
-    return `The API at ${API_BASE} is running version ${running} but this app needs `
+    return `${serverName()} is running version ${running} but this app needs `
       + `${REQUIRED_API_VERSION}. Stop uvicorn (Ctrl-C) and start it again from the backend `
       + 'folder you just extracted, then reload this page.';
   } catch {

@@ -18,10 +18,10 @@ import { Columns, ago } from '../layout';
 import { PasswordRules, passwordOk } from '../password';
 import { COLORS, ROLE_LABELS, TYPE, styles } from '../theme';
 import { Text } from '../text';
-import { Banner, Button, Card, DataTable, Field, KeyValue, Notice, PageHeader, Pill, SectionTitle } from '../ui';
+import { Banner, Button, Card, DataTable, KeyValue, Notice, PageHeader, PasswordField, Pill, SectionTitle } from '../ui';
 import { when } from './comms/shared';
 
-export default function AccountScreen({ user, online, forced, onPasswordChanged, onLogout }) {
+export default function AccountScreen({ user, online, forced, onPasswordChanged, onLogout, pages = [], onDemoVideo }) {
   const [account, setAccount] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [message, setMessage] = useState(null);
@@ -119,11 +119,13 @@ export default function AccountScreen({ user, online, forced, onPasswordChanged,
       <PageHeader
         title="My Account"
         description="Your profile, password and the devices signed in to your account."
-        right={forced && onLogout ? <Button title="Sign out" tone="ghost" small onPress={onLogout} /> : null}
+        right={!forced && onDemoVideo
+          ? <Button title={'\u25B6  Demo video'} tone="secondary" small onPress={onDemoVideo} />
+          : forced && onLogout ? <Button title="Sign out" tone="ghost" small onPress={onLogout} /> : null}
       />
       {!forced && (
         <Card>
-          <DisplaySettings />
+          <DisplaySettings pages={pages} />
         </Card>
       )}
       {forced && (
@@ -198,6 +200,14 @@ export default function AccountScreen({ user, online, forced, onPasswordChanged,
           />
         </Card>
       )}
+
+      {/* 7.26: signing out lives at the bottom of My Account (the profile button opens this page). */}
+      {!!onLogout && (
+        <Card>
+          <SectionTitle title="Sign out" description="Ends this session on this device. Data not yet uploaded stays on the device and uploads after the next sign-in." />
+          <Button title="Sign out" tone="danger" onPress={onLogout} />
+        </Card>
+      )}
     </ScrollView>
   );
 }
@@ -227,26 +237,23 @@ function ChangePassword({ person, onDone }) {
     <Card>
       <SectionTitle title="Change password" />
       {!!error && <Banner tone="danger" message={error} />}
-      <Field
+      <PasswordField
         label="Current password"
         value={form.old_password}
         onChangeText={(v) => setForm({ ...form, old_password: v })}
-        secureTextEntry
         autoComplete="current-password"
       />
-      <Field
+      <PasswordField
         label="New password"
         value={form.new_password}
         onChangeText={(v) => setForm({ ...form, new_password: v })}
-        secureTextEntry
         autoComplete="new-password"
       />
       <PasswordRules password={form.new_password} person={person} />
-      <Field
+      <PasswordField
         label="Repeat new password"
         value={form.confirm_password}
         onChangeText={(v) => setForm({ ...form, confirm_password: v })}
-        secureTextEntry
         autoComplete="new-password"
         error={form.confirm_password && !matches ? 'The passwords do not match.' : undefined}
       />
@@ -318,8 +325,8 @@ function BiometricCard({ user, online }) {
         <Button title={`Turn off ${label} sign-in`} tone="ghost" small onPress={turnOff} />
       ) : support.available && support.enrolled && (
         <View style={{ maxWidth: 420 }}>
-          <Field label="Your password (to confirm)" value={password} onChangeText={setPassword} secureTextEntry
-            autoCapitalize="none" autoComplete="current-password" />
+          <PasswordField label="Your password (to confirm)" value={password} onChangeText={setPassword}
+            autoComplete="current-password" />
           <Button title={busy ? 'Turning on…' : `Turn on ${label} sign-in`} onPress={turnOn}
             disabled={busy || !password || !online} small />
           {!online && <Text style={[styles.mono, { marginTop: 6 }]}>Needs a connection to the server.</Text>}

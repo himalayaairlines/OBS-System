@@ -13,10 +13,9 @@ import { autoRetryFailed, flushTripActions, outboxCount } from './src/tripLocal'
 import { prefetchCrew } from './src/crewPrefetch';
 import { notify } from './src/dialog';
 import { COLORS, CONTENT_MAX_WIDTH, ROLE_LABELS, initials, styles } from './src/theme';
-import { Banner, Button, Card, DialogHost, Field, Pill } from './src/ui';
+import { Banner, DialogHost } from './src/ui';
 import Icon from './src/icons';
 import { useSidebarLayout } from './src/layout';
-import { PasswordRules } from './src/password';
 
 import AccountScreen from './src/screens/AccountScreen';
 import AdminScreen from './src/screens/AdminScreen';
@@ -44,7 +43,7 @@ import ReportsScreen from './src/screens/ReportsScreen';
 import SyncScreen from './src/screens/SyncScreen';
 import CashScreen from './src/screens/CashScreen';
 import CompareScreen from './src/screens/CompareScreen';
-import { DisplaySettings, PageFade, SaveStatus, SearchButton, SearchModal } from './src/screens/AppTools';
+import { PageFade, SaveStatus, SearchButton, SearchModal } from './src/screens/AppTools';
 import { adoptServerPrefs, loadPrefs, subscribe as subscribePrefs } from './src/prefs';
 import WarehouseScreen from './src/screens/WarehouseScreen';
 
@@ -149,7 +148,6 @@ function AppContent() {
   const [user, setUser] = useState(null);
   const desktop = useSidebarLayout(user?.role);
   const [resetToken, setResetToken] = useState(readResetToken);
-  const [menuOpen, setMenuOpen] = useState(false);
   // 7.18: the Demo video button in the top bar (uploaded file or admin link).
   const demoVideo = useDemoVideo(!!user);
   // Laptop sidebar: collapsed to an icon rail, and which sections are folded.
@@ -185,7 +183,6 @@ function AppContent() {
   const [page, setPage] = useState('crew');
   const [online, setOnline] = useState(true);
   const [queueCount, setQueueCount] = useState(0);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [versionWarning, setVersionWarning] = useState(null);
   const [syncNotice, setSyncNotice] = useState(null);
   // 7.18: cash that does not match the sales, shown to everyone at the top.
@@ -410,8 +407,6 @@ function AppContent() {
     await AsyncStorage.removeItem(KEYS.session);
     setToken(null);
     setUser(null);
-    setProfileOpen(false);
-    setMenuOpen(false);
   }
 
   // The server ended the session (idle or time limit, signed out from another
@@ -589,7 +584,7 @@ function AppContent() {
       {page === 'cash' && (
         <CashScreen {...screenProps} focusFlightId={cashFocus} onFocused={() => setCashFocus(null)} onAlertsChanged={refreshCashAlerts} />
       )}
-      {page === 'account' && <AccountScreen {...screenProps} onLogout={logout} />}
+      {page === 'account' && <AccountScreen {...screenProps} onLogout={logout} pages={visible} onDemoVideo={() => openDemoVideo(demoVideo)} />}
       {page === 'comms' && (
         <CommsScreen
           {...screenProps}
@@ -650,7 +645,7 @@ function AppContent() {
             unread={{ unread: bellCount, urgent: bellUrgent }}
             onBell={() => setBellOpen(true)}
             onSearch={CREW_ROLES.includes(user.role) ? null : () => setSearchOpen(true)}
-            onMenu={() => setMenuOpen(true)}
+            onMenu={() => setPage('account')}
             sidebarCollapsed={roomy ? !!sidebarState.collapsed : !drawer}
             onToggleSidebar={() => (roomy ? updateSidebar({ collapsed: !sidebarState.collapsed }) : setDrawer(!drawer))}
             demoVideo={demoVideo}
@@ -659,14 +654,6 @@ function AppContent() {
           {bellPanel}
           {content}
         </View>
-        <UserMenu
-          visible={menuOpen}
-          user={user}
-          onClose={() => setMenuOpen(false)}
-          onAccount={() => { setMenuOpen(false); setPage('account'); }}
-          onVideo={() => { setMenuOpen(false); openDemoVideo(demoVideo); }}
-          onLogout={logout}
-        />
         <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} onPick={openSearchResult} />
         <DialogHost />
       </View>
@@ -724,7 +711,7 @@ function AppContent() {
               )}
             </Pressable>
             <Pressable
-              onPress={() => setProfileOpen(true)}
+              onPress={() => setPage('account')}
               accessibilityRole="button"
               accessibilityLabel={`Account: ${user.name}`}
               style={{
@@ -787,14 +774,6 @@ function AppContent() {
 
       <DialogHost />
 
-      <ProfileModal
-        visible={profileOpen}
-        user={user}
-        onClose={() => setProfileOpen(false)}
-        onLogout={logout}
-        onAccount={() => { setProfileOpen(false); setPage('account'); }}
-        pages={visible}
-      />
       <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} onPick={openSearchResult} />
     </SafeAreaView>
   );
@@ -866,112 +845,6 @@ function DemoVideoButton({ video, onDark = false, compact: forced }) {
 }
 
 /* ------------------------------ profile ------------------------------ */
-function ProfileModal({ visible, user, onClose, onLogout, onAccount, pages = [] }) {
-  const [form, setForm] = useState({ old_password: '', new_password: '', confirm_password: '' });
-  const [message, setMessage] = useState(null);
-  const { height } = useWindowDimensions();
-  // 7.18: the "App demo video" the administrator uploads or links (cached for offline).
-  const video = useDemoVideo(visible);
-  const openVideo = () => openDemoVideo(video);
-
-  async function changePassword() {
-    try {
-      await api('/change-password', { method: 'POST', body: form });
-      setMessage({ tone: 'success', text: 'Password changed.' });
-      setForm({ old_password: '', new_password: '', confirm_password: '' });
-    } catch (error) {
-      setMessage({ tone: 'danger', text: error.message });
-    }
-  }
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        onPress={onClose}
-        style={{ flex: 1, backgroundColor: COLORS.overlay, justifyContent: 'center', alignItems: 'center', padding: 20 }}
-      >
-        <Pressable
-          onPress={(e) => e.stopPropagation()}
-          style={{
-            backgroundColor: COLORS.background, borderRadius: 12,
-            width: '100%', maxWidth: 420, maxHeight: Math.max(320, height - 40), overflow: 'hidden',
-          }}
-        >
-          {/* Scrolls on a small phone; the whole card shows on a tablet or laptop. */}
-          <ScrollView contentContainerStyle={{ padding: 20 }} keyboardShouldPersistTaps="handled">
-            {/* 7.18: name on the left, the Demo video button always at the top right. */}
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 12 }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ fontSize: 16, fontWeight: '600', color: COLORS.text }} numberOfLines={1}>
-                  {user.name}
-                </Text>
-                <Text style={styles.mono} numberOfLines={1}>
-                  {user.employee_id} · {ROLE_LABELS[user.role] || user.role}
-                </Text>
-              </View>
-              <Pressable
-                onPress={openVideo}
-                accessibilityRole="button"
-                accessibilityLabel={video?.url ? `Demo video: ${video.title || 'App demo video'}` : 'Demo video'}
-                hitSlop={8}
-                style={({ pressed }) => ({
-                  flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0,
-                  paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, minHeight: 34,
-                  backgroundColor: video?.url ? (pressed ? COLORS.primaryDark || COLORS.primary : COLORS.primary) : (pressed ? COLORS.surfaceAlt : 'transparent'),
-                  borderWidth: 1, borderColor: COLORS.primary,
-                  opacity: pressed ? 0.85 : 1,
-                })}
-              >
-                <Text style={{ fontSize: 11, color: video?.url ? '#FFFFFF' : COLORS.primary }}>{'\u25B6'}</Text>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: video?.url ? '#FFFFFF' : COLORS.primary }} numberOfLines={1}>
-                  Demo video
-                </Text>
-              </Pressable>
-            </View>
-            {!!video?.url && !!video.title && video.title !== 'App demo video' && (
-              <Text style={[styles.mono, { marginTop: -6, marginBottom: 10 }]} numberOfLines={2}>{'\u25B6'} {video.title}</Text>
-            )}
-
-            <Card style={{ marginBottom: 12 }}>
-              <Text style={[styles.sectionTitle, { marginBottom: 10 }]}>Change password</Text>
-              {message && <Banner tone={message.tone} message={message.text} />}
-              <Field
-                label="Current password"
-                value={form.old_password}
-                onChangeText={(v) => setForm({ ...form, old_password: v })}
-                secureTextEntry
-              />
-              <Field
-                label="New password"
-                value={form.new_password}
-                onChangeText={(v) => setForm({ ...form, new_password: v })}
-                secureTextEntry
-              />
-              {!!form.new_password && <PasswordRules password={form.new_password} person={user} />}
-              <Field
-                label="Confirm new password"
-                value={form.confirm_password}
-                onChangeText={(v) => setForm({ ...form, confirm_password: v })}
-                secureTextEntry
-              />
-              <Button title="Update password" tone="secondary" onPress={changePassword} />
-            </Card>
-
-            <Card style={{ marginBottom: 12 }}>
-              <DisplaySettings pages={pages} />
-            </Card>
-            <Button title="My account & devices" tone="secondary" style={{ marginBottom: 8 }} onPress={onAccount} />
-            <View style={[styles.row, styles.gap8]}>
-              <Button title="Close" tone="ghost" style={styles.flex1} onPress={onClose} />
-              <Button title="Sign out" tone="danger" style={styles.flex1} onPress={onLogout} />
-            </View>
-          </ScrollView>
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}
-
 /* ------------------------- laptop shell (≥ 1024 px) ------------------------- */
 // 7.19: a slim, quiet scrollbar for the dark sidebar (web), instead of the
 // browser's grey bar with arrows.
@@ -1351,42 +1224,3 @@ function TopBar({ meta, user, online, queueCount, unread, onBell, onSearch, onMe
   );
 }
 
-function UserMenu({ visible, user, onClose, onAccount, onVideo, onLogout }) {
-  const item = (icon, label, onPress, color = COLORS.text) => (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="menuitem"
-      style={({ hovered }) => ({
-        flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 42,
-        backgroundColor: hovered ? COLORS.surfaceAlt : 'transparent',
-      })}
-    >
-      <Icon name={icon} size={18} color={color} />
-      <Text style={{ fontSize: 14, color }}>{label}</Text>
-    </Pressable>
-  );
-  return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
-      <Pressable onPress={onClose} style={{ flex: 1 }}>
-        <Pressable
-          onPress={(e) => e.stopPropagation()}
-          accessibilityRole="menu"
-          style={{
-            position: 'absolute', top: 58, right: 20, width: 260, backgroundColor: COLORS.surface,
-            borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, paddingVertical: 6,
-            shadowColor: '#0A1628', shadowOpacity: 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: 8 },
-            elevation: 8,
-          }}
-        >
-          <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.surfaceAlt, marginBottom: 4 }}>
-            <Text style={{ fontSize: 14, fontWeight: '600', color: COLORS.text }} numberOfLines={1}>{user.name}</Text>
-            <Text style={{ fontSize: 12, color: COLORS.muted }} numberOfLines={1}>{user.email || user.employee_id}</Text>
-          </View>
-          {item('account', 'My account', onAccount)}
-          {!!onVideo && item('play', 'Demo video', onVideo)}
-          {item('logout', 'Sign out', onLogout, COLORS.danger)}
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}

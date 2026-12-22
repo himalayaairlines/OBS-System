@@ -5,6 +5,7 @@ import {
 import { Text, TextInput } from './text';
 
 import { notify, registerDialogHandler } from './dialog';
+import Icon from './icons';
 import {
   COLORS, CONTROL, MONTHS, NUMERIC, RADIUS, SPACE, TYPE, styles,
 } from './theme';
@@ -268,17 +269,10 @@ function splitStyle(style) {
   return [outer, inner];
 }
 
-export function Field({ label, hint, error, required, style, onFocus, onBlur, ...props }) {
+export function Field({ label, hint, error, required, style, onFocus, onBlur, right, ...props }) {
   const [focused, setFocused] = useState(false);
   const [outer, inner] = splitStyle(style);
-  return (
-    <View style={[{ marginBottom: SPACE.md }, outer]}>
-      {!!label && (
-        <Text style={styles.label}>
-          {label}
-          {required && <Text style={{ color: COLORS.danger }}> *</Text>}
-        </Text>
-      )}
+  const input = (
       <TextInput
         placeholderTextColor={COLORS.faint}
         accessibilityLabel={label}
@@ -291,9 +285,25 @@ export function Field({ label, hint, error, required, style, onFocus, onBlur, ..
           props.editable === false && { backgroundColor: COLORS.surfaceAlt, color: COLORS.muted },
           focused && styles.inputFocused,
           !!error && { borderColor: COLORS.danger },
+          !!right && { paddingRight: 48 },
           inner,
         ]}
       />
+  );
+  return (
+    <View style={[{ marginBottom: SPACE.md }, outer]}>
+      {!!label && (
+        <Text style={styles.label}>
+          {label}
+          {required && <Text style={{ color: COLORS.danger }}> *</Text>}
+        </Text>
+      )}
+      {right ? (
+        <View>
+          {input}
+          <View style={{ position: 'absolute', right: 4, top: 0, bottom: 0, justifyContent: 'center' }}>{right}</View>
+        </View>
+      ) : input}
       {!!error && <Text style={[TYPE.caption, { color: COLORS.danger, marginTop: SPACE.xs }]}>{error}</Text>}
       {!!hint && !error && <Text style={[styles.mono, { marginTop: SPACE.xs }]}>{hint}</Text>}
     </View>
@@ -1126,5 +1136,25 @@ export function DialogHost() {
         </View>
       </View>
     </Modal>
+  );
+}
+
+
+/** 7.26: a password box with an eye button to show or hide what was typed. */
+export function PasswordField(props) {
+  const [shown, setShown] = useState(false);
+  return (
+    <Field
+      {...props}
+      secureTextEntry={!shown}
+      autoCapitalize="none"
+      autoCorrect={false}
+      right={(
+        <Pressable onPress={() => setShown((v) => !v)} hitSlop={8} accessibilityRole="button"
+          accessibilityLabel={shown ? 'Hide password' : 'Show password'} style={{ padding: 10 }}>
+          <Icon name={shown ? 'eyeOff' : 'eye'} size={20} color={COLORS.muted} />
+        </Pressable>
+      )}
+    />
   );
 }

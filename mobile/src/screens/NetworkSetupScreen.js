@@ -45,8 +45,9 @@ function Field({ label, hint, ...props }) {
 export default function NetworkSetupScreen({ onSaved, onCancel }) {
   const insets = useSafeAreaInsets();
   const current = serverSettings();
-  const [host, setHost] = useState(current?.host || '');
-  const [port, setPort] = useState(current?.port || '');
+  // 7.26: the real server address is never shown (not pre-filled, not in the hints).
+  const [host, setHost] = useState('');
+  const [port, setPort] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -88,9 +89,9 @@ export default function NetworkSetupScreen({ onSaved, onCancel }) {
             </Text>
             {!!error && <Banner tone="danger" message={error} />}
             <Field label="Server IP address" value={host} onChangeText={(v) => setHost(v.replace(/\s/g, ''))}
-              placeholder="e.g. 43.245.85.147" keyboardType="url" returnKeyType="next" />
+              placeholder="e.g. 192.168.1.10" keyboardType="url" returnKeyType="next" />
             <Field label="Port" value={port} onChangeText={(v) => setPort(v.replace(/[^0-9]/g, '').slice(0, 5))}
-              placeholder="e.g. 8005" keyboardType="number-pad" maxLength={5} returnKeyType="done" onSubmitEditing={save} />
+              placeholder="e.g. 8080" keyboardType="number-pad" maxLength={5} returnKeyType="done" onSubmitEditing={save} />
             <Pressable onPress={save} disabled={busy} accessibilityRole="button"
               style={({ pressed }) => ({
                 backgroundColor: C.button, borderRadius: 12, paddingVertical: 15, alignItems: 'center',
@@ -105,7 +106,7 @@ export default function NetworkSetupScreen({ onSaved, onCancel }) {
             )}
             {!!current && (
               <Text style={[ws(400), { fontSize: 12.5, color: C.faint, textAlign: 'center', marginTop: 16 }]}>
-                Current server: {current.host}:{current.port}
+                A server is already set up on this device. Enter it again to change it.
               </Text>
             )}
           </View>
