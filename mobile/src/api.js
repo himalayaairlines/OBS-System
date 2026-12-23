@@ -61,26 +61,59 @@ export async function loadServer() {
   return null;
 }
 
-/** Check that an OBS server answers at host:port (its /health). Throws ApiError with a plain message. */
+/** GET base/health with XMLHttpRequest (React Native's own networking), as a second way in. */
+function healthByXhr(base, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', `${base}/health`);
+    xhr.timeout = timeoutMs;
+    xhr.onload = () => {
+      let payload = null;
+      try { payload = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, payload });
+    };
+    xhr.onerror = () => reject(new Error(`XHR network error (status ${xhr.status})`));
+    xhr.ontimeout = () => reject(new Error('XHR timed out'));
+    xhr.send();
+  });
+}
+
+async function healthByFetch(base, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${base}/health`, { signal: controller.signal });
+    const payload = await response.json().catch(() => null);
+    return { ok: response.ok, payload };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Check that an OBS server answers at host:port (its /health). Throws ApiError with a plain message.
+ * 7.26: tries fetch, then XMLHttpRequest; the technical reason is kept in error.detail for IT.
+ */
 export async function testServer(host, port) {
   const problem = serverProblem(host, port);
   if (problem) throw new ApiError(problem, 400);
   const base = serverBase(host, port);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(`${base}/health`, { signal: controller.signal });
-    const payload = await response.json().catch(() => null);
-    if (!response.ok || payload?.status !== 'online') {
-      throw new ApiError('Something answered at that address, but it is not the OBS server. Check the IP address and port.', 0);
+  const reasons = [];
+  for (const [name, attempt] of [['fetch', healthByFetch], ['xhr', healthByXhr]]) {
+    try {
+      const { ok, payload } = await attempt(base, 10000);
+      if (ok && payload?.status === 'online') return { base, version: payload.version };
+      const error = new ApiError('Something answered at that address, but it is not the OBS server. Check the IP address and port.', 0);
+      error.detail = `${name}: answered without OBS status`;
+      throw error;
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      reasons.push(`${name}: ${error?.name === 'AbortError' ? 'timed out' : (error?.message || String(error))}`);
     }
-    return { base, version: payload.version };
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw new ApiError('No OBS server answered at that address. Check the IP address, the port and the Wi-Fi or mobile data.', 0);
-  } finally {
-    clearTimeout(timer);
   }
+  const error = new ApiError('No OBS server answered at that address. Check the IP address, the port and the Wi-Fi or mobile data.', 0);
+  error.detail = `${Platform.OS} · ${reasons.join(' · ')}`;
+  throw error;
 }
 
 /** Test, then keep the server for this device. */

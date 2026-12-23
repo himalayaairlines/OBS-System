@@ -49,10 +49,12 @@ export default function NetworkSetupScreen({ onSaved, onCancel }) {
   const [host, setHost] = useState('');
   const [port, setPort] = useState('');
   const [error, setError] = useState('');
+  const [detail, setDetail] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function save() {
     setError('');
+    setDetail('');
     const problem = serverProblem(host, port);
     if (problem) return setError(problem);
     setBusy(true);
@@ -61,6 +63,7 @@ export default function NetworkSetupScreen({ onSaved, onCancel }) {
       onSaved?.(saved);
     } catch (e) {
       setError(e.message);
+      setDetail(e.detail || '');
     }
     setBusy(false);
   }
@@ -88,6 +91,11 @@ export default function NetworkSetupScreen({ onSaved, onCancel }) {
               Enter the OBS server address given by IT. The app connects only after the server answers.
             </Text>
             {!!error && <Banner tone="danger" message={error} />}
+            {!!detail && (
+              <Text selectable style={[ws(400), { fontSize: 11.5, color: C.faint, marginTop: -6, marginBottom: 14 }]}>
+                Details for IT: {detail}
+              </Text>
+            )}
             <Field label="Server IP address" value={host} onChangeText={(v) => setHost(v.replace(/\s/g, ''))}
               placeholder="e.g. 192.168.1.10" keyboardType="url" returnKeyType="next" />
             <Field label="Port" value={port} onChangeText={(v) => setPort(v.replace(/[^0-9]/g, '').slice(0, 5))}

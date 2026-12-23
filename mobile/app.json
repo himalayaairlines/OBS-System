@@ -12,7 +12,7 @@
     "ios": {
       "bundleIdentifier": "com.himalaya.obs",
       "supportsTablet": true,
-      "buildNumber": "13",
+      "buildNumber": "14",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
